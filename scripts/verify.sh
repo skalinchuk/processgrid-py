@@ -17,7 +17,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-checks=(format lint types architecture tests property api build mutation benchmark)
+checks=(format lint types architecture tests compatibility property api build mutation benchmark)
 
 run() { uv run --locked --quiet "$@"; }
 
@@ -35,6 +35,17 @@ check_tests() {
   run pytest tests/unit tests/scripts --cov=processgrid.core --cov-report=term-missing \
     --cov-report=xml:reports/coverage.xml --cov-report=json:reports/coverage.json || return 1
   run python scripts/coverage_gate.py reports/coverage.json
+}
+
+# The unit, property and gate-script tests on the interpreter that UV_PYTHON names (default: the
+# one in .python-version), without the gates that measure. CI runs it on every supported version
+# other than the default; it fails when the interpreter is not the one asked for.
+check_compatibility() {
+  local want="${UV_PYTHON:-$(cat .python-version)}" have
+  have="$(run python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" || return 1
+  echo "python $have (asked for $want)"
+  [ "$have" = "$want" ] || { echo "running on python $have, not $want"; return 1; }
+  run pytest tests/unit tests/property tests/scripts -p no:cacheprovider
 }
 
 check_property() { run pytest tests/property --hypothesis-show-statistics; }

@@ -59,6 +59,28 @@ jobs:
           enable-cache: true
       - run: scripts/verify.sh tests
 
+  # The supported versions other than the one in .python-version. Only the tests run here; the
+  # gates that measure (coverage, mutation, benchmarks) run on .python-version alone.
+  compatibility:
+    name: Tests on Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.9.24"
+          enable-cache: true
+      - run: scripts/verify.sh compatibility
+
   property:
     name: Property tests
     runs-on: ubuntu-24.04

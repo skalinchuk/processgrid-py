@@ -1,14 +1,21 @@
 [project]
 name = "processgrid"
 version = "0.1.0"
-description = "A sample engine."
+description = "The Python engine of ProcessGrid: typed, versioned process manifests, validated before they run and executed by a pure interpreter."
+keywords = ["processgrid", "workflow", "process automation", "agents", "conformance", "cel", "json-schema"]
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = []
 classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries",
     "Typing :: Typed",
 ]
 
@@ -105,12 +112,54 @@ skip_covered = false
 
 [tool.importlinter]
 root_package = "processgrid"
+# Standard-library and third-party modules are part of the graph, so the core's purity contract
+# can name them.
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The core imports no adapter"
+name = "The core imports nothing else of the package"
 type = "forbidden"
 source_modules = ["processgrid.core"]
-forbidden_modules = ["processgrid.adapters"]
+forbidden_modules = [
+    "processgrid.ports",
+    "processgrid.adapters",
+    "processgrid.runtime",
+    "processgrid.authoring",
+    "processgrid.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "The core reaches nothing outside the process: no I/O, clock, randomness, processes, threads or event loop"
+type = "forbidden"
+source_modules = ["processgrid.core"]
+forbidden_modules = [
+    "asyncio",
+    "socket",
+    "subprocess",
+    "threading",
+    "time",
+    "random",
+    "os",
+    "pathlib",
+    "io",
+]
+
+[[tool.importlinter.contracts]]
+name = "Ports import only the core"
+type = "forbidden"
+source_modules = ["processgrid.ports"]
+forbidden_modules = [
+    "processgrid.adapters",
+    "processgrid.runtime",
+    "processgrid.authoring",
+    "processgrid.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "Adapters and the runtime never import the command line"
+type = "forbidden"
+source_modules = ["processgrid.adapters", "processgrid.runtime"]
+forbidden_modules = ["processgrid.cli"]
 
 # --- Mutation testing --------------------------------------------------------------------------
 
