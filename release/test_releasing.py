@@ -284,18 +284,96 @@ PROTECTED = {
         "custom_branch_policies": True,
     },
 }
+# The API's listing of the deployment rules of an environment: the one tag rule v*.
+TAG_RULE = {"id": 1, "node_id": "x", "name": "v*", "type": "tag"}
+TAG_POLICIES = {"total_count": 1, "branch_policies": [TAG_RULE]}
+
+
+def policies(*rules: dict[str, object]) -> dict[str, object]:
+    """Return the API's listing of the deployment rules ``rules``."""
+    return {"total_count": len(rules), "branch_policies": list(rules)}
 
 
 class Approval(unittest.TestCase):
     """``releasing.py approval`` accepts only an environment that waits for a person."""
 
-    def judge(self, data: object, environment: str = "release") -> int:
-        """Run the command on ``data`` as the API's answer."""
+    def judge(
+        self,
+        data: object,
+        environment: str = "release",
+        rules: object = TAG_POLICIES,
+    ) -> int:
+        """Run the command on ``data`` and ``rules`` as the API's answers."""
+        status, _ = self.judged(data, environment, rules)
+        return status
+
+    def judged(
+        self,
+        data: object,
+        environment: str = "release",
+        rules: object = TAG_POLICIES,
+    ) -> tuple[int, str]:
+        """Run the command; return its exit code and its output."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "environment.json"
             path.write_text(json.dumps(data), encoding="utf-8")
-            with contextlib.redirect_stdout(io.StringIO()):
-                return releasing.main(["approval", environment, str(path)])
+            listing = Path(tmp) / "policies.json"
+            listing.write_text(json.dumps(rules), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = releasing.main(
+                    ["approval", environment, str(path), str(listing)]
+                )
+            return status, out.getvalue()
+
+    def test_only_the_tag_rule_v_star_passes(self) -> None:
+        status, out = self.judged(PROTECTED)
+        self.assertEqual(status, 0, out)
+        self.assertIn("1 deployment rule(s): tag v*", out)
+        twice = policies(TAG_RULE, {**TAG_RULE, "id": 2})
+        self.assertEqual(self.judge(PROTECTED, rules=twice), 0)
+
+    def test_protected_branches_only_fails(self) -> None:
+        protected_branches = {
+            **PROTECTED,
+            "deployment_branch_policy": {
+                "protected_branches": True,
+                "custom_branch_policies": False,
+            },
+        }
+        status, out = self.judged(protected_branches)
+        self.assertEqual(status, 1)
+        self.assertIn("protected branches", out)
+
+    def test_custom_policies_without_a_rule_fail(self) -> None:
+        status, out = self.judged(PROTECTED, rules=policies())
+        self.assertEqual(status, 1)
+        self.assertIn("no deployment rule", out)
+
+    def test_an_extra_branch_rule_fails(self) -> None:
+        branch = {"id": 2, "node_id": "y", "name": "main", "type": "branch"}
+        status, out = self.judged(PROTECTED, rules=policies(TAG_RULE, branch))
+        self.assertEqual(status, 1)
+        self.assertIn("branch rule 'main'", out)
+        untyped = {"id": 3, "node_id": "z", "name": "v*"}
+        self.assertEqual(self.judge(PROTECTED, rules=policies(TAG_RULE, untyped)), 1)
+
+    def test_a_tag_rule_with_another_pattern_fails(self) -> None:
+        other = {**TAG_RULE, "name": "*"}
+        status, out = self.judged(PROTECTED, rules=policies(TAG_RULE, other))
+        self.assertEqual(status, 1)
+        self.assertIn("tag rule '*'", out)
+        self.assertEqual(
+            self.judge(PROTECTED, rules=policies({**TAG_RULE, "name": "v1.*"})), 1
+        )
+
+    def test_an_unreadable_or_partial_rule_listing_fails(self) -> None:
+        self.assertEqual(self.judge(PROTECTED, rules=None), 1)
+        self.assertEqual(self.judge(PROTECTED, rules=[TAG_RULE]), 1)
+        partial = {"total_count": 2, "branch_policies": [TAG_RULE]}
+        status, out = self.judged(PROTECTED, rules=partial)
+        self.assertEqual(status, 1)
+        self.assertIn("1 of 2", out)
 
     def test_required_reviewers_and_a_tag_policy_pass(self) -> None:
         self.assertEqual(self.judge(PROTECTED), 0)

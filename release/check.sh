@@ -103,19 +103,25 @@ check_api() {
 # The publishing job runs in a GitHub environment whose required reviewers approve each
 # release. GitHub skips the approval when the environment has no reviewers (or does not
 # exist, in which case it is created without any), so the job confirms the protection
-# before it signs or publishes anything.
+# before it signs or publishes anything: required reviewers, and deployments limited by
+# custom rules to the one tag rule v* (no branch rule, no other pattern).
 check_approval() {
-  local environment=${1:-release} description status=0
+  local environment=${1:-release} dir status=0
+  local repository=${GITHUB_REPOSITORY:?approval: GITHUB_REPOSITORY is not set}
   command -v gh >/dev/null || die "approval: gh is not installed"
-  description=$(mktemp)
-  gh api "repos/${GITHUB_REPOSITORY:?approval: GITHUB_REPOSITORY is not set}/environments/$environment" >"$description" || status=$?
+  dir=$(mktemp -d)
+  gh api "repos/$repository/environments/$environment" >"$dir/environment.json" || status=$?
   if [[ $status -ne 0 ]]; then
-    rm -f "$description"
-    echo "approval: FAIL (cannot read the environment $environment of $GITHUB_REPOSITORY)"
+    rm -rf "$dir"
+    echo "approval: FAIL (cannot read the environment $environment of $repository)"
     return 1
   fi
-  releasing approval "$environment" "$description" || status=$?
-  rm -f "$description"
+  # Answered only when the environment uses custom rules; without them the environment's
+  # description alone fails the check, and "null" stands for the missing listing.
+  gh api "repos/$repository/environments/$environment/deployment-branch-policies?per_page=100" \
+    >"$dir/policies.json" || echo null >"$dir/policies.json"
+  releasing approval "$environment" "$dir/environment.json" "$dir/policies.json" || status=$?
+  rm -rf "$dir"
   return "$status"
 }
 

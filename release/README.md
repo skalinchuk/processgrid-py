@@ -9,7 +9,7 @@ Every check is a command of [`check.sh`](check.sh), run from the repository root
 The [release workflow](../.github/workflows/release.yml) has no other trigger: no schedule, no manual dispatch, no event an automated agent or bot could cause.
 It refuses a tag pushed by a bot account and a tag whose commit is not on `main`.
 The tag builds and checks the release; signing and publishing run in a separate job in the `release` environment, which waits until one of the environment's required reviewers approves the run in GitHub.
-That job first reads the environment's protection (`release/check.sh approval`) and fails, before signing anything, unless the environment requires a reviewer and accepts only release tags.
+That job first reads the environment's protection (`release/check.sh approval`) and fails, before signing anything, unless the environment requires a reviewer and accepts only release tags: its deployments are limited to **selected branches and tags** (not to protected branches, not to none), and the only rule there is the tag rule `v*` (no branch rule, no other pattern). The check reads the environment and the list of its deployment rules from the GitHub REST API.
 Never automate the tag push or the approval.
 
 ### Repository settings a release needs

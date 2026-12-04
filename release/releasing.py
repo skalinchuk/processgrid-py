@@ -649,11 +649,15 @@ def cmd_version(args: list[str]) -> int:
     return 0
 
 
+RELEASE_TAGS = "v*"
+
+
 def approval_problems(environment: str, data: object) -> list[str]:
     """Return why a GitHub environment does not hold a release for a person's approval.
 
     ``data`` is the environment as the GitHub REST API returns it
-    (``GET /repos/{owner}/{repo}/environments/{name}``).
+    (``GET /repos/{owner}/{repo}/environments/{name}``). Its deployment rules are judged
+    separately, by ``deployment_rule_problems``.
     """
     env = as_dict(data)
     if env is None or env.get("name") != environment:
@@ -671,32 +675,102 @@ def approval_problems(environment: str, data: object) -> list[str]:
             f"the environment {environment!r} has no required reviewers, so nobody"
             " approves the release"
         )
-    if as_dict(env.get("deployment_branch_policy")) is None:
+    policy = as_dict(env.get("deployment_branch_policy"))
+    if policy is None:
         problems.append(
             f"the environment {environment!r} accepts deployments from any branch or"
-            " tag; limit it to the release tags v*"
+            f" tag; limit it to the release tags {RELEASE_TAGS}"
+        )
+    elif policy.get("protected_branches") is not False:
+        problems.append(
+            f"the environment {environment!r} accepts deployments from protected"
+            f" branches; limit it to the release tags {RELEASE_TAGS} (selected"
+            " branches and tags)"
+        )
+    elif policy.get("custom_branch_policies") is not True:
+        problems.append(
+            f"the environment {environment!r} does not use selected branches and tags;"
+            f" limit it to the release tags {RELEASE_TAGS}"
         )
     return problems
 
 
-def cmd_approval(args: list[str]) -> int:
-    """Check that the release environment requires a person's approval."""
-    environment, path = args[0], Path(args[1])
+def deployment_rules(data: object) -> list[dict[str, object]]:
+    """Return the deployment rules of an environment from the API's listing.
+
+    ``data`` is the answer of
+    ``GET /repos/{owner}/{repo}/environments/{name}/deployment-branch-policies``:
+    ``{"total_count": n, "branch_policies": [{"name": ..., "type": "tag"|"branch"}]}``.
+    """
+    listing = as_dict(data)
+    if listing is None or not isinstance(listing.get("branch_policies"), list):
+        message = "the deployment rules of the environment could not be read"
+        raise ReleaseError(message)
+    rules = [as_dict(rule) or {} for rule in as_list(listing.get("branch_policies"))]
+    total = listing.get("total_count")
+    if total != len(rules):
+        message = (
+            f"the listing holds {len(rules)} of {total} deployment rules;"
+            " the rest were not read"
+        )
+        raise ReleaseError(message)
+    return rules
+
+
+def deployment_rule_problems(
+    environment: str, rules: list[dict[str, object]]
+) -> list[str]:
+    """Return why the deployment rules do not limit the environment to release tags."""
+    if not rules:
+        message = (
+            f"the environment {environment!r} has no deployment rule; add the one tag"
+            f" rule {RELEASE_TAGS}"
+        )
+        return [message]
+    return [
+        f"the environment {environment!r} has the {rule.get('type') or 'branch'} rule"
+        f" {rule.get('name')!r}; the only rule allowed is the tag rule {RELEASE_TAGS}"
+        for rule in rules
+        if rule.get("type") != "tag" or rule.get("name") != RELEASE_TAGS
+    ]
+
+
+def read_json(path: Path, what: str) -> object:
+    """Read the JSON document at ``path``, an answer of the API."""
     try:
         data: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        message = f"cannot read the environment description {path}: {error}"
+        message = f"cannot read {what} {path}: {error}"
         raise ReleaseError(message) from error
+    return data
+
+
+def cmd_approval(args: list[str]) -> int:
+    """Check that the release environment requires a person's approval.
+
+    ``args``: the environment's name, then the files holding the API's description of
+    the environment and the listing of its deployment rules.
+    """
+    environment = args[0]
+    data = read_json(Path(args[1]), "the environment description")
     problems = approval_problems(environment, data)
+    rules: list[dict[str, object]] = []
+    if not problems:
+        rules = deployment_rules(
+            read_json(Path(args[2]), "the deployment rules of the environment")
+        )
+        problems = deployment_rule_problems(environment, rules)
     if problems:
         for problem in problems:
             print(f"  {problem}")
         print(
-            f"approval: FAIL (publishing needs the protected environment {environment})"
+            f"approval: FAIL (publishing needs the protected environment {environment},"
+            f" deployed only from the release tags {RELEASE_TAGS})"
         )
         return 1
     print(
-        f"approval: OK (the environment {environment} requires a reviewer's approval)"
+        f"approval: OK (the environment {environment} requires a reviewer's approval;"
+        f" {len(rules)} deployment rule(s): tag {RELEASE_TAGS})"
     )
     return 0
 
@@ -707,7 +781,7 @@ COMMANDS = {
     "schemas": (cmd_schemas, 1),
     "version": (cmd_version, 1),
     "previous": (cmd_previous, 1),
-    "approval": (cmd_approval, 2),
+    "approval": (cmd_approval, 3),
 }
 
 
