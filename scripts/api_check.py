@@ -8,7 +8,8 @@ being checked names the candidate, never its baseline, so the check gives the sa
 commit before and after it is tagged. ``--against`` names the previous release explicitly, as the
 release workflow does; it must be a release tag on an ancestor of ``HEAD`` other than ``HEAD``.
 Without a previous release, nothing is compared and the check passes; the first release defines
-the API.
+the API. That holds only when git lists the tags and none is a release tag: a failure to read
+``HEAD`` or to list the tags fails the check, with git's error.
 
 A breaking change is allowed when the version in ``pyproject.toml`` bumps the major part over the
 previous release's, or, while that release is below 1.0.0, bumps the minor part (semantic
@@ -41,6 +42,15 @@ def git(root: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def git_or_fail(root: Path, what: str, *args: str) -> str:
+    """Run git in ``root`` and return its output; fail naming ``what`` and git's error."""
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        error = result.stderr.strip() or f"exit status {result.returncode}"
+        raise ApiCheckError(f"cannot {what}: git {' '.join(args)} failed: {error}")
+    return result.stdout.strip()
+
+
 def tag_version(tag: str) -> Version | None:
     """Return the version a release tag names, or None when ``tag`` is not a release tag."""
     match = TAG.match(tag)
@@ -56,13 +66,22 @@ def commit_of(root: Path, ref: str) -> str | None:
 
 
 def previous_release(root: Path) -> tuple[str, Version] | None:
-    """Return the highest release tag reachable from HEAD and not on HEAD, or None."""
-    head = commit_of(root, "HEAD")
-    listing = git(root, "tag", "--merged", "HEAD", "--list", "v*")
+    """Return the highest release tag reachable from HEAD and not on HEAD, or None.
+
+    None means that git listed the tags and none is a release; a failure to read ``HEAD`` or
+    to list the tags fails the check instead of passing as a first release.
+    """
+    head = git_or_fail(root, "read HEAD", "rev-parse", "--verify", "HEAD^{commit}")
+    listing = git_or_fail(root, "list the release tags", "tag", "--merged", "HEAD", "--list", "v*")
     releases: list[tuple[Version, str]] = []
-    for tag in (listing or "").splitlines():
+    for tag in listing.splitlines():
         version = tag_version(tag)
-        if version is not None and commit_of(root, f"refs/tags/{tag}") != head:
+        if version is None:
+            continue
+        commit = git_or_fail(
+            root, f"read the tag {tag}", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"
+        )
+        if commit != head:
             releases.append((version, tag))
     if not releases:
         return None

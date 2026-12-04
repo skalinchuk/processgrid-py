@@ -1,5 +1,7 @@
 """The API check picks the previous release, never the candidate, as its baseline."""
 
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -111,5 +113,51 @@ def test_the_first_release_has_nothing_to_compare(
     git(tmp_path, "init", "-q", "-b", "main")
     commit(tmp_path, "0.1.0", COMPATIBLE, "feat: area")
     git(tmp_path, "tag", "v0.1.0")
+    assert main([], tmp_path) == 0
+    assert verdict(capsys).startswith("api: PASS: no previous release")
+
+
+def test_a_history_without_head_fails_naming_the_git_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert main([], tmp_path) == 1
+    shown = verdict(capsys)
+    assert shown.startswith("api: FAIL: cannot read HEAD: git rev-parse")
+    assert "Needed a single revision" in shown
+
+
+def test_a_failure_to_list_the_tags_fails_naming_the_git_error(
+    repo: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A git that reads HEAD but cannot list the tags, as with a damaged or unreadable ref store.
+    real = shutil.which("git")
+    assert real is not None
+    shim = tmp_path_factory.mktemp("bin") / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = tag ]; then echo "fatal: cannot list the tags" >&2; exit 128; fi\n'
+        f'exec "{real}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim.parent}{os.pathsep}{os.environ['PATH']}")
+    assert main([], repo) == 1
+    assert verdict(capsys) == (
+        "api: FAIL: cannot list the release tags: git tag --merged HEAD --list v* failed: "
+        "fatal: cannot list the tags"
+    )
+
+
+def test_no_release_tag_is_the_first_release(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "src" / PACKAGE).mkdir(parents=True)
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path, "0.1.0", COMPATIBLE, "feat: area")
+    git(tmp_path, "tag", "release-candidate")
     assert main([], tmp_path) == 0
     assert verdict(capsys).startswith("api: PASS: no previous release")
