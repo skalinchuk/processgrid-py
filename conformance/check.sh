@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Conformance and eval slots of this repository.
+#
+#   conformance/check.sh slots                     say which slots the engine has activated
+#   conformance/check.sh fetch <dir>               download the pinned specification release,
+#                                                  verify its SHA-256, unpack it into <dir>
+#   conformance/check.sh conformance [<result>]    fetch, run the engine's conformance runner,
+#                                                  require 100 % (default result:
+#                                                  dist/conformance-result.json)
+#   conformance/check.sh evals                     run the engine's eval suites
+#   conformance/check.sh authoring-evals           run the specification's authoring benchmark
+#
+# A slot is active when `scripts/verify.sh --list` names it. An inactive slot is skipped
+# with a message naming the command the engine must provide:
+#
+#   scripts/verify.sh conformance <spec-dir> <result-file>
+#       run the conformance suite of the specification unpacked in <spec-dir> and write the
+#       result in the specification's conformance result format to <result-file>
+#   scripts/verify.sh evals
+#       run `pg eval` on every eval suite of the repository; fail when a suite is below its
+#       threshold
+#   scripts/verify.sh authoring-evals
+#       run the specification's authoring benchmark; fail on any regression in authoring
+#       success against the recorded baseline
+#
+# Run from the repository root. Needs: bash, curl, tar, python3 (3.11 or later).
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+pin_file="$here/spec-release.txt"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$root"
+
+die() { echo "$*" >&2; exit 1; }
+
+declare -A slot_command=(
+  [conformance]="scripts/verify.sh conformance <spec-dir> <result-file> (the conformance runner: run the specification's suite, write the result in its conformance result format, 100 % required)"
+  [evals]="scripts/verify.sh evals (run \`pg eval\` on every eval suite; fail when a suite is below its threshold)"
+  [authoring-evals]="scripts/verify.sh authoring-evals (run the specification's authoring benchmark; fail on any regression in authoring success)"
+)
+slots=(conformance evals authoring-evals)
+
+# The checks the engine names, read once. Only a listing that succeeded says a slot is
+# inactive: a verifier that is missing, fails or lists nothing at all is an error.
+listed=""
+listed_ok=0
+list_checks() {
+  [[ $listed_ok -eq 1 ]] && return 0
+  local status=0
+  if [[ ! -x scripts/verify.sh ]]; then
+    die "conformance: FAIL (scripts/verify.sh is missing or not executable; cannot tell which slots are active)"
+  fi
+  listed=$(scripts/verify.sh --list) || status=$?
+  if [[ $status -ne 0 ]]; then
+    die "conformance: FAIL (scripts/verify.sh --list exited with $status; cannot tell which slots are active)"
+  fi
+  if [[ -z ${listed//[[:space:]]/} ]]; then
+    die "conformance: FAIL (scripts/verify.sh --list named no check; cannot tell which slots are active)"
+  fi
+  listed_ok=1
+}
+
+active() { list_checks && grep -qxF "$1" <<<"$listed"; }
+
+# Print a GitHub Actions annotation in CI, a plain line elsewhere.
+notice() {
+  if [[ ${GITHUB_ACTIONS:-} == true ]]; then echo "::notice title=$1::$2"; else echo "$1: $2"; fi
+}
+
+skip() {
+  notice "$1 skipped" "the engine does not provide it yet; to activate it, add the check '$1' to scripts/verify.sh: ${slot_command[$1]}"
+}
+
+pin() {
+  local value
+  value=$(sed -n "s/^$1=//p" "$pin_file" | tail -n 1)
+  [[ -n $value ]] || die "conformance: FAIL ('$1' is empty in conformance/spec-release.txt; pin the specification release first)"
+  echo "$value"
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+do_slots() {
+  local slot state
+  list_checks
+  for slot in "${slots[@]}"; do
+    if active "$slot"; then state=true; else state=false; skip "$slot"; fi
+    echo "$slot: active=$state"
+    if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo "$slot=$state" >>"$GITHUB_OUTPUT"; fi
+  done
+}
+
+do_fetch() {
+  local dir=${1:?usage: conformance/check.sh fetch <dir>} url want got version root archive=$work/spec.tar.gz tops
+  version=$(pin version)
+  url=$(pin url)
+  want=$(pin sha256)
+  root=processgrid-spec-$version
+  curl -sSfL --retry 3 -o "$archive" "$url" || die "conformance: FAIL (cannot download $url)"
+  got=$(sha256 "$archive")
+  if [[ $got != "$want" ]]; then
+    die "conformance: FAIL (digest mismatch for $url: pinned $want, fetched $got)"
+  fi
+  # A release archive holds exactly one top-level directory, processgrid-spec-<version>/; its name
+  # is the only place the archive states its version, so it must be the pinned one.
+  tops=$(tar -tzf "$archive" | sed -e 's#^\./##' -e 's#/.*##' | grep -v '^$' | sort -u) ||
+    die "conformance: FAIL (cannot list $url)"
+  if [[ $tops != "$root" ]]; then
+    die "conformance: FAIL (the archive is not the pinned version $version: expected the single top-level directory $root/, found: $(tr '\n' ' ' <<<"$tops"))"
+  fi
+  rm -rf "$dir" && mkdir -p "$dir"
+  tar -xzf "$archive" -C "$dir" --strip-components=1
+  [[ -d $dir/conformance/cases ]] || die "conformance: FAIL (the archive has no conformance/cases directory)"
+  [[ -f $dir/conformance/result.schema.json ]] ||
+    die "conformance: FAIL (the archive has no conformance/result.schema.json)"
+  echo "fetch: OK (specification $version, sha256 $got, in $dir)"
+}
+
+do_conformance() {
+  local result=${1:-dist/conformance-result.json} status=0
+  list_checks
+  if ! active conformance; then skip conformance; return 0; fi
+  do_fetch "$work/spec"
+  mkdir -p "$(dirname "$result")"
+  rm -f "$result"
+  scripts/verify.sh conformance "$work/spec" "$result" || status=$?
+  [[ -f $result ]] || die "conformance: FAIL (the runner wrote no result file at $result)"
+  python3 "$here/result.py" "$result" "$(pin version)" "$work/spec" || status=1
+  if [[ $status -ne 0 ]]; then
+    echo "conformance: FAIL (runner exit status or result above)"
+    return 1
+  fi
+}
+
+do_slot() {
+  list_checks
+  if ! active "$1"; then skip "$1"; return 0; fi
+  scripts/verify.sh "$1"
+}
+
+command=${1:-}
+[[ -n $command ]] || die "usage: conformance/check.sh slots|fetch|conformance|evals|authoring-evals [args]"
+shift
+case $command in
+  slots) do_slots ;;
+  fetch) do_fetch "$@" ;;
+  conformance) do_conformance "$@" ;;
+  evals | authoring-evals) do_slot "$command" ;;
+  *) die "unknown command '$command'" ;;
+esac

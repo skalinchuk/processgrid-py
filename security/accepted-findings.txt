@@ -1,0 +1,12 @@
+# Accepted security findings. Every line accepts one finding of one control until a date:
+#
+#   <control>  <finding-id>  <expires YYYY-MM-DD>  <reason>
+#
+# control     one of: sast, deps, secrets, sbom, forbidden-terms
+# finding-id  exactly as security/check.sh prints it after "finding id:"
+# expires     the last day the acceptance holds; from the next day every control fails until
+#             the line is removed or renewed with a new reason
+# reason      why the finding is not a risk here, or what is being done about it, and by whom
+#
+# Example (commented out):
+# deps  GHSA-xxxx-xxxx-xxxx  2027-01-31  No fixed release yet; the affected function is never called (see issue 42).

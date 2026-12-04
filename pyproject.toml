@@ -1,0 +1,136 @@
+[project]
+name = "processgrid"
+version = "0.1.0"
+description = "A sample engine."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+    "griffe>=2.4",
+    "hypothesis>=6.170",
+    "import-linter>=2.17",
+    "mutmut>=3.9",
+    "mypy>=2.4",
+    "pyright>=1.1.414",
+    "pytest>=9.2",
+    "pytest-benchmark>=5.3",
+    "pytest-cov>=7.1",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.24,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The import package, named explicitly: it need not match the distribution name.
+module-name = "processgrid"
+
+# --- Format and lint ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "PTH", "RUF", "ANN", "S", "PL", "PT",
+    "D", "TID", "TC", "ERA",
+]
+ignore = [
+    "D203", "D213",  # one docstring layout: summary on the first line, no blank line before
+    "PLR2004",       # magic values are the point of test vectors
+]
+
+[tool.ruff.lint.flake8-annotations]
+# No Any anywhere, so none in the public API.
+allow-star-arg-any = false
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D", "PLR0913"]
+"tests/scripts/**" = ["S603", "S607"]
+"scripts/**" = ["T201", "S603", "S607"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# --- Types -------------------------------------------------------------------------------------
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+reportUnnecessaryTypeIgnoreComment = "error"
+# The tests of the gate scripts import them as top-level modules.
+extraPaths = ["scripts"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests", "scripts"]
+mypy_path = "src:scripts"
+# No Any in the public API: explicit Any is an error, as is Any leaking from an untyped import.
+disallow_any_explicit = true
+disallow_any_unimported = true
+disallow_any_decorated = false
+warn_unreachable = true
+
+# --- Tests -------------------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The tests of the gate scripts (tests/scripts/) import them as top-level modules.
+pythonpath = ["scripts"]
+addopts = ["-q", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+# --- Architecture ------------------------------------------------------------------------------
+
+[tool.importlinter]
+root_package = "processgrid"
+
+[[tool.importlinter.contracts]]
+name = "The core imports no adapter"
+type = "forbidden"
+source_modules = ["processgrid.core"]
+forbidden_modules = ["processgrid.adapters"]
+
+# --- Mutation testing --------------------------------------------------------------------------
+
+[tool.mutmut]
+# The whole package is copied into the mutation working directory; only the core is mutated.
+source_paths = ["src/"]
+only_mutate = ["src/processgrid/core/*"]
+pytest_add_cli_args_test_selection = ["tests/unit/", "tests/property/"]
+
+# --- Gate thresholds (read by the gate scripts in scripts/) -------------------------------------
+
+[tool.quality-gates]
+# The lowest allowed line coverage and branch coverage of the core by the unit tests, in percent.
+# Each is gated on its own: covered branches never make up for uncovered lines.
+coverage-min-lines = 90
+coverage-min-branches = 90
+# The largest allowed slowdown of a benchmark relative to benchmarks/baseline.json.
+benchmark-max-regression = 0.05
+# The lowest allowed mutation score of the core, in percent (killed mutants over all mutants that
+# were not skipped). 100 means that any surviving mutant fails the check; a timed-out mutant fails
+# it whatever the score. An equivalent mutant is excluded at its line with "# pragma: no mutate"
+# and a comment giving the reason, never by lowering this value.
+mutation-min-score = 100

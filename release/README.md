@@ -1,0 +1,92 @@
+# Releases
+
+How this repository is versioned and released, and the checks that keep a release honest.
+Every check is a command of [`check.sh`](check.sh), run from the repository root; the logic is in [`releasing.py`](releasing.py) (Python 3.11 or later, standard library only).
+
+## Who releases
+
+**A release is started only by a maintainer pushing a version tag, and published only after a maintainer approves it.**
+The [release workflow](../.github/workflows/release.yml) has no other trigger: no schedule, no manual dispatch, no event an automated agent or bot could cause.
+It refuses a tag pushed by a bot account and a tag whose commit is not on `main`.
+The tag builds and checks the release; signing and publishing run in a separate job in the `release` environment, which waits until one of the environment's required reviewers approves the run in GitHub.
+That job first reads the environment's protection (`release/check.sh approval`) and fails, before signing anything, unless the environment requires a reviewer and accepts only release tags.
+Never automate the tag push or the approval.
+
+### Repository settings a release needs
+
+Publishing stays disabled until these are in place; check them before the first release and whenever maintainers change.
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| Environment `release` | Settings, Environments | **Required reviewers**: the maintainers who may publish (a team or people, not a bot); **Prevent self-review** on, so that the person who pushed the tag is not the one who approves it, where there are two maintainers or more |
+| Deployment branches and tags of `release` | the same environment | **Selected branches and tags**, with the one tag rule `v*` |
+| Tag ruleset for `v*` | Settings, Rules, Rulesets | Target tags `v*`; restrict creations, updates and deletions to the maintainers (bypass list), so that nobody else can push or move a release tag |
+
+Without the environment GitHub creates it on the first run with no protection; the approval check then fails the job, and nothing is published.
+
+To release version `X.Y.Z`:
+
+1. Set the version in the package metadata (`pyproject.toml` or `package.json`) to `X.Y.Z` and merge that change to `main`.
+2. Check locally: `release/check.sh version vX.Y.Z` after tagging, or `release/check.sh schemas` and `release/check.sh changelog` before.
+3. Push an annotated tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. A pre-release is `vX.Y.Z-rc.1`.
+
+The workflow then builds and checks the release, waits for a maintainer's approval, and publishes:
+
+| Step | Command |
+| --- | --- |
+| Lint the commits since the previous release | `release/check.sh commits vX.Y.Z` |
+| Check the version against the metadata, the commits and the schemas | `release/check.sh version vX.Y.Z` |
+| Compare the public API with the previous release (the engine's `scripts/verify.sh api --against <previous-tag>`) | `release/check.sh api vX.Y.Z` |
+| Build the artefacts into `dist/` | `scripts/verify.sh build` |
+| Add the SBOM to `dist/` | `security/check.sh sbom dist/sbom.cdx.json` |
+| Write the release notes | `release/check.sh changelog "" vX.Y.Z` |
+| Wait for a required reviewer of the `release` environment to approve, then confirm the environment's protection | GitHub, then `release/check.sh approval release` |
+| Sign every artefact with Sigstore, keyless; a `<file>.sigstore.json` bundle beside each | `release/check.sh sign <dir>` |
+| Attach SLSA build provenance as a GitHub artifact attestation | `actions/attest-build-provenance` |
+| Create the GitHub release with the artefacts, bundles and notes | `release/check.sh publish vX.Y.Z <dir> <notes>` |
+
+A user verifies an artefact with `cosign verify-blob --bundle <file>.sigstore.json --certificate-identity-regexp '<repository URL>/.github/workflows/release.yml@.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>`, or its provenance with `gh attestation verify <file> --repo <owner>/<repository>`.
+Publishing to a package registry is a separate step that the engine adds when it is ready to publish.
+
+## Conventional commits
+
+Every commit message is a [Conventional Commit](https://www.conventionalcommits.org/): `<type>(<scope>)!: <subject>`, scope and `!` optional, at most 72 characters (`COMMIT_SUBJECT_MAX` changes it), no trailing period.
+Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `style`, `revert`.
+A breaking change is marked by `!` or by a `BREAKING CHANGE:` footer.
+`release/check.sh commits [<range>]` fails on any other message; the [commits workflow](../.github/workflows/commits.yml) runs it on every pull request and push to `main`.
+Merge commits are not linted.
+
+## Changelog
+
+`release/check.sh changelog [<from>] [<to>]` prints the section of a release in Markdown, from the commits: breaking changes, features, fixes, performance and reverts.
+Other types are not user-facing and are left out.
+The release workflow uses it as the release notes; the commits workflow shows the next release's section in its summary.
+
+## Version and schema compatibility
+
+`release/check.sh version <tag>` fails unless the tag equals the version in the package metadata and the step from the previous release is at least as large as the change:
+
+| Change since the previous release | Step needed |
+| --- | --- |
+| A commit marked breaking, or a breaking change to a published schema | major (minor before 1.0.0) |
+| A `feat` commit, or an additive change to a published schema | minor |
+| Anything else | patch |
+
+Before 1.0.0 a breaking change needs a minor step, as Semantic Versioning allows for initial development.
+
+**The previous release** of a tag is the highest release tag (pre-releases left out) in the tag's history other than the tag itself, even one on the same commit; `release/check.sh previous <tag>` prints it.
+Releases are made in one line, on `main`: a tag that is not above the previous release fails every check that compares with it, rather than being treated as a first release.
+The same previous release is the baseline of the engine's public-API check in the release workflow, `release/check.sh api <tag>`, which runs `scripts/verify.sh api --against <previous-tag>`: the version being published is compared with the API its users already have, and a tag on the current commit is never its own baseline.
+
+**Published schemas** are the JSON Schemas the engine publishes for others to rely on.
+An engine keeps them in `schemas/` at the repository root, as `*.schema.json` files, at the path they are published under.
+A schema is identified by that path: moving it is removing one schema and adding another.
+
+A change is **breaking** when a document valid under the old schema can be invalid under the new one: a schema removed, a property newly required, a type narrowed, an enum value removed, a bound tightened, `additionalProperties` closed, a `$ref`, `pattern`, `format`, `const`, conditional (`if`, `then`, `else`) or dependency keyword added or changed, a subschema replaced by one that accepts less.
+It is **additive** when the new schema accepts more: a schema added, a requirement dropped, a type widened, an enum value added, a bound loosened, a constraint dropped.
+Changes to annotations (`title`, `description`, `examples`, `default`, `deprecated`, ...) are patches.
+
+A property added to `properties` is judged against what the object allowed under that name before: in an object that rejected other properties (`additionalProperties: false`) it is additive; in an open object, where any value was valid under that name, it is breaking unless its schema accepts every value (`{"label": 7}` was valid before a string property `label` was added).
+A property removed from `properties` is judged the same way against what the object allows under that name now.
+A name that a pattern of `patternProperties` may match, an identity keyword (`$schema`, `$id`, `$anchor`, ...) changed, and any keyword the check does not know are treated as breaking: the check does not guess.
+`release/check.sh schemas [<base>]` lists the changes since a revision, the last release by default, with their level.

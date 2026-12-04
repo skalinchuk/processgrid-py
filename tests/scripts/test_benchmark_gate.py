@@ -1,0 +1,107 @@
+"""The benchmark gate compares each attempt with its own calibration."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from benchmark_gate import CALIBRATION, main
+
+NAME = "test_checksum_16k"
+
+
+def result(directory: Path, attempt: int, calibration: float, workload: float) -> str:
+    """Write the result file of one attempt and return its path."""
+    path = directory / f"benchmark-{attempt}.json"
+    report = {
+        "benchmarks": [
+            {"name": CALIBRATION, "stats": {"min": calibration}},
+            {"name": NAME, "stats": {"min": workload}},
+        ]
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture
+def baseline(tmp_path: Path) -> Path:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {NAME: 1.915}}), encoding="utf-8")
+    return path
+
+
+def test_a_healthy_retry_passes_after_a_slow_first_attempt(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Attempt 1 is 14.9 % slower; attempts 2 and 3 are at 1.9, within 5 %. Mixing the best
+    # calibration of one attempt with the best workload of another would give 2.2 and fail.
+    files = [
+        result(tmp_path, 1, 1.0, 2.2),
+        result(tmp_path, 2, 2.0, 3.8),
+        result(tmp_path, 3, 2.0, 3.8),
+    ]
+    assert main(files, baseline) == 0
+    assert (
+        capsys.readouterr()
+        .out.strip()
+        .endswith("benchmark: PASS: 1 benchmark(s) within 5% of the baseline")
+    )
+
+
+def test_a_slowdown_in_every_attempt_fails(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = [
+        result(tmp_path, 1, 1.0, 2.2),
+        result(tmp_path, 2, 2.0, 4.4),
+        result(tmp_path, 3, 2.0, 4.2),
+    ]
+    assert main(files, baseline) == 1
+    assert (
+        capsys.readouterr()
+        .out.strip()
+        .endswith(f"benchmark: FAIL: {NAME}: +9.7% exceeds 5% in every attempt")
+    )
+
+
+def test_one_attempt_within_the_threshold_passes(tmp_path: Path, baseline: Path) -> None:
+    assert main([result(tmp_path, 1, 1.0, 2.0)], baseline) == 0
+    assert main([result(tmp_path, 1, 1.0, 2.02)], baseline) == 1
+
+
+def test_an_attempt_without_calibration_fails(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "benchmark-1.json"
+    path.write_text(
+        json.dumps({"benchmarks": [{"name": NAME, "stats": {"min": 1.0}}]}), encoding="utf-8"
+    )
+    assert main([str(path)], baseline) == 1
+    assert f"no usable {CALIBRATION} result" in capsys.readouterr().out
+
+
+def test_update_records_the_lowest_ratio_of_each_attempt(tmp_path: Path) -> None:
+    target = tmp_path / "baseline.json"
+    files = [result(tmp_path, 1, 1.0, 2.2), result(tmp_path, 2, 2.0, 3.8)]
+    assert main(["--update", *files], target) == 0
+    assert json.loads(target.read_text(encoding="utf-8"))["benchmarks"] == {NAME: 1.9}
+
+
+def test_update_fails_when_the_baseline_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "missing" / "baseline.json"
+    assert main(["--update", result(tmp_path, 1, 1.0, 2.0)], target) == 1
+    assert "benchmark: FAIL: cannot write the baseline" in capsys.readouterr().out
+    assert not target.exists()
+
+
+def test_update_fails_without_a_benchmark(tmp_path: Path) -> None:
+    path = tmp_path / "benchmark-1.json"
+    path.write_text(
+        json.dumps({"benchmarks": [{"name": CALIBRATION, "stats": {"min": 1.0}}]}),
+        encoding="utf-8",
+    )
+    target = tmp_path / "baseline.json"
+    assert main(["--update", str(path)], target) == 1
+    assert not target.exists()

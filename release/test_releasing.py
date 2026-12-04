@@ -1,0 +1,324 @@
+"""Tests of the release checks: ``python3 -m unittest discover -s release``.
+
+Standard library only, like the checks. The schema cases name a witness document: one
+the old schema accepts and the new one rejects, for every change judged breaking.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import releasing
+
+HERE = Path(__file__).resolve().parent
+GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+
+OPEN = {"type": "object", "properties": {"name": {"type": "string"}}}
+CLOSED = {**OPEN, "additionalProperties": False}
+
+
+def with_label(schema: dict[str, object], label: object) -> dict[str, object]:
+    """Return ``schema`` with a ``label`` property of the given schema."""
+    properties = dict(releasing.as_dict(schema["properties"]) or {})
+    properties["label"] = label
+    return {**schema, "properties": properties}
+
+
+def level(old: object, new: object) -> str:
+    """Return the change level between two schemas."""
+    changes = releasing.Changes([])
+    releasing.compare(old, new, "s", changes)
+    return changes.level
+
+
+class SchemaLevels(unittest.TestCase):
+    """The level of a schema change follows which documents stay valid."""
+
+    def test_property_added_to_an_open_object_breaks(self) -> None:
+        # Witness: {"label": 7}, valid before (any value), invalid after (not a string).
+        new = with_label(OPEN, {"type": "string"})
+        self.assertEqual(level(OPEN, new), "major")
+
+    def test_property_added_to_a_closed_object_adds(self) -> None:
+        # Before, any "label" was rejected; now some are accepted.
+        new = with_label(CLOSED, {"type": "string"})
+        self.assertEqual(level(CLOSED, new), "minor")
+
+    def test_property_added_that_accepts_anything_adds(self) -> None:
+        self.assertEqual(level(OPEN, with_label(OPEN, {})), "minor")
+
+    def test_property_added_is_judged_against_additional_properties(self) -> None:
+        old = {**OPEN, "additionalProperties": {"type": "string"}}
+        # Witness: {"label": "x"}, valid before, invalid after.
+        self.assertEqual(level(old, with_label(old, {"type": "integer"})), "major")
+        widened = with_label(old, {"type": ["string", "integer"]})
+        self.assertEqual(level(old, widened), "minor")
+
+    def test_property_added_under_a_pattern_is_breaking(self) -> None:
+        old = {**OPEN, "patternProperties": {"^la": {"type": "string"}}}
+        self.assertEqual(level(old, with_label(old, {"type": "string"})), "major")
+
+    def test_property_removed_from_an_open_object_adds(self) -> None:
+        old = with_label(OPEN, {"type": "string"})
+        self.assertEqual(level(old, OPEN), "minor")
+
+    def test_property_removed_from_a_closed_object_breaks(self) -> None:
+        # Witness: {"label": "x"}, valid before, rejected as an extra property after.
+        old = with_label(CLOSED, {"type": "string"})
+        self.assertEqual(level(old, CLOSED), "major")
+
+    def test_an_unknown_keyword_is_breaking(self) -> None:
+        # Unknown to the comparison, so it cannot tell what the keyword accepts.
+        self.assertEqual(level(OPEN, {**OPEN, "x-check": True}), "major")
+
+    def test_conditional_and_dependent_keywords_are_breaking(self) -> None:
+        # Witness: {"name": "x"}, valid before, missing "label" after.
+        dependent = {**OPEN, "dependentRequired": {"name": ["label"]}}
+        self.assertEqual(level(OPEN, dependent), "major")
+        conditional = {
+            **OPEN,
+            "if": {"required": ["name"]},
+            "then": {"minProperties": 2},
+        }
+        self.assertEqual(level(OPEN, conditional), "major")
+        self.assertEqual(level(dependent, OPEN), "minor")
+
+    def test_identity_keywords_are_breaking(self) -> None:
+        self.assertEqual(level(OPEN, {**OPEN, "$id": "https://example.org/a"}), "major")
+
+    def test_annotations_are_a_patch(self) -> None:
+        described = {**OPEN, "description": "A thing.", "examples": [{}]}
+        self.assertEqual(level(OPEN, described), "patch")
+
+    def test_false_to_a_schema_adds(self) -> None:
+        self.assertEqual(level(False, {"type": "string"}), "minor")
+        self.assertEqual(level({"type": "string"}, False), "major")
+
+
+class Repository(unittest.TestCase):
+    """A scratch repository holding the release checks and a package version."""
+
+    def setUp(self) -> None:
+        """Create the repository with an initial commit."""
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        shutil.copytree(
+            HERE,
+            self.root / "release",
+            ignore=shutil.ignore_patterns("__pycache__", "test_*"),
+        )
+        self.git("init", "-q", "-b", "main")
+        self.set_version("0.1.0")
+        self.commit("feat: initial")
+
+    def git(self, *args: str) -> str:
+        """Run git in the repository."""
+        done = subprocess.run(
+            ["git", *args],
+            cwd=self.root,
+            env={**os.environ, **GIT_ENV},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout
+
+    def set_version(self, version: str) -> None:
+        """Write the package metadata with ``version``."""
+        text = f'[project]\nname = "sample"\nversion = "{version}"\n'
+        (self.root / "pyproject.toml").write_text(text, encoding="utf-8")
+
+    def write_schema(self, schema: object) -> None:
+        """Publish ``schema`` as ``schemas/thing.schema.json``."""
+        path = self.root / "schemas" / "thing.schema.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(schema), encoding="utf-8")
+
+    def commit(self, message: str) -> None:
+        """Commit everything."""
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def check(self, *args: str) -> tuple[int, str]:
+        """Run ``release/check.sh`` and return its exit status and output."""
+        done = subprocess.run(
+            [str(self.root / "release" / "check.sh"), *args],
+            cwd=self.root,
+            env={**os.environ, **GIT_ENV},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return done.returncode, done.stdout + done.stderr
+
+
+class VersionCommand(Repository):
+    """``release/check.sh version`` against schema changes and release history."""
+
+    def release(self, version: str, message: str) -> None:
+        """Set the version, commit and tag it."""
+        self.set_version(version)
+        self.commit(message)
+        self.git("tag", f"v{version}")
+
+    def test_a_breaking_schema_change_needs_a_major_step(self) -> None:
+        self.write_schema(OPEN)
+        self.release("1.0.0", "feat: publish the schema")
+        self.write_schema(with_label(OPEN, {"type": "string"}))
+        self.release("1.1.0", "feat: add a label")
+        status, out = self.check("version", "v1.1.0")
+        self.assertEqual(status, 1, out)
+        self.assertIn("major needed", out)
+        self.release("2.0.0", "chore: release 2.0.0")
+        status, out = self.check("version", "v2.0.0")
+        self.assertEqual(status, 0, out)
+
+    def test_a_widening_schema_change_needs_a_minor_step(self) -> None:
+        self.write_schema(CLOSED)
+        self.release("1.0.0", "feat: publish the schema")
+        self.write_schema(with_label(CLOSED, {"type": "string"}))
+        self.release("1.0.1", "fix: allow a label")
+        status, out = self.check("version", "v1.0.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("minor needed", out)
+        self.release("1.1.0", "chore: release 1.1.0")
+        self.assertEqual(self.check("version", "v1.1.0")[0], 0)
+
+    def test_a_lower_version_after_later_releases_fails(self) -> None:
+        self.release("1.0.0", "feat: one")
+        self.release("1.1.0", "feat: two")
+        self.release("0.9.9", "fix: three")
+        status, out = self.check("version", "v0.9.9")
+        self.assertEqual(status, 1, out)
+        self.assertIn("not above v1.1.0", out)
+        self.assertNotIn("first release", out)
+
+    def test_the_first_release_has_no_previous(self) -> None:
+        self.git("tag", "v0.1.0")
+        status, out = self.check("version", "v0.1.0")
+        self.assertEqual(status, 0, out)
+        self.assertIn("first release", out)
+
+
+class ApiCommand(Repository):
+    """``release/check.sh api`` passes the release before the tag to the engine."""
+
+    def setUp(self) -> None:
+        """Add a stand-in engine verifier that records its arguments."""
+        super().setUp()
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        verify = scripts / "verify.sh"
+        verify.write_text(
+            '#!/usr/bin/env bash\necho "engine: $*"\n[ "$3" != v9.9.9 ]\n',
+            encoding="utf-8",
+        )
+        verify.chmod(0o755)
+        self.commit("build: verifier")
+
+    def test_the_tag_on_the_current_commit_is_not_its_own_baseline(self) -> None:
+        self.git("tag", "v0.1.0")
+        self.set_version("0.1.1")
+        self.commit("fix: a change")
+        self.git("tag", "v0.1.1")
+        status, out = self.check("api", "v0.1.1")
+        self.assertEqual(status, 0, out)
+        self.assertIn("engine: api --against v0.1.0", out)
+
+    def test_another_tag_on_the_same_commit_is_a_distinct_release(self) -> None:
+        self.git("tag", "v0.1.0")
+        self.git("tag", "v0.2.0")
+        status, out = self.check("api", "v0.2.0")
+        self.assertEqual(status, 0, out)
+        self.assertIn("engine: api --against v0.1.0", out)
+
+    def test_the_first_release_runs_no_comparison(self) -> None:
+        self.git("tag", "v0.1.0")
+        status, out = self.check("api", "v0.1.0")
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("engine:", out)
+
+    def test_a_failing_engine_check_fails(self) -> None:
+        self.git("tag", "v9.9.9")
+        self.commit("feat: more")
+        self.git("tag", "v10.0.0")
+        status, out = self.check("api", "v10.0.0")
+        self.assertEqual(status, 1, out)
+
+    def test_a_tag_below_an_earlier_release_fails(self) -> None:
+        self.git("tag", "v1.0.0")
+        self.commit("fix: more")
+        self.git("tag", "v0.9.0")
+        status, out = self.check("api", "v0.9.0")
+        self.assertEqual(status, 1, out)
+        self.assertNotIn("engine:", out)
+
+
+PROTECTED = {
+    "name": "release",
+    "protection_rules": [
+        {"type": "wait_timer", "wait_timer": 0},
+        {
+            "type": "required_reviewers",
+            "prevent_self_review": True,
+            "reviewers": [{"type": "Team", "reviewer": {"slug": "maintainers"}}],
+        },
+    ],
+    "deployment_branch_policy": {
+        "protected_branches": False,
+        "custom_branch_policies": True,
+    },
+}
+
+
+class Approval(unittest.TestCase):
+    """``releasing.py approval`` accepts only an environment that waits for a person."""
+
+    def judge(self, data: object, environment: str = "release") -> int:
+        """Run the command on ``data`` as the API's answer."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "environment.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                return releasing.main(["approval", environment, str(path)])
+
+    def test_required_reviewers_and_a_tag_policy_pass(self) -> None:
+        self.assertEqual(self.judge(PROTECTED), 0)
+
+    def test_no_reviewers_fails(self) -> None:
+        unprotected = {**PROTECTED, "protection_rules": [{"type": "wait_timer"}]}
+        self.assertEqual(self.judge(unprotected), 1)
+        empty = {**PROTECTED, "protection_rules": []}
+        self.assertEqual(self.judge(empty), 1)
+        nobody = {
+            **PROTECTED,
+            "protection_rules": [{"type": "required_reviewers", "reviewers": []}],
+        }
+        self.assertEqual(self.judge(nobody), 1)
+
+    def test_any_ref_may_deploy_fails(self) -> None:
+        self.assertEqual(self.judge({**PROTECTED, "deployment_branch_policy": None}), 1)
+
+    def test_another_environment_or_a_malformed_answer_fails(self) -> None:
+        self.assertEqual(self.judge(PROTECTED, "staging"), 1)
+        self.assertEqual(self.judge({}), 1)
+        self.assertEqual(self.judge([PROTECTED]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

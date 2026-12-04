@@ -1,0 +1,17 @@
+# The helper scripts of this directory run on any Python 3.11 or later, whatever the
+# repository's language, and keep their own strict settings.
+line-length = 88
+target-version = "py311"
+
+[lint]
+select = ["ALL"]
+ignore = [
+    "D203", "D213", "COM812",  # one docstring layout; the formatter owns trailing commas
+    "T201",  # these scripts report on standard output
+    "CPY001",  # the licence is stated once, at the repository root
+    "INP001",  # scripts beside the code, not part of any package
+]
+
+[lint.per-file-ignores]
+# The tests are standard-library unittest cases that run the checks as their users do.
+"test_*.py" = ["PT009", "PT027", "D102", "S603", "S607", "FBT003", "PLR2004"]

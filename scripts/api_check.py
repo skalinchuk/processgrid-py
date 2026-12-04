@@ -1,0 +1,149 @@
+"""Public-API diff: fail on a breaking change unless the version allows one.
+
+Usage: ``api_check.py [--against vX.Y.Z]``.
+
+The current API (``src/``) is compared with the API of the previous release. By default that is
+the highest ``v*`` tag reachable from ``HEAD`` that is not on ``HEAD`` itself: a tag on the commit
+being checked names the candidate, never its baseline, so the check gives the same verdict on a
+commit before and after it is tagged. ``--against`` names the previous release explicitly, as the
+release workflow does; it must be a release tag on an ancestor of ``HEAD`` other than ``HEAD``.
+Without a previous release, nothing is compared and the check passes; the first release defines
+the API.
+
+A breaking change is allowed when the version in ``pyproject.toml`` bumps the major part over the
+previous release's, or, while that release is below 1.0.0, bumps the minor part (semantic
+versioning treats ``0.y`` minor releases as major ones).
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import griffe
+
+ROOT = Path(__file__).resolve().parent.parent
+PACKAGE = "processgrid"
+TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+Version = tuple[int, int, int]
+
+
+class ApiCheckError(Exception):
+    """The check cannot run as asked."""
+
+
+def git(root: Path, *args: str) -> str | None:
+    """Run git in ``root`` and return its output, or None when it fails."""
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def tag_version(tag: str) -> Version | None:
+    """Return the version a release tag names, or None when ``tag`` is not a release tag."""
+    match = TAG.match(tag)
+    if match is None:
+        return None
+    major, minor, patch = (int(part) for part in match.groups())
+    return major, minor, patch
+
+
+def commit_of(root: Path, ref: str) -> str | None:
+    """Return the commit ``ref`` points to, or None when there is no such commit."""
+    return git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+
+
+def previous_release(root: Path) -> tuple[str, Version] | None:
+    """Return the highest release tag reachable from HEAD and not on HEAD, or None."""
+    head = commit_of(root, "HEAD")
+    listing = git(root, "tag", "--merged", "HEAD", "--list", "v*")
+    releases: list[tuple[Version, str]] = []
+    for tag in (listing or "").splitlines():
+        version = tag_version(tag)
+        if version is not None and commit_of(root, f"refs/tags/{tag}") != head:
+            releases.append((version, tag))
+    if not releases:
+        return None
+    version, tag = max(releases)
+    return tag, version
+
+
+def named_release(root: Path, tag: str) -> tuple[str, Version]:
+    """Return ``tag`` and its version after checking that it can be the previous release."""
+    version = tag_version(tag)
+    if version is None:
+        raise ApiCheckError(f"--against {tag!r}: a tag v<major>.<minor>.<patch> expected")
+    commit = commit_of(root, f"refs/tags/{tag}")
+    if commit is None:
+        raise ApiCheckError(f"--against {tag}: no such tag")
+    if commit == commit_of(root, "HEAD"):
+        raise ApiCheckError(f"--against {tag}: the tag is on HEAD, the commit being checked")
+    if git(root, "merge-base", "--is-ancestor", commit, "HEAD") is None:
+        raise ApiCheckError(f"--against {tag}: the tag is not on an ancestor of HEAD")
+    return tag, version
+
+
+def current_version(root: Path) -> Version:
+    """Return the version of the project in ``pyproject.toml`` (its release part)."""
+    with (root / "pyproject.toml").open("rb") as stream:
+        version = str(tomllib.load(stream)["project"]["version"])
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
+    if match is None:
+        raise ApiCheckError(f"cannot read the version {version!r} in pyproject.toml")
+    major, minor, patch = (int(part) for part in match.groups())
+    return major, minor, patch
+
+
+def allows_breaking(old: Version, new: Version) -> bool:
+    """Tell whether going from ``old`` to ``new`` is a major bump."""
+    if new[0] != old[0]:
+        return new[0] > old[0]
+    return old[0] == 0 and new[1] > old[1]
+
+
+def check(root: Path, against: str | None) -> int:
+    """Compare the API in ``root`` with the previous release and print the verdict."""
+    release = named_release(root, against) if against is not None else previous_release(root)
+    if release is None:
+        print("api: PASS: no previous release (no v<major>.<minor>.<patch> tag before HEAD)")
+        return 0
+    tag, old_version = release
+    current = griffe.load(PACKAGE, search_paths=[root / "src"])
+    previous = griffe.load_git(PACKAGE, ref=tag, repo=root, search_paths=["src"])
+    breakages = list(griffe.find_breaking_changes(previous, current))
+    new_version = current_version(root)
+    shown = ".".join(str(part) for part in new_version)
+    for breakage in breakages:
+        print(breakage.explain())
+    if not breakages:
+        print(f"api: PASS: no breaking change since {tag}")
+        return 0
+    if allows_breaking(old_version, new_version):
+        print(f"api: PASS: {len(breakages)} breaking change(s) since {tag}, allowed by {shown}")
+        return 0
+    print(
+        f"api: FAIL: {len(breakages)} breaking change(s) since {tag}; "
+        f"version {shown} is not a major bump"
+    )
+    return 1
+
+
+def main(argv: list[str], root: Path = ROOT) -> int:
+    """Parse the arguments, run the check and return its exit code."""
+    parser = argparse.ArgumentParser(
+        prog="api_check.py", description="Fail on a breaking change of the public API."
+    )
+    parser.add_argument("--against", metavar="TAG", help="the previous release, such as v1.2.0")
+    arguments = parser.parse_args(argv)
+    against: str | None = arguments.against
+    try:
+        return check(root, against)
+    except ApiCheckError as error:
+        print(f"api: FAIL: {error}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

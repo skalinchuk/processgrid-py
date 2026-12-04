@@ -1,0 +1,23 @@
+# Environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.import_linter_cache/
+
+# Coverage, benchmarks and mutation working files
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.benchmarks/
+reports/
+mutants/
+
+# Build output
+dist/
+build/
+*.egg-info/

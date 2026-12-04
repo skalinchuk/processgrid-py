@@ -1,0 +1,104 @@
+# Release: build, sign, attach provenance, publish the GitHub release.
+#
+# The only trigger is a version tag (v<major>.<minor>.<patch>[-<pre-release>]) pushed by a
+# maintainer. There is deliberately no schedule, no manual dispatch and no other event: a
+# release is a human decision, never taken by a bot, an automated agent or a timer. The build
+# job refuses a tag pushed by a bot account and a tag that is not on main.
+#
+# The tag alone does not publish. Signing and publishing run in the `release` environment,
+# whose required reviewers must approve the run in GitHub before the job starts; the approval
+# is recorded on the run. The job first confirms that the environment does require a
+# reviewer and refuses to go on otherwise. The repository settings this needs are listed in
+# release/README.md.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Refuse a tag not pushed by a person
+        if: endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]')
+        run: |
+          echo "::error::release tags are pushed by maintainers only; ${GITHUB_ACTOR} is a bot account"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a tag that is not on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - if: hashFiles('uv.lock') != ''
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - if: hashFiles('pnpm-lock.yaml') != ''
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: hashFiles('pnpm-lock.yaml') != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: hashFiles('pnpm-lock.yaml') != ''
+        run: pnpm install --frozen-lockfile
+      - run: release/check.sh commits "$GITHUB_REF_NAME"
+      - run: release/check.sh version "$GITHUB_REF_NAME"
+      # The public API against the release before this tag, never against the tag itself.
+      - run: release/check.sh api "$GITHUB_REF_NAME"
+      - run: scripts/verify.sh build
+      - run: security/check.sh sbom dist/sbom.cdx.json
+      - run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          cp -r dist "$RUNNER_TEMP/release/dist"
+          release/check.sh changelog "" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release/notes.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    # A maintainer approves this job in GitHub before it starts (required reviewers).
+    environment: release
+    permissions:
+      contents: write # create the release
+      id-token: write # Sigstore keyless signing and provenance
+      attestations: write # store the provenance attestation
+      actions: read # read the protection of the release environment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse to publish unless the release environment requires an approval
+        run: release/check.sh approval release
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - run: release/check.sh sign "$RUNNER_TEMP/release/dist"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/dist/*
+      - run: release/check.sh publish "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/dist" "$RUNNER_TEMP/release/notes.md"
+        env:
+          GH_TOKEN: ${{ github.token }}

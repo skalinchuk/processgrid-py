@@ -1,0 +1,90 @@
+# processgrid
+
+A sample engine: a pure `core` and the `adapters` that connect it to the outside world.
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `src/processgrid/core/` | Pure domain logic; imports no adapter |
+| `src/processgrid/adapters/` | Files, networks and other infrastructure, built on the core |
+| `tests/unit/` | Unit tests; the coverage gate applies to them |
+| `tests/property/` | Property-based tests (Hypothesis) |
+| `tests/scripts/` | Tests of the gate scripts in `scripts/` |
+| `tests/benchmarks/` | Benchmarks (pytest-benchmark) |
+| `benchmarks/baseline.json` | The stored benchmark baseline |
+| `scripts/verify.sh` | Every quality check, one named argument each |
+
+## Development
+
+Python 3.12 or later and [uv](https://docs.astral.sh/uv/) are required.
+Every tool runs from the locked environment (`uv.lock`).
+
+```sh
+uv sync --locked
+scripts/verify.sh            # every check, in order
+scripts/verify.sh <check>    # one check
+scripts/verify.sh --list     # the names of the checks
+```
+
+## Checks
+
+| Check | Tool | Gate |
+|---|---|---|
+| `format` | ruff format | no file to reformat |
+| `lint` | ruff | zero findings; `Any` in an annotation is a finding |
+| `types` | pyright and mypy, both strict | zero errors; explicit `Any` is an error |
+| `architecture` | import-linter | the core imports no adapter |
+| `tests` | pytest with coverage | line coverage of the core at least 90 %, and branch coverage at least 90 %, each on its own |
+| `property` | Hypothesis | every property holds |
+| `api` | griffe | no breaking change of the public API without a major version bump |
+| `build` | uv build | wheel and source distribution written to `dist/`; the wheel imports as `processgrid` |
+| `mutation` | mutmut, on the core only | score at least `mutation-min-score` (100 %: every mutant killed); a timeout fails |
+| `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline |
+
+The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gates]` of `pyproject.toml`.
+Reports (coverage, mutation score, benchmark results) are written to `reports/`.
+
+### Public API
+
+The public API is what `processgrid` exports.
+`api` compares it with the previous release: the highest `v<major>.<minor>.<patch>` tag reachable from `HEAD` that is not on `HEAD` itself.
+A tag on the commit being checked names the candidate, never its baseline, so a commit gets the same verdict before and after it is tagged.
+To name the previous release explicitly, as the release workflow does:
+
+```sh
+scripts/verify.sh api --against v1.2.0
+```
+
+The named tag must be a release tag on an ancestor of `HEAD`, other than `HEAD`.
+Before the first release there is no previous release, nothing is compared and the check passes.
+A breaking change passes only when the version in `pyproject.toml` bumps the major part over the release's; below 1.0.0 a minor bump counts as major.
+The check needs the tags, so CI checks out the full history.
+
+### Benchmarks
+
+The benchmark gate is built to hold on a shared, noisy machine:
+
+- each benchmark is measured over many rounds, and the gate uses the fastest round, because noise only ever adds time;
+- each time is divided by the time of a calibration loop that uses no project code, measured in the same attempt, so a faster or slower machine does not move the result; times of different attempts are never combined;
+- a measurement that looks slower is repeated (up to three attempts, `BENCHMARK_ATTEMPTS`), and a benchmark fails only when its ratio is over the threshold in every attempt: a genuine slowdown fails every attempt.
+
+To refresh the baseline after an intended change of performance, run on a quiet machine of the kind CI uses:
+
+```sh
+scripts/verify.sh benchmark --update-baseline
+```
+
+and commit `benchmarks/baseline.json` with the change that explains it.
+The nightly workflow uploads its benchmark results, so a baseline can also be taken from the CI machine.
+
+### Mutation testing
+
+`mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel) and writes the score to `reports/mutation-score.json`.
+Only a killed mutant counts as caught: a surviving mutant, a mutant that timed out and a mutant no test covers each fail the check, whatever the score.
+A surviving mutant shows a behaviour of the core that no test pins down: add the test.
+If the mutant is equivalent (no test can tell it from the original), exclude it at its line with `# pragma: no mutate` and a comment that says why; the threshold stays at 100 %.
+
+## Shared controls
+
+Security, release, API-schema and conformance controls are common to every engine: see `docs/quality-controls.md`.

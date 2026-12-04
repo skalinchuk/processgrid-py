@@ -1,0 +1,12 @@
+# The release of the specification whose conformance suite this engine is tested against.
+# conformance/check.sh downloads `url`, fails unless its SHA-256 equals `sha256`, and unpacks it.
+#
+# version  the specification's version, as the conformance result records it (specVersion)
+# url      the release archive (.tar.gz) of processgrid-spec at that version
+# sha256   the SHA-256 of that archive, computed once by a maintainer and reviewed
+#
+# The values stay empty until the engine activates the conformance check
+# (scripts/verify.sh conformance); the conformance job fails if they are empty then.
+version=
+url=
+sha256=

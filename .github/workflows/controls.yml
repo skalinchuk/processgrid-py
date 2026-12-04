@@ -1,0 +1,27 @@
+# The tests of the shared controls themselves (release/, security/, conformance/): standard
+# library unittest cases, so they need nothing but git and Python, whatever the repository's
+# language. A control that is never tested can pass for the wrong reason.
+name: controls
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [release, security, conformance]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -v -s "$DIRECTORY"
+        env:
+          DIRECTORY: ${{ matrix.directory }}

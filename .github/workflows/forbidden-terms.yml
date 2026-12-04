@@ -1,0 +1,81 @@
+# The forbidden-terms check (security/check.sh forbidden-terms): searches the change, its
+# history, every branch and tag for terms kept in the FORBIDDEN_TERMS repository secret.
+#
+# Trust boundary (security/README.md): the secret is only ever given to the scanner of a
+# trusted revision, the base branch, never to code of the change under review. The change
+# is checked out beside it as data: its files are read, none of them is run. That is why the
+# trigger is pull_request_target (the workflow and the scanner come from the base branch)
+# and not pull_request (they would come from the change).
+#
+# A pull request from a fork runs in the `external-contributions` environment, which waits
+# for a maintainer's approval: a maintainer looks at the change first, and nobody outside
+# the project can probe the terms by opening pull requests.
+name: forbidden-terms
+
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+  schedule:
+    - cron: "41 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forbidden-terms-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  internal:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      # The scanner: the base branch for a pull request, the pushed or default branch
+      # otherwise (already reviewed).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+      # The candidate, as data. One commit first; then every branch and tag, quietly.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request_target' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.sha }}
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - run: trusted/security/check.sh fetch-refs candidate ${PULL_REF:+"$PULL_REF"}
+        env:
+          PULL_REF: ${{ github.event_name == 'pull_request_target' && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          GIT_FETCH_TOKEN: ${{ github.token }}
+      - run: trusted/security/check.sh forbidden-terms candidate
+        env:
+          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
+
+  external:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    # Waits for a maintainer's approval (required reviewers of the environment).
+    environment: external-contributions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - run: trusted/security/check.sh fetch-refs candidate "refs/pull/$PR_NUMBER/head"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GIT_FETCH_TOKEN: ${{ github.token }}
+      - run: trusted/security/check.sh forbidden-terms candidate
+        env:
+          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
