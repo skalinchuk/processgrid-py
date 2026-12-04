@@ -105,3 +105,44 @@ def test_update_fails_without_a_benchmark(tmp_path: Path) -> None:
     target = tmp_path / "baseline.json"
     assert main(["--update", str(path)], target) == 1
     assert not target.exists()
+
+
+def calibration_only(directory: Path) -> str:
+    """Write the result file of an attempt that measured only the calibration."""
+    path = directory / "benchmark-calibration.json"
+    path.write_text(
+        json.dumps({"benchmarks": [{"name": CALIBRATION, "stats": {"min": 1.0}}]}),
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+@pytest.mark.parametrize("document", [{"benchmarks": {}}, {"statistic": "min"}, []])
+def test_a_baseline_without_benchmarks_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], document: object
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert main([result(tmp_path, 1, 1.0, 2.0)], path) == 1
+    out = capsys.readouterr().out.strip()
+    assert out.endswith(f"benchmark: FAIL: the baseline {path} holds no benchmark")
+
+
+def test_an_empty_baseline_and_a_calibration_only_attempt_fail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {}}), encoding="utf-8")
+    assert main([calibration_only(tmp_path)], path) == 1
+    assert "benchmark: FAIL:" in capsys.readouterr().out
+
+
+def test_a_calibration_only_attempt_fails_the_comparison(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    attempt = calibration_only(tmp_path)
+    assert main([attempt], baseline) == 1
+    out = capsys.readouterr().out.strip()
+    assert out.endswith(
+        f"benchmark: FAIL: no benchmark besides the calibration was measured in {attempt}"
+    )

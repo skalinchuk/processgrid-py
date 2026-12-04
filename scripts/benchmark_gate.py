@@ -46,6 +46,8 @@ def attempt_ratios(path: Path) -> dict[str, float]:
     reference = times.pop(CALIBRATION, None)
     if reference is None or reference <= 0:
         raise BenchmarkGateError(f"no usable {CALIBRATION} result in {path}")
+    if not times:
+        raise BenchmarkGateError(f"no benchmark besides the calibration was measured in {path}")
     return {name: value / reference for name, value in sorted(times.items())}
 
 
@@ -56,6 +58,18 @@ def best_ratios(attempts: list[dict[str, float]]) -> dict[str, float]:
         for name, ratio in ratios.items():
             best[name] = min(ratio, best.get(name, ratio))
     return dict(sorted(best.items()))
+
+
+def load_baseline(path: Path) -> dict[str, float]:
+    """Return the ratio of each benchmark in the baseline at ``path``; fail when it has none."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        recorded = {str(name): float(value) for name, value in document["benchmarks"].items()}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        recorded = {}
+    if not recorded:
+        raise BenchmarkGateError(f"the baseline {path} holds no benchmark")
+    return recorded
 
 
 def compare(
@@ -111,11 +125,10 @@ def main(argv: list[str], baseline_path: Path = BASELINE) -> int:
         if refresh:
             print(update(baseline_path, attempts))
             return 0
-        document = json.loads(baseline_path.read_text(encoding="utf-8"))
+        baseline = load_baseline(baseline_path)
     except (BenchmarkGateError, OSError) as error:
         print(f"benchmark: FAIL: {error}")
         return 1
-    baseline = {str(name): float(value) for name, value in document["benchmarks"].items()}
     limit = threshold()
     lines, failures = compare(baseline, attempts, limit)
     print("\n".join(lines))
