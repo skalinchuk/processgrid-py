@@ -1,7 +1,12 @@
 """Benchmark gate: fail when a benchmark is slower than its baseline by more than the threshold.
 
-Usage: ``benchmark_gate.py [--update] RESULT.json [RESULT.json ...]`` with the JSON files written
-by ``pytest --benchmark-json``, one file per attempt.
+Usage:
+
+* ``benchmark_gate.py RESULT.json [RESULT.json ...]`` compares the JSON files written by
+  ``pytest --benchmark-json``, one file per attempt, with the baseline;
+* ``benchmark_gate.py --import RUN_ID RESULT.json [RESULT.json ...]`` replaces the baseline with
+  the results of the hosted nightly run ``RUN_ID`` (the files of its ``benchmark-results``
+  artefact, downloaded), and records the run as the baseline's source. It measures nothing.
 
 The statistic is robust to a shared, noisy machine:
 
@@ -14,11 +19,13 @@ The statistic is robust to a shared, noisy machine:
   combined into one ratio.
 
 The baseline is ``benchmarks/baseline.json``; the threshold is ``benchmark-max-regression`` in
-``[tool.quality-gates]`` of ``pyproject.toml``. ``--update`` writes the lowest ratio of each
-benchmark over the attempts as the new baseline instead of comparing.
+``[tool.quality-gates]`` of ``pyproject.toml``. An import writes the lowest ratio of each
+benchmark over the files as the new baseline. A baseline is never measured on a local machine:
+the nightly run measures on the machine the gate compares against.
 """
 
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -26,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "benchmarks" / "baseline.json"
 CALIBRATION = "test_calibration"
+RUN_ID = re.compile(r"^[1-9][0-9]*$")
 
 
 class BenchmarkGateError(Exception):
@@ -41,8 +49,12 @@ def threshold() -> float:
 
 def attempt_ratios(path: Path) -> dict[str, float]:
     """Return each benchmark's time relative to the calibration of the same attempt."""
-    report = json.loads(path.read_text(encoding="utf-8"))
-    times = {str(entry["name"]): float(entry["stats"]["min"]) for entry in report["benchmarks"]}
+    text = path.read_text(encoding="utf-8")
+    try:
+        report = json.loads(text)
+        times = {str(entry["name"]): float(entry["stats"]["min"]) for entry in report["benchmarks"]}
+    except (KeyError, TypeError, ValueError) as error:
+        raise BenchmarkGateError(f"{path} is not a benchmark result: {error!r}") from error
     reference = times.pop(CALIBRATION, None)
     if reference is None or reference <= 0:
         raise BenchmarkGateError(f"no usable {CALIBRATION} result in {path}")
@@ -96,35 +108,49 @@ def compare(
     return lines, failures
 
 
-def update(path: Path, attempts: list[dict[str, float]]) -> str:
-    """Write the lowest ratios as the baseline at ``path``; return the verdict line."""
-    measured = best_ratios(attempts)
-    if not measured:
-        raise BenchmarkGateError("no benchmark besides the calibration was measured")
+def import_baseline(path: Path, run: str, files: list[Path]) -> str:
+    """Write the results of the nightly run ``run`` as the baseline at ``path``.
+
+    Return the verdict line. Fails, writing nothing, on a run id that is not one, on no file, on
+    a file that cannot be read or is not a benchmark result, and on a file that holds only the
+    calibration.
+    """
+    if not RUN_ID.match(run):
+        raise BenchmarkGateError(
+            f"a nightly run id expected (the number of the workflow run), not {run!r}"
+        )
+    if not files:
+        raise BenchmarkGateError(f"no result file given for nightly run {run}")
+    measured = best_ratios([attempt_ratios(file) for file in files])
     document = {
         "statistic": "min / min(calibration)",
-        "refresh": "scripts/verify.sh benchmark --update-baseline",
+        "source": {"nightly-run": run, "files": [file.name for file in files]},
+        "refresh": "scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...",
         "benchmarks": measured,
     }
     try:
         path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     except OSError as error:
         raise BenchmarkGateError(f"cannot write the baseline {path}: {error.strerror}") from error
-    return f"benchmark: baseline updated with {len(measured)} benchmark(s)"
+    return (
+        f"benchmark: baseline imported from nightly run {run}: {len(files)} file(s), "
+        f"{len(measured)} benchmark(s)"
+    )
 
 
 def main(argv: list[str], baseline_path: Path = BASELINE) -> int:
-    """Compare the results with the baseline, or replace the baseline."""
-    refresh = "--update" in argv
-    paths = [Path(arg) for arg in argv if arg != "--update"]
-    if not paths:
+    """Compare the results with the baseline, or import a new baseline."""
+    if not argv:
         print(__doc__)
         return 2
     try:
-        attempts = [attempt_ratios(path) for path in paths]
-        if refresh:
-            print(update(baseline_path, attempts))
+        if argv[0] == "--import":
+            run = argv[1] if len(argv) > 1 else ""
+            print(import_baseline(baseline_path, run, [Path(arg) for arg in argv[2:]]))
             return 0
+        if argv[0].startswith("-"):
+            raise BenchmarkGateError(f"unknown option {argv[0]}; see --import")
+        attempts = [attempt_ratios(Path(arg)) for arg in argv]
         baseline = load_baseline(baseline_path)
     except (BenchmarkGateError, OSError) as error:
         print(f"benchmark: FAIL: {error}")

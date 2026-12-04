@@ -4,6 +4,8 @@
 #   scripts/verify.sh                 # every check, in order; fails if any fails
 #   scripts/verify.sh <check> [args]  # one check
 #   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
+#   scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...
+#                                     # the baseline from the results of a nightly run
 #   scripts/verify.sh --list          # the names of the checks, one per line
 #
 # A check runs as the condition of an "if", where "set -e" does not apply: every step that can
@@ -82,13 +84,26 @@ check_mutation() {
   run python scripts/mutation_gate.py mutants/mutmut-cicd-stats.json reports/mutation-score.json
 }
 
-# Benchmarks against benchmarks/baseline.json; "--update-baseline" records a new baseline.
-# A measurement is repeated (up to BENCHMARK_ATTEMPTS) only while it looks slower: each attempt
-# is compared on its own, and a benchmark fails only when it is slower in every attempt. Noise
-# only adds time, so a genuine slowdown fails every attempt and a noisy one passes on a later one.
+# Benchmarks against benchmarks/baseline.json. A measurement is repeated (up to
+# BENCHMARK_ATTEMPTS) only while it looks slower: each attempt is compared on its own, and a
+# benchmark fails only when it is slower in every attempt. Noise only adds time, so a genuine
+# slowdown fails every attempt and a noisy one passes on a later one.
+#
+# "--import-baseline <run-id> <result.json>..." replaces the baseline with the results of a
+# hosted nightly run (its benchmark-results artefact, downloaded) and records the run id; it
+# measures nothing. A baseline is never measured locally.
 check_benchmark() {
+  if [ "${1:-}" = "--import-baseline" ]; then
+    shift
+    run python scripts/benchmark_gate.py --import "$@"
+    return
+  fi
+  if [ $# -gt 0 ]; then
+    echo "unknown argument '$1' (a baseline is imported: --import-baseline <run-id> <result.json>...)"
+    return 1
+  fi
   mkdir -p reports
-  rm -f reports/benchmark-*
+  rm -f reports/benchmark-*.json reports/benchmark-*.log
   local attempts="${BENCHMARK_ATTEMPTS:-3}" results=() attempt
   if ! [[ "$attempts" =~ ^[1-9][0-9]*$ ]]; then
     echo "BENCHMARK_ATTEMPTS='$attempts': a positive whole number expected"
@@ -101,18 +116,11 @@ check_benchmark() {
       return 1
     }
     results+=("reports/benchmark-$attempt.json")
-    if [ "${1:-}" = "--update-baseline" ]; then
-      continue
-    fi
     if run python scripts/benchmark_gate.py "${results[@]}"; then
       return 0
     fi
     [ "$attempt" -lt "$attempts" ] && echo "attempt $attempt looks slower; measuring again"
   done
-  if [ "${1:-}" = "--update-baseline" ]; then
-    run python scripts/benchmark_gate.py --update "${results[@]}" || return 1
-    return 0
-  fi
   return 1
 }
 

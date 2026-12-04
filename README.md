@@ -92,13 +92,18 @@ The benchmark gate is built to hold on a shared, noisy machine:
 - each time is divided by the time of a calibration loop that uses no project code, measured in the same attempt, so a faster or slower machine does not move the result; times of different attempts are never combined;
 - a measurement that looks slower is repeated (up to three attempts, `BENCHMARK_ATTEMPTS`), and a benchmark fails only when its ratio is over the threshold in every attempt: a genuine slowdown fails every attempt.
 
-To refresh the baseline after an intended change of performance, run on a quiet machine of the kind CI uses:
+The baseline is never measured on a local machine: it is imported from the results of a hosted nightly run, measured on the machine the gate runs on in CI. To refresh it after an intended change of performance:
 
-```sh
-scripts/verify.sh benchmark --update-baseline
-```
+1. Run the nightly workflow on the branch with the change (`gh workflow run nightly.yml --ref <branch>`), or pick a scheduled run of the commit. The run uploads its results as the `benchmark-results` artefact even when the gate fails against the old baseline.
+2. Download the artefact of that run: `gh run download <run-id> --name benchmark-results --dir <dir>`.
+3. Import it, naming the run:
 
-and commit `benchmarks/baseline.json` with the change that explains it. The nightly workflow uploads its benchmark results, so a baseline can also be taken from the CI machine.
+   ```sh
+   scripts/verify.sh benchmark --import-baseline <run-id> <dir>/benchmark-*.json
+   ```
+
+   The import measures nothing. It writes the lowest ratio of each benchmark over the files and records the run id and the file names as the baseline's `source`. It fails, writing nothing, without a run id, without a file, on a file that is missing, empty or not a benchmark result, and on results that hold only the calibration.
+4. Commit `benchmarks/baseline.json` with the change that explains it.
 
 ### Mutation testing
 

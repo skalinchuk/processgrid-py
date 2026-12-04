@@ -80,30 +80,80 @@ def test_an_attempt_without_calibration_fails(
     assert f"no usable {CALIBRATION} result" in capsys.readouterr().out
 
 
-def test_update_records_the_lowest_ratio_of_each_attempt(tmp_path: Path) -> None:
+RUN = "12345678901"
+
+
+def test_import_records_the_lowest_ratio_of_each_attempt_and_the_run(tmp_path: Path) -> None:
     target = tmp_path / "baseline.json"
     files = [result(tmp_path, 1, 1.0, 2.2), result(tmp_path, 2, 2.0, 3.8)]
-    assert main(["--update", *files], target) == 0
-    assert json.loads(target.read_text(encoding="utf-8"))["benchmarks"] == {NAME: 1.9}
+    assert main(["--import", RUN, *files], target) == 0
+    document = json.loads(target.read_text(encoding="utf-8"))
+    assert document["benchmarks"] == {NAME: 1.9}
+    assert document["source"] == {
+        "nightly-run": RUN,
+        "files": ["benchmark-1.json", "benchmark-2.json"],
+    }
 
 
-def test_update_fails_when_the_baseline_cannot_be_written(
+def test_import_measures_nothing_and_prints_what_it_imported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "baseline.json"
+    assert main(["--import", RUN, result(tmp_path, 1, 1.0, 2.0)], target) == 0
+    assert capsys.readouterr().out.strip() == (
+        f"benchmark: baseline imported from nightly run {RUN}: 1 file(s), 1 benchmark(s)"
+    )
+
+
+def test_import_fails_when_the_baseline_cannot_be_written(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = tmp_path / "missing" / "baseline.json"
-    assert main(["--update", result(tmp_path, 1, 1.0, 2.0)], target) == 1
+    assert main(["--import", RUN, result(tmp_path, 1, 1.0, 2.0)], target) == 1
     assert "benchmark: FAIL: cannot write the baseline" in capsys.readouterr().out
     assert not target.exists()
 
 
-def test_update_fails_without_a_benchmark(tmp_path: Path) -> None:
+def test_import_fails_without_a_benchmark(tmp_path: Path) -> None:
     path = tmp_path / "benchmark-1.json"
     path.write_text(
         json.dumps({"benchmarks": [{"name": CALIBRATION, "stats": {"min": 1.0}}]}),
         encoding="utf-8",
     )
     target = tmp_path / "baseline.json"
-    assert main(["--update", str(path)], target) == 1
+    assert main(["--import", RUN, str(path)], target) == 1
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reason"),
+    [
+        (["--import"], "a nightly run id expected"),
+        (["--import", "benchmark-1.json"], "a nightly run id expected"),
+        (["--import", "-3", "benchmark-1.json"], "a nightly run id expected"),
+        (["--import", RUN], "no result file given"),
+        (["--import", RUN, "absent.json"], "absent.json"),
+        (["--import", RUN, "empty.json"], "empty.json is not a benchmark result"),
+        (["--import", RUN, "list.json"], "list.json is not a benchmark result"),
+        (["--update", "benchmark-1.json"], "unknown option --update"),
+    ],
+)
+def test_import_rejects_an_incomplete_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    reason: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result(tmp_path, 1, 1.0, 2.0)
+    (tmp_path / "empty.json").write_text("", encoding="utf-8")
+    (tmp_path / "list.json").write_text("[]", encoding="utf-8")
+    target = tmp_path / "baseline.json"
+    assert main(arguments, target) == 1
+    out = capsys.readouterr().out.strip()
+    assert out.startswith("benchmark: FAIL:")
+    assert reason in out
     assert not target.exists()
 
 
