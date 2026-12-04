@@ -60,7 +60,7 @@ Enforced by: the locked runs of `scripts/verify.sh`, the dependency audit of `se
 The core is a pure function of its inputs. The layers and why they are drawn as they are: [architecture.md](architecture.md).
 
 - `processgrid.core` imports nothing else of the package: not `ports`, `adapters`, `runtime`, `authoring` or `cli`.
-- `processgrid.core` imports nothing that reaches outside the process: not `asyncio`, `socket`, `subprocess`, `threading`, `time`, `random`, `os`, `pathlib` or `io`, nor any of their submodules. It does not call `datetime.now`, `datetime.utcnow`, `datetime.today`, `date.today` or `time.time`, by whatever name they are reached. The time and any randomness a decision needs come in as inputs.
+- `processgrid.core` imports nothing that reaches outside the process: not `asyncio`, `socket`, `subprocess`, `threading`, `time`, `random`, `os`, `pathlib` or `io`, nor any of their submodules. It does not call `datetime.now`, `datetime.utcnow`, `datetime.today`, `date.today`, `time.time` or any function of `random`, by whatever name they are reached: the purity test resolves the aliases of a module's imports (`import datetime as dt`, `from datetime import datetime as DateTime`) before it matches a call. The time and any randomness a decision needs come in as inputs.
 - `processgrid.ports` imports only the core.
 - `processgrid.adapters` and `processgrid.runtime` never import `processgrid.cli`.
 
