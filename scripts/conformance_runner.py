@@ -7,7 +7,9 @@ Usage::
 ``SPEC_DIR`` is the release unpacked by ``conformance/check.sh fetch``. Every case under
 ``conformance/cases/<type>/`` is read by the engine's YAML reader, validated against the
 specification's ``conformance/case.schema.json`` and handed to the handler of its type; the
-handler's output is compared with the case's expectation by ``conformance_compare``. A case that
+handler's output is compared with the case's expectation by ``conformance_compare``, which checks
+its shape first, each reported diagnostic against the release's
+``schemas/common/diagnostic.schema.json``. A case that
 cannot be read or validated is an ``error`` entry, never dropped. The result, one entry for every
 case, is validated against ``conformance/result.schema.json`` before it is written to
 ``RESULT_FILE``; ``--spec-version`` defaults to the version pinned in
@@ -40,7 +42,16 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema, SchemaRegistry
 
-from conformance_compare import compare, json_equal, manifest_names
+from conformance_compare import (
+    DIAGNOSTIC_SCHEMA,
+    Checks,
+    DiagnosticCheck,
+    compare,
+    diagnostic_check,
+    json_equal,
+    manifest_names,
+)
+from conformance_schema import plain, schema_errors, schema_validator
 from processgrid.core.documents import JsonObject, JsonValue, Parsed, Syntax, read_document
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +61,7 @@ CASE_TYPES = ("validation", "expression", "decide")
 READING_CODES = frozenset({"PGV001", "PGV002", "PGV003"})
 MANIFEST_SUFFIXES = (".yaml", ".yml")
 DESCRIPTOR = "processgrid.yaml"
+STUB_MESSAGE = "Reported by the stub engine."
 
 
 class CaseError(Exception):
@@ -129,53 +141,6 @@ def dump_json(value: JsonValue) -> str:
 # --- the case format -------------------------------------------------------------------------
 
 
-type Plain = bool | int | float | str | list[Plain] | dict[str, Plain] | None
-"""JSON data as the schema validator takes it: a number that is not an integer is a float."""
-
-DATA_KEYWORDS = frozenset({"const", "enum", "default", "examples"})
-"""The keywords whose value is data, not a schema: a ``pattern`` member in it is not a keyword."""
-
-
-def ecma_pattern(pattern: str) -> str:
-    r"""Return a schema pattern for Python's ``re``: ``$`` outside a class becomes ``\Z``.
-
-    In ECMA 262, which JSON Schema patterns follow, ``$`` matches only at the very end of the
-    string; in Python it matches before a final line break too.
-    """
-    out: list[str] = []
-    in_class = escaped = False
-    for char in pattern:
-        if escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char in "[]":
-            in_class = char == "["
-        elif char == "$" and not in_class:
-            out.append(r"\Z")
-            continue
-        out.append(char)
-    return "".join(out)
-
-
-def plain(value: JsonValue, *, schema: bool = False) -> Plain:
-    """Return ``value`` as the validator takes it; in a schema, patterns as ECMA 262 reads them."""
-    if isinstance(value, dict):
-        return {
-            name: (
-                ecma_pattern(item)
-                if schema and name == "pattern" and isinstance(item, str)
-                else plain(item, schema=schema and name not in DATA_KEYWORDS)
-            )
-            for name, item in value.items()
-        }
-    if isinstance(value, list):
-        return [plain(item, schema=schema) for item in value]
-    if isinstance(value, Decimal):
-        return int(value) if value == value.to_integral_value() else float(value)
-    return value
-
-
 def schema_registry(spec: Path) -> SchemaRegistry:
     """Return every schema of the specification by its ``$id``; nothing is ever retrieved."""
     resources: list[tuple[str, Resource[Schema]]] = []
@@ -185,25 +150,6 @@ def schema_registry(spec: Path) -> SchemaRegistry:
             resource = DRAFT202012.create_resource(schema)
             resources.append((str(schema["$id"]), resource))
     return Registry[Schema]().with_resources(resources)
-
-
-def schema_validator(schema: JsonObject, registry: SchemaRegistry) -> Draft202012Validator:
-    """Return a JSON Schema 2020-12 validator of ``schema``, its patterns read as by ECMA 262.
-
-    A ``$ref`` resolves among the schemas of ``registry``.
-    """
-    rewritten = plain(schema, schema=True)
-    if not isinstance(rewritten, dict):  # pragma: no cover - an object stays an object
-        raise TypeError("a schema object is an object")
-    return Draft202012Validator(rewritten, registry=registry)
-
-
-def schema_errors(validator: Draft202012Validator, value: JsonValue) -> list[str]:
-    """Return every way ``value`` breaks the validator's schema, each with its place."""
-    # The stub's second overload of iter_errors, deprecated and untyped, makes the member partly
-    # unknown; the one-argument call used here is typed.
-    errors = validator.iter_errors(plain(value))  # pyright: ignore[reportUnknownMemberType]
-    return sorted(f"{error.json_path}: {error.message}" for error in errors)
 
 
 def read_json_file(path: Path) -> JsonValue:
@@ -334,13 +280,18 @@ def stub_engine(case: Case) -> JsonObject:
     """Return exactly what the case expects, in the shape of an engine's output.
 
     An expected diagnostic without a severity is reported as an error when the case expects
-    invalidity and as a warning when it expects validity.
+    invalidity and as a warning when it expects validity; each reported diagnostic has a message,
+    which the diagnostic schema requires and the comparison ignores.
     """
     expect = case.expect
     if case.type == "validation":
         unstated = "error" if expect.get("outcome") == "invalid" else "warning"
         diagnostics: list[JsonValue] = [
-            {"severity": unstated, **as_object(item, "an expected diagnostic")}
+            {
+                "severity": unstated,
+                "message": STUB_MESSAGE,
+                **as_object(item, "an expected diagnostic"),
+            }
             for item in _list(expect.get("diagnostics"))
         ]
         return {"outcome": expect.get("outcome"), "diagnostics": diagnostics}
@@ -357,7 +308,12 @@ def seeded_wrong_engine(case: Case) -> JsonObject:
         if diagnostics:
             return {**output, "diagnostics": diagnostics[1:]}
         names = manifest_names(case.given)
-        seeded: JsonObject = {"code": "PGZ999", "pointer": "", "severity": "error"}
+        seeded: JsonObject = {
+            "code": "PGZ999",
+            "pointer": "",
+            "severity": "error",
+            "message": STUB_MESSAGE,
+        }
         return {**output, "diagnostics": [{**seeded, "source": names[0]}]}
     if case.type == "decide":
         return {"commands": [*_list(output.get("commands")), {"type": "seeded.extra"}]}
@@ -369,9 +325,17 @@ def seeded_wrong_engine(case: Case) -> JsonObject:
 
 
 def run_case(
-    path: Path, case_type: str, validator: Draft202012Validator, handler: Handler
+    path: Path,
+    case_type: str,
+    validator: Draft202012Validator,
+    handler: Handler,
+    diagnostic: DiagnosticCheck | None = None,
 ) -> Entry:
-    """Run one case file and return its entry."""
+    """Run one case file and return its entry.
+
+    ``diagnostic`` checks a reported diagnostic against the diagnostic schema; by default the
+    schema vendored from the pinned specification.
+    """
     try:
         case = load_case(path, case_type, validator)
     except CaseError as error:
@@ -382,14 +346,19 @@ def run_case(
         return Entry(case.id, "error", {"message": f"the engine failed: {error!r}"})
     if isinstance(handled, Skip):
         return Entry(case.id, "skip", {"reason": handled.reason})
-    verdict = compare(case.type, case.given, case.expect, handled.actual)
+    verdict = compare(
+        case.type, case.given, case.expect, handled.actual, Checks(diagnostic=diagnostic)
+    )
     if verdict.passed:
         return Entry(case.id, "pass")
     return Entry(case.id, "fail", {"actual": handled.actual, "message": verdict.message})
 
 
 def run_directory(
-    directory: Path, validator: Draft202012Validator, handlers: Mapping[str, Handler]
+    directory: Path,
+    validator: Draft202012Validator,
+    handlers: Mapping[str, Handler],
+    diagnostic: DiagnosticCheck | None = None,
 ) -> list[Entry]:
     """Run every case under ``directory/<type>/``; a file under any other directory is an error."""
     if not directory.is_dir():
@@ -403,11 +372,13 @@ def run_directory(
                     Entry(path.stem, "error", {"message": f"{folder.name} is not a case type"})
                 )
             else:
-                entries.append(run_case(path, folder.name, validator, handler))
+                entries.append(run_case(path, folder.name, validator, handler, diagnostic))
     return entries
 
 
-def run_selftests(directory: Path, validator: Draft202012Validator) -> int:
+def run_selftests(
+    directory: Path, validator: Draft202012Validator, diagnostic: DiagnosticCheck | None = None
+) -> int:
     """Check that every self-test passes with the stub engine and fails with a seeded fault.
 
     Return how many self-tests there are; raise RunnerError naming every one that misbehaves.
@@ -416,10 +387,10 @@ def run_selftests(directory: Path, validator: Draft202012Validator) -> int:
     wrong = {name: case_format(seeded_wrong_engine) for name in CASE_TYPES}
     problems = [
         f"self-test {e.id} gives {e.outcome} with the stub engine: {e.detail}"
-        for e in run_directory(directory, validator, stub)
+        for e in run_directory(directory, validator, stub, diagnostic)
         if e.outcome != "pass"
     ]
-    seeded = run_directory(directory, validator, wrong)
+    seeded = run_directory(directory, validator, wrong, diagnostic)
     problems += [
         f"self-test {e.id} gives {e.outcome} with a seeded wrong output"
         for e in seeded
@@ -496,13 +467,15 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
         result_schema = as_object(
             read_json_file(conformance / "result.schema.json"), "result schema"
         )
+        diagnostic_schema = as_object(read_json_file(spec / DIAGNOSTIC_SCHEMA), "diagnostic schema")
     except CaseError as error:
         raise RunnerError(str(error)) from error
     registry = schema_registry(spec)
     case_validator = schema_validator(case_schema, registry)
-    selftests = run_selftests(conformance / "selftest", case_validator)
+    diagnostic = diagnostic_check(diagnostic_schema)
+    selftests = run_selftests(conformance / "selftest", case_validator, diagnostic)
     print(f"self-tests: {selftests} pass with the stub engine and fail with a seeded wrong output")
-    entries = run_directory(conformance / "cases", case_validator, ENGINE_HANDLERS)
+    entries = run_directory(conformance / "cases", case_validator, ENGINE_HANDLERS, diagnostic)
     text = dump_json(build_result(entries, spec_version, metadata.version(ENGINE))) + "\n"
     # What is validated is the text to be written, read back as a reader of the file reads it.
     written = read_document(text.encode(), "json", source=output.name)

@@ -12,6 +12,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from conformance_compare import (
+    Checks,
     compare,
     compare_decide,
     compare_expression,
@@ -94,9 +95,13 @@ def test_files_count_among_the_documents_a_source_names() -> None:
 
 def test_a_validation_failure_names_every_cause() -> None:
     expect: JsonObject = {"outcome": "valid", "diagnostics": [{"code": "PGZ002", "pointer": "/a"}]}
-    actual: JsonObject = {
-        "diagnostics": [{"code": "PGZ001", "pointer": "", "source": "a.yaml", "severity": "error"}]
+    reported: JsonObject = {
+        "code": "PGZ001",
+        "pointer": "",
+        "source": "a.yaml",
+        "severity": "error",
     }
+    actual: JsonObject = {"outcome": "invalid", "diagnostics": [{**reported, "message": "m"}]}
     verdict = compare("validation", {"manifests": {"a.yaml": {}}}, expect, actual)
     assert verdict.message == (
         "the case expects validity and an error was reported: PGZ001 at '' in a.yaml (error); "
@@ -161,3 +166,139 @@ def test_commands_that_are_no_list_fail() -> None:
 def test_an_unknown_case_type_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown case type 'eval'"):
         compare("eval", {}, {}, {})
+
+
+# --- malformed output ------------------------------------------------------------------------
+
+ONE_MANIFEST: JsonObject = {"manifests": {"a.yaml": {}}}
+WELL_FORMED: JsonObject = {"code": "PGV010", "pointer": "/x", "severity": "warning", "message": "m"}
+
+
+@pytest.mark.parametrize(
+    ("actual", "cause"),
+    [
+        ({"outcome": "valid"}, "the diagnostics are not a list"),
+        ({"outcome": "valid", "diagnostics": "oops"}, "the diagnostics are not a list"),
+        ({"outcome": "valid", "diagnostics": ["PGV010 error"]}, "diagnostic 0: $: 'PGV010 error'"),
+        (
+            {"outcome": "valid", "diagnostics": [{"code": "PGV010", "pointer": "/x"}]},
+            "diagnostic 0: $: 'message' is a required property",
+        ),
+        (
+            {"outcome": "valid", "diagnostics": [{**WELL_FORMED, "severity": "ERROR"}]},
+            "diagnostic 0: $.severity: 'ERROR' is not one of",
+        ),
+        (
+            {"outcome": "valid", "diagnostics": [{**WELL_FORMED, "code": "PGV010\n"}]},
+            "diagnostic 0: $.code",
+        ),
+        (
+            {"outcome": "valid", "diagnostics": [{**WELL_FORMED, "pointer": "x"}]},
+            "diagnostic 0: $.pointer",
+        ),
+        (
+            {"outcome": "valid", "diagnostics": [{**WELL_FORMED, "colour": "red"}]},
+            "diagnostic 0: $: Additional properties are not allowed",
+        ),
+        ({"diagnostics": [WELL_FORMED]}, "the outcome None is not 'valid' or 'invalid'"),
+        ({"outcome": "VALID", "diagnostics": []}, "the outcome 'VALID' is not 'valid' or"),
+    ],
+)
+def test_a_malformed_validation_output_never_passes(actual: JsonObject, cause: str) -> None:
+    verdict = compare("validation", ONE_MANIFEST, {"outcome": "valid"}, actual)
+    assert not verdict.passed
+    assert verdict.message.startswith("the output is malformed: ")
+    assert cause in verdict.message
+
+
+def test_a_well_formed_validation_output_is_compared_by_the_rules() -> None:
+    actual: JsonObject = {"outcome": "valid", "diagnostics": [WELL_FORMED]}
+    expect: JsonObject = {"outcome": "valid", "additionalDiagnostics": "allowed"}
+    assert compare("validation", ONE_MANIFEST, expect, actual).passed
+    assert compare(
+        "validation", ONE_MANIFEST, expect, {"outcome": "valid", "diagnostics": []}
+    ).passed
+    info: JsonObject = {**WELL_FORMED, "severity": "info", "source": "a.yaml", "expected": [1]}
+    assert compare(
+        "validation", ONE_MANIFEST, {"outcome": "valid"}, {**actual, "diagnostics": [info]}
+    ).passed
+
+
+def test_the_rules_still_name_their_causes_beside_a_malformed_output() -> None:
+    expect: JsonObject = {"outcome": "invalid", "diagnostics": [{"code": "PGZ001", "pointer": ""}]}
+    verdict = compare("validation", ONE_MANIFEST, expect, {"outcome": "invalid"})
+    assert verdict.message == (
+        "the output is malformed: the diagnostics are not a list; "
+        "the case expects invalidity and no error was reported; "
+        "not reported: PGZ001 at ''"
+    )
+
+
+def test_the_diagnostic_schema_is_handed_in() -> None:
+    actual: JsonObject = {"outcome": "valid", "diagnostics": [{"code": "anything"}]}
+    assert compare(
+        "validation", ONE_MANIFEST, {"outcome": "valid"}, actual, Checks(diagnostic=lambda d: [])
+    ).passed
+    refused = compare(
+        "validation",
+        ONE_MANIFEST,
+        {"outcome": "valid"},
+        actual,
+        Checks(diagnostic=lambda d: ["no"]),
+    )
+    assert refused.message == "the output is malformed: diagnostic 0: no"
+
+
+@pytest.mark.parametrize(
+    ("actual", "cause"),
+    [
+        ({"value": 1, "type": {"type": "integer"}}, "the outcome None is not one of"),
+        ({"outcome": "VALUE", "value": 1, "type": {"type": "integer"}}, "the outcome 'VALUE'"),
+        ({"outcome": "value", "type": {"type": "integer"}}, "there is no value"),
+        ({"outcome": "value", "value": 1}, "the type is not a schema"),
+        ({"outcome": "value", "value": 1, "type": "integer"}, "the type is not a schema"),
+        ({"outcome": "absent"}, "the type is not a schema"),
+        ({"outcome": "type-error"}, "neither a code nor a list of diagnostics"),
+        ({"outcome": "type-error", "code": 101}, "the code 101 is not a string"),
+        ({"outcome": "type-error", "diagnostics": {}}, "the diagnostics are not a list"),
+        ({"outcome": "type-error", "diagnostics": ["PGZ101"]}, "diagnostic 0 is not an object"),
+        ({"outcome": "type-error", "diagnostics": [{"code": 1}]}, "diagnostic 0 has no code"),
+    ],
+)
+def test_a_malformed_expression_output_never_passes(actual: JsonObject, cause: str) -> None:
+    verdict = compare(
+        "expression", {}, {"outcome": "value", "value": 1, "type": {"type": "integer"}}, actual
+    )
+    assert not verdict.passed
+    assert verdict.message.startswith("the output is malformed: ")
+    assert cause in verdict.message
+
+
+def test_an_error_with_a_malformed_extra_diagnostic_never_passes() -> None:
+    expect: JsonObject = {"outcome": "type-error", "code": "PGZ101"}
+    good: JsonObject = {"outcome": "type-error", "code": "PGZ101"}
+    assert compare("expression", {}, expect, good).passed
+    assert compare("expression", {}, expect, {**good, "diagnostics": [{"code": "PGZ102"}]}).passed
+    assert compare(
+        "expression", {}, {"outcome": "absent", "type": True}, {"outcome": "absent", "type": True}
+    ).passed
+    verdict = compare("expression", {}, expect, {**good, "diagnostics": [{}]})
+    assert verdict.message == "the output is malformed: diagnostic 0 has no code"
+
+
+@pytest.mark.parametrize(
+    ("actual", "cause"),
+    [
+        ({"commands": None}, "the commands are not a list"),
+        ({"commands": [["t"]]}, "command 0 is not an object"),
+        ({"commands": [{"step": "a"}]}, "command 0 has no type"),
+        ({"commands": [{"type": ""}]}, "command 0 has no type"),
+        ({"commands": [{"type": 1}]}, "command 0 has no type"),
+    ],
+)
+def test_a_malformed_decide_output_never_passes(actual: JsonObject, cause: str) -> None:
+    expect: JsonObject = {"commands": [{"type": "t"}], "order": "ordered", "match": "subset"}
+    verdict = compare("decide", {}, expect, actual)
+    assert not verdict.passed
+    assert verdict.message.startswith("the output is malformed: ")
+    assert cause in verdict.message

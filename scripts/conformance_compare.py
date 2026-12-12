@@ -8,20 +8,36 @@ and returns a verdict. Reading cases, running the engine and writing the result 
 (``conformance_runner.py``).
 
 The output of the engine has the shape of the ``actual`` of a failed entry of a result file: for
-``validation`` an object with the reported ``diagnostics``; for ``expression`` the ``outcome`` with
-the ``value`` and ``type``, or with the ``code`` of the error or a list ``diagnostics`` of the
-diagnostics reported at that stage, each with its ``code``; for ``decide`` the emitted
-``commands``.
+``validation`` an object with the ``outcome`` and the reported ``diagnostics``, each a diagnostic
+valid under the specification's ``schemas/common/diagnostic.schema.json``; for ``expression`` the
+``outcome`` with the ``value`` and ``type``, or with the ``code`` of the error or a list
+``diagnostics`` of the diagnostics reported at that stage, each with its ``code``; for ``decide``
+the emitted ``commands``, each an object with a non-empty ``type``. The output is checked against
+that shape first: an output of another shape is never a pass. It fails, because the engine ran
+and produced something other than what the case expects; the result format keeps ``error`` for a
+case that gave no output to compare.
 """
 
+import functools
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
+from conformance_schema import schema_errors, schema_validator
+from processgrid import _spec
 from processgrid.core.documents import JsonObject, JsonValue
 
 type TypesEquivalent = Callable[[JsonValue, JsonValue], bool]
 """Tell whether two types (JSON Schemas of the type profile) are each assignable to the other."""
+
+type DiagnosticCheck = Callable[[JsonValue], list[str]]
+"""Return every way a reported diagnostic breaks the diagnostic schema; none when it is valid."""
+
+DIAGNOSTIC_SCHEMA = "schemas/common/diagnostic.schema.json"
+"""The schema of a diagnostic, by its path from the root of the specification."""
+
+VALIDATION_OUTCOMES = ("valid", "invalid")
+EXPRESSION_OUTCOMES = ("value", "absent", "type-error", "evaluation-error")
 
 SEVERITIES_COUNTED = ("error", "warning")
 """The severities that rule 3 of a validation case counts; ``info`` is never a reason to fail."""
@@ -39,7 +55,7 @@ PASS = Verdict(passed=True)
 
 
 def _fail(*problems: str) -> Verdict:
-    return Verdict(passed=False, message="; ".join(problems))
+    return Verdict(passed=False, message="; ".join(problem for problem in problems if problem))
 
 
 def _is_number(value: JsonValue) -> bool:
@@ -250,6 +266,91 @@ def compare_decide(expect: JsonObject, actual: JsonObject) -> Verdict:
     return PASS
 
 
+# --- the shape of the output ----------------------------------------------------------------
+
+
+def diagnostic_check(schema: JsonObject) -> DiagnosticCheck:
+    """Return the check of a reported diagnostic against ``schema``, the diagnostic schema."""
+    validator = schema_validator(schema)
+    return lambda diagnostic: schema_errors(validator, diagnostic)
+
+
+@functools.cache
+def vendored_diagnostic_check() -> DiagnosticCheck:
+    """Return the check against the diagnostic schema vendored from the pinned specification."""
+    schema = _spec.read(DIAGNOSTIC_SCHEMA)
+    if not isinstance(schema, dict):  # pragma: no cover - the vendored data is checked
+        raise TypeError(f"{DIAGNOSTIC_SCHEMA} is not an object")
+    return diagnostic_check(schema)
+
+
+def _validation_shape(actual: JsonObject, diagnostic: DiagnosticCheck) -> list[str]:
+    problems: list[str] = []
+    if actual.get("outcome") not in VALIDATION_OUTCOMES:
+        problems.append(f"the outcome {actual.get('outcome')!r} is not 'valid' or 'invalid'")
+    reported = actual.get("diagnostics")
+    if not isinstance(reported, list):
+        return [*problems, "the diagnostics are not a list"]
+    for index, item in enumerate(reported):
+        problems += [f"diagnostic {index}: {problem}" for problem in diagnostic(item)]
+    return problems
+
+
+def _expression_shape(actual: JsonObject) -> list[str]:
+    outcome = actual.get("outcome")
+    if outcome not in EXPRESSION_OUTCOMES:
+        return [f"the outcome {outcome!r} is not one of {', '.join(EXPRESSION_OUTCOMES)}"]
+    problems: list[str] = []
+    if outcome in ("value", "absent"):
+        if not isinstance(actual.get("type"), dict | bool):
+            problems.append("the type is not a schema")
+        if outcome == "value" and "value" not in actual:
+            problems.append("there is no value")
+        return problems
+    if "code" not in actual and "diagnostics" not in actual:
+        return ["the error has neither a code nor a list of diagnostics"]
+    if "code" in actual and not isinstance(actual["code"], str):
+        problems.append(f"the code {actual['code']!r} is not a string")
+    if "diagnostics" in actual:
+        reported = actual["diagnostics"]
+        if not isinstance(reported, list):
+            return [*problems, "the diagnostics are not a list"]
+        for index, item in enumerate(reported):
+            if not isinstance(item, dict):
+                problems.append(f"diagnostic {index} is not an object")
+            elif not isinstance(item.get("code"), str):
+                problems.append(f"diagnostic {index} has no code")
+    return problems
+
+
+def _decide_shape(actual: JsonObject) -> list[str]:
+    emitted = actual.get("commands")
+    if not isinstance(emitted, list):
+        return ["the commands are not a list"]
+    problems: list[str] = []
+    for index, command in enumerate(emitted):
+        if not isinstance(command, dict):
+            problems.append(f"command {index} is not an object")
+        elif not isinstance(command.get("type"), str) or not command["type"]:
+            problems.append(f"command {index} has no type")
+    return problems
+
+
+def output_problems(
+    case_type: str, actual: JsonObject, diagnostic: DiagnosticCheck | None = None
+) -> list[str]:
+    """Return every way the engine's output for a case of ``case_type`` departs from its shape.
+
+    ``diagnostic`` checks a reported diagnostic of a validation case; by default against the
+    diagnostic schema vendored from the pinned specification.
+    """
+    if case_type == "validation":
+        return _validation_shape(actual, diagnostic or vendored_diagnostic_check())
+    if case_type == "expression":
+        return _expression_shape(actual)
+    return _decide_shape(actual)
+
+
 # --- any case --------------------------------------------------------------------------------
 
 
@@ -263,24 +364,44 @@ def manifest_names(given: JsonObject) -> list[str]:
     return names
 
 
+@dataclass(frozen=True)
+class Checks:
+    """What a comparison is handed beyond the case and the output.
+
+    ``types_equivalent`` decides the equivalence of two types for an expression case. Its
+    default, equality as JSON data, is sound but incomplete: equal types are equivalent, but two
+    equivalent types written differently are not recognised, so it can fail a case that should
+    pass and never passes one that should fail. ``diagnostic`` checks a reported diagnostic of a
+    validation case, as for ``output_problems``.
+    """
+
+    types_equivalent: TypesEquivalent = json_equal
+    diagnostic: DiagnosticCheck | None = None
+
+
 def compare(
     case_type: str,
     given: JsonObject,
     expect: JsonObject,
     actual: JsonObject,
-    types_equivalent: TypesEquivalent = json_equal,
+    checks: Checks | None = None,
 ) -> Verdict:
     """Compare the engine's output for a case of ``case_type`` with the case's ``expect``.
 
-    ``types_equivalent`` decides the equivalence of two types for an expression case. Its
-    default, equality as JSON data, is sound but incomplete: equal types are equivalent, but two
-    equivalent types written differently are not recognised, so it can fail a case that should
-    pass and never passes one that should fail.
+    An output that is not of the shape of its case type fails, whatever the rules say of it; the
+    message names what is malformed, then what the rules find. ``checks`` default to those of
+    ``Checks()``.
     """
+    checks = checks or Checks()
     if case_type == "validation":
-        return compare_validation(manifest_names(given), expect, actual)
-    if case_type == "expression":
-        return compare_expression(expect, actual, types_equivalent)
-    if case_type == "decide":
-        return compare_decide(expect, actual)
-    raise ValueError(f"unknown case type {case_type!r}")
+        verdict = compare_validation(manifest_names(given), expect, actual)
+    elif case_type == "expression":
+        verdict = compare_expression(expect, actual, checks.types_equivalent)
+    elif case_type == "decide":
+        verdict = compare_decide(expect, actual)
+    else:
+        raise ValueError(f"unknown case type {case_type!r}")
+    malformed = output_problems(case_type, actual, checks.diagnostic)
+    if not malformed:
+        return verdict
+    return _fail("the output is malformed: " + "; ".join(malformed), verdict.message)

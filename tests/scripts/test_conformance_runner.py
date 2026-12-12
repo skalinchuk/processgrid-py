@@ -13,6 +13,7 @@ import pytest
 
 import conformance_progress as gate
 import conformance_runner as runner
+import conformance_schema as schemas
 from processgrid.core.documents import JsonObject, JsonValue
 
 VENDORED = Path(__file__).resolve().parents[2] / "src" / "processgrid" / "_spec"
@@ -320,7 +321,7 @@ def test_a_crash_of_the_engine_is_an_error_entry(spec: Path) -> None:
     path = write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
     registry = runner.schema_registry(spec)
     schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
-    validator = runner.schema_validator(schema, registry)
+    validator = schemas.schema_validator(schema, registry)
 
     def crash(case: runner.Case) -> runner.Handled:
         raise RuntimeError(case.id)
@@ -330,6 +331,40 @@ def test_a_crash_of_the_engine_is_an_error_entry(spec: Path) -> None:
         "error",
         {"message": "the engine failed: RuntimeError('validation-reading-two')"},
     )
+
+
+def test_a_malformed_output_of_the_engine_fails_with_it(spec: Path) -> None:
+    path = write_case(
+        spec, case("validation-valid", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"})
+    )
+    schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
+    validator = schemas.schema_validator(schema, runner.schema_registry(spec))
+    output: JsonObject = {"diagnostics": [{"code": "PGV010", "pointer": "/x", "severity": "ERROR"}]}
+
+    def malformed(case: runner.Case) -> runner.Handled:
+        del case
+        return runner.Output(output)
+
+    entry = runner.run_case(path, "validation", validator, malformed)
+    assert entry.outcome == "fail"
+    assert entry.detail["actual"] == output
+    message = str(entry.detail["message"])
+    assert message.startswith("the output is malformed: the outcome None is not")
+    assert "diagnostic 0: $.severity: 'ERROR' is not one of" in message
+
+
+def test_diagnostics_are_checked_against_the_schema_of_the_release(
+    spec: Path, tmp_path: Path
+) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    assert outcomes(run(spec, tmp_path)[0]) == {"validation-reading-two": "pass"}
+    # A release whose diagnostic schema requires a span, which reading does not give.
+    path = spec / "schemas" / "common" / "diagnostic.schema.json"
+    schema = runner.as_object(runner.read_json_file(path), "")
+    schema["required"] = ["code", "severity", "pointer", "message", "span"]
+    path.write_text(runner.dump_json(schema), encoding="utf-8")
+    with pytest.raises(runner.RunnerError, match="'span' is a required property"):
+        run(spec, tmp_path)
 
 
 def test_an_empty_suite_fails(spec: Path, tmp_path: Path) -> None:
@@ -362,7 +397,7 @@ def test_result_problems_find_totals_and_repeated_entries() -> None:
     result = runner.build_result(entries, "0.2.0", "0.1.0")
     result["totals"] = {"cases": 2, "pass": 1, "fail": 1, "skip": 0, "error": 0}
     result["cases"] = []
-    validator = runner.schema_validator({}, runner.schema_registry(VENDORED / "schemas"))
+    validator = schemas.schema_validator({}, runner.schema_registry(VENDORED / "schemas"))
     assert runner.result_problems(result, entries, validator) == [
         "the totals {'cases': 2, 'pass': 1, 'fail': 1, 'skip': 0, 'error': 0} are not those of"
         " the entries, {'cases': 2, 'pass': 2, 'fail': 0, 'skip': 0, 'error': 0}",
@@ -377,7 +412,7 @@ def test_result_problems_find_totals_and_repeated_entries() -> None:
 def test_every_selftest_passes_with_the_stub_and_fails_with_a_seeded_fault(spec: Path) -> None:
     registry = runner.schema_registry(spec)
     schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
-    validator = runner.schema_validator(schema, registry)
+    validator = schemas.schema_validator(schema, registry)
     directory = spec / "conformance" / "selftest"
     stub = {t: runner.case_format(runner.stub_engine) for t in runner.CASE_TYPES}
     wrong = {t: runner.case_format(runner.seeded_wrong_engine) for t in runner.CASE_TYPES}
@@ -411,7 +446,15 @@ def test_seeded_faults_of_each_shape() -> None:
     )
     assert runner.seeded_wrong_engine(valid) == {
         "outcome": "valid",
-        "diagnostics": [{"code": "PGZ999", "pointer": "", "severity": "error", "source": "a.yaml"}],
+        "diagnostics": [
+            {
+                "code": "PGZ999",
+                "pointer": "",
+                "severity": "error",
+                "message": runner.STUB_MESSAGE,
+                "source": "a.yaml",
+            }
+        ],
     }
     error = runner.Case(
         "expression-x", "expression", {}, {"outcome": "evaluation-error", "code": "PGZ201"}
@@ -445,18 +488,18 @@ def test_numbers_are_written_exactly() -> None:
     ],
 )
 def test_patterns_end_only_at_the_end(pattern: str, text: str, matches: bool) -> None:
-    validator = runner.schema_validator(
+    validator = schemas.schema_validator(
         {"type": "string", "pattern": pattern}, runner.schema_registry(VENDORED / "schemas")
     )
-    assert (not runner.schema_errors(validator, text)) is matches
+    assert (not schemas.schema_errors(validator, text)) is matches
 
 
 def test_a_pattern_in_data_is_not_rewritten() -> None:
-    assert runner.plain({"const": {"pattern": "a$"}, "pattern": "a$"}, schema=True) == {
+    assert schemas.plain({"const": {"pattern": "a$"}, "pattern": "a$"}, schema=True) == {
         "const": {"pattern": "a$"},
         "pattern": r"a\Z",
     }
-    assert runner.plain([Decimal("1.0"), Decimal("0.5")]) == [1, 0.5]
+    assert schemas.plain([Decimal("1.0"), Decimal("0.5")]) == [1, 0.5]
 
 
 def test_the_pinned_version_is_read(tmp_path: Path) -> None:

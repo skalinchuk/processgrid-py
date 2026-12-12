@@ -30,7 +30,7 @@ Until the engine passes the whole suite, the `conformance` slot stays inactive a
 - `scripts/conformance_progress.py` fails when [`passing.txt`](passing.txt) is empty, when a case it lists does not pass, or when a case of the suite has no entry in the result, and prints the counts of each outcome and of the list.
 
 `scripts/verify.sh conformance-progress --update` adds the cases that newly pass to `passing.txt`; it never removes one, and refuses when a listed case no longer passes.
-The comparison of an engine's output with a case follows the specification's comparison rules, in `scripts/conformance_compare.py`; it is tested against the independent corpus in [`tests/corpus/comparator/`](../tests/corpus/README.md).
+The comparison of an engine's output with a case follows the specification's comparison rules, in `scripts/conformance_compare.py`; it first checks the output's shape, each reported diagnostic against the release's `schemas/common/diagnostic.schema.json`, and an output of another shape is a `fail`, never a `pass`; it is tested against the independent corpus in [`tests/corpus/comparator/`](../tests/corpus/README.md).
 In CI the job of the same name runs it, and the `spec-data` job checks the vendored data against the archive that `conformance/check.sh archive <file>` writes after the same checks as `fetch`; while the pinned release is not yet published, both jobs fail with "specification not yet published" (see above).
 
 ## What 100 % means
