@@ -7,7 +7,14 @@ from decimal import Decimal
 
 import pytest
 
-from processgrid.core.documents import C_LOADER_AVAILABLE, JsonValue, Parsed, Unreadable, read_yaml
+from processgrid.core.documents import (
+    C_LOADER_AVAILABLE,
+    JsonValue,
+    Parsed,
+    Unreadable,
+    read_yaml,
+    scalars,
+)
 
 # Each test that takes "pure" runs with the parser of libyaml and with the pure parser.
 both_parsers = pytest.mark.parametrize("pure", [False, True], ids=["c", "pure"])
@@ -164,3 +171,47 @@ def test_a_quoted_or_block_scalar_is_a_string(form: str, pure: bool) -> None:
     value = value_of(f"v: {form}\n", pure=pure)
     assert isinstance(value, dict)
     assert isinstance(value["v"], str)
+
+
+INT_TAG = "tag:yaml.org,2002:int"
+FLOAT_TAG = "tag:yaml.org,2002:float"
+MAP_TAG = "tag:yaml.org,2002:map"
+SEQ_TAG = "tag:yaml.org,2002:seq"
+STR_TAG = "tag:yaml.org,2002:str"
+
+
+@pytest.mark.parametrize(
+    ("text", "tag", "reason"),
+    [
+        (".inf", None, "'.inf' is an infinite number, which JSON cannot hold"),
+        ("-.Inf", None, "'-.Inf' is an infinite number, which JSON cannot hold"),
+        (".NaN", None, "'.NaN' is not a number, which JSON cannot hold"),
+        (".inf", FLOAT_TAG, "'.inf' is an infinite number, which JSON cannot hold"),
+        (".nan", FLOAT_TAG, "'.nan' is not a number, which JSON cannot hold"),
+        ("x", FLOAT_TAG, f"'x' does not have the form of the tag '{FLOAT_TAG}'"),
+        (".inf", INT_TAG, f"'.inf' does not have the form of the tag '{INT_TAG}'"),
+        ("x", MAP_TAG, f"a scalar has the tag '{MAP_TAG}' of a collection"),
+        ("x", SEQ_TAG, f"a scalar has the tag '{SEQ_TAG}' of a collection"),
+        ("x", "!t", "the tag '!t' is not a tag of the YAML 1.2 core schema"),
+    ],
+)
+def test_the_reason_a_scalar_is_refused(text: str, tag: str | None, reason: str) -> None:
+    refused = scalars.resolve_plain(text) if tag is None else scalars.resolve_tagged(text, tag)
+    assert refused == scalars.Refused(reason)
+
+
+@pytest.mark.parametrize(
+    ("tag", "own", "reason"),
+    [
+        (STR_TAG, MAP_TAG, f"a collection has the tag '{STR_TAG}' of another kind of node"),
+        (SEQ_TAG, MAP_TAG, f"a collection has the tag '{SEQ_TAG}' of another kind of node"),
+        (MAP_TAG, SEQ_TAG, f"a collection has the tag '{MAP_TAG}' of another kind of node"),
+        ("!t", MAP_TAG, "the tag '!t' is not a tag of the YAML 1.2 core schema"),
+        (None, MAP_TAG, None),
+        (MAP_TAG, MAP_TAG, None),
+        ("!", SEQ_TAG, None),
+    ],
+)
+def test_the_reason_a_collection_is_refused(tag: str | None, own: str, reason: str | None) -> None:
+    expected = None if reason is None else scalars.Refused(reason)
+    assert scalars.collection_tag_refused(tag, own) == expected

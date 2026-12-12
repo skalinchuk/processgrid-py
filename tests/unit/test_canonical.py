@@ -259,3 +259,49 @@ def test_a_value_that_is_not_json_data_is_a_defect(value: object) -> None:
 def test_a_lone_surrogate_is_a_defect() -> None:
     with pytest.raises(ValueError, match="surrogate"):
         canonical("\ud800")
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (0.5, "0.5"),
+        (1.5, "1.5"),
+        (123.0, "123"),
+        (120.0, "120"),
+        (1e20, "100000000000000000000"),
+        (1e21, "1e+21"),
+        (1.5e21, "1.5e+21"),
+        (1e-6, "0.000001"),
+        (1.5e-6, "0.0000015"),
+        (1e-7, "1e-7"),
+        (1.25e-7, "1.25e-7"),
+        (-0.5, "-0.5"),
+        (-1e-7, "-1e-7"),
+    ],
+)
+def test_the_form_of_a_number_changes_at_the_limits_of_ecmascript(value: float, text: str) -> None:
+    assert number_text(value) == text
+
+
+@pytest.mark.parametrize("value", [{"\ud800": 1, "a": 2}, ["\udc00"], "\ud800"])
+def test_a_lone_surrogate_is_a_defect_of_the_caller(value: JsonValue) -> None:
+    with pytest.raises(ValueError, match="surrogate"):
+        canonical(value)
+
+
+def test_what_is_not_json_data_is_named_with_its_place() -> None:
+    with pytest.raises(TypeError, match=r"^not JSON data: a member name is a int$"):
+        canonical({1: "a", 2: "b"})  # type: ignore[dict-item]  # the defect under test
+    with pytest.raises(TypeError, match=r"^not JSON data: float at '/a/0'$"):
+        canonical({"a": [1.5]})  # type: ignore[list-item]  # the defect under test
+
+
+def test_the_fix_of_a_number_that_does_not_survive() -> None:
+    result = canonical(9007199254740993)
+    assert isinstance(result, NotCanonical)
+    fix = result.diagnostics[0].fix
+    assert fix is not None
+    assert fix.description == (
+        "Write the number so that it is an IEEE 754 double exactly, "
+        "or as an integer of minor units."
+    )

@@ -290,6 +290,18 @@ def test_a_path_that_is_not_relative_is_a_defect(path: str) -> None:
         package_files([path])
 
 
+def test_a_package_digest_names_its_source_in_its_diagnostics() -> None:
+    descriptor = read("spec:\n  limit: 9007199254740993\n")
+    digest = package_digest(descriptor, {"a.txt": b"a"}, source="processgrid.yaml")
+    assert isinstance(digest, NotCanonical)
+    assert [(d.pointer, d.source) for d in digest.diagnostics] == [
+        ("/manifest/spec/limit", "processgrid.yaml")
+    ]
+    unnamed = package_digest(descriptor, {})
+    assert isinstance(unnamed, NotCanonical)
+    assert unnamed.diagnostics[0].source is None
+
+
 def test_the_digest_of_a_package() -> None:
     descriptor = read("apiVersion: processgrid/v1alpha1\nkind: Package\nmetadata:\n  name: p\n")
     files = {

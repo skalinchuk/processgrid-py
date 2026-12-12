@@ -1,6 +1,7 @@
 """A JSON document is read into the same data, and refused for the same reasons, as in YAML."""
 
 import codecs
+from collections.abc import Callable
 from decimal import Decimal
 
 import pytest
@@ -179,3 +180,44 @@ def test_a_document_nested_deeper_is_refused_as_in_yaml() -> None:
     assert reading.diagnostics[0].message == (
         f"The file is not one YAML document: it is nested more than {MAX_DEPTH} levels deep."
     )
+
+
+def nested_objects(depth: int) -> str:
+    return '{"a":' * (depth - 1) + "{}" + "}" * (depth - 1)
+
+
+def nested_lists(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+@pytest.mark.parametrize("nested", [nested_objects, nested_lists])
+def test_the_deepest_nesting_read_is_the_same_for_objects_and_arrays(
+    nested: Callable[[int], str],
+) -> None:
+    assert isinstance(read_json(nested(MAX_DEPTH).encode()), Parsed)
+    assert refusal(nested(MAX_DEPTH + 1)) == [(NOT_ONE_DOCUMENT, "")]
+
+
+DEEPER_THAN_PYTHON_READS = "[" * 100_000 + "]" * 100_000
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b"\xff", "the bytes are not text: invalid start byte"),
+        (DEEPER_THAN_PYTHON_READS.encode(), f"it is nested more than {MAX_DEPTH} levels deep"),
+        (nested_lists(MAX_DEPTH + 1).encode(), f"it is nested more than {MAX_DEPTH} levels deep"),
+        (b'["\\ud800"]', "a string holds a lone surrogate"),
+        (b'{"\\udc00": 1}', "a string holds a lone surrogate"),
+        (b'[[{"a": ["\\ud800"]}]]', "a string holds a lone surrogate"),
+    ],
+)
+def test_the_message_and_source_of_a_refused_document(data: bytes, reason: str) -> None:
+    reading = read_json(data, source="x.json")
+    assert isinstance(reading, Unreadable)
+    assert [(d.code, d.pointer, d.message, d.source) for d in reading.diagnostics] == [
+        (NOT_ONE_DOCUMENT, "", f"The file is not one YAML document: {reason}.", "x.json")
+    ]
+    unnamed = read_json(data)
+    assert isinstance(unnamed, Unreadable)
+    assert unnamed.diagnostics[0].source is None

@@ -181,11 +181,11 @@ def test_a_malformed_pointer_is_refused_in_a_diagnostic_and_a_replacement() -> N
 
 
 def test_an_empty_message_source_or_description_is_refused() -> None:
-    with pytest.raises(ValueError, match="message"):
+    with pytest.raises(ValueError, match=r"^the message of a diagnostic must not be empty$"):
         Diagnostic(code="PGV001", severity="error", pointer="", message="")
-    with pytest.raises(ValueError, match="source"):
+    with pytest.raises(ValueError, match=r"^the source of a diagnostic must not be empty$"):
         Diagnostic(code="PGV001", severity="error", pointer="", message="m", source="")
-    with pytest.raises(ValueError, match="description"):
+    with pytest.raises(ValueError, match=r"^the description of a fix must not be empty$"):
         Fix("")
 
 
