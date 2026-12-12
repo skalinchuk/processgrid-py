@@ -5,6 +5,7 @@ specification; these tests pin what the comparator does with output of the wrong
 equivalence of types handed to it, and with pairings that need a search.
 """
 
+import json
 from decimal import Decimal
 
 import pytest
@@ -13,11 +14,14 @@ from hypothesis import strategies as st
 
 from conformance_compare import (
     Checks,
+    Data,
     compare,
     compare_decide,
     compare_expression,
     contains,
+    exact,
     json_equal,
+    json_problems,
     manifest_names,
     matches,
 )
@@ -302,3 +306,90 @@ def test_a_malformed_decide_output_never_passes(actual: JsonObject, cause: str) 
     assert not verdict.passed
     assert verdict.message.startswith("the output is malformed: ")
     assert cause in verdict.message
+
+
+# --- floats ----------------------------------------------------------------------------------
+# An engine's output may hold floats, as a JSON parser that is not exact gives them.
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [(1.5, Decimal("1.5")), (1.0, 1), (1.0, Decimal("1")), (0.5, 0.5), (-0.0, 0), (1e22, 10**22)],
+)
+def test_a_float_equals_a_number_of_its_exact_value(left: Data, right: Data) -> None:
+    assert json_equal(left, right)
+    assert json_equal(right, left)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (0.1, Decimal("0.1")),
+        (0.1 + 0.2, Decimal("0.3")),
+        (2.0**53, 2**53 + 1),
+        (True, 1.0),
+        (False, 0.0),
+        (1.0, "1"),
+        (1.0, [1.0]),
+    ],
+)
+def test_a_float_is_never_equal_to_another_value(left: Data, right: Data) -> None:
+    assert not json_equal(left, right)
+    assert not json_equal(right, left)
+
+
+def test_the_exact_value_of_a_float_is_its_value() -> None:
+    assert json_equal(0.1, Decimal("0.1000000000000000055511151231257827021181583404541015625"))
+    assert exact(json.loads('{"a": [0.5, 1.0, 1, true, null, "x"]}')) == {
+        "a": [Decimal("0.5"), Decimal("1"), 1, True, None, "x"]
+    }
+
+
+NOT_NUMBERS = [float("nan"), float("inf"), float("-inf"), Decimal("NaN"), Decimal("Infinity")]
+
+
+@pytest.mark.parametrize("value", NOT_NUMBERS)
+def test_nan_and_infinity_are_no_json_values(value: float | Decimal) -> None:
+    assert not json_equal(value, value)
+    assert not json_equal(value, 0)
+    assert not json_equal([value], [value])
+    assert not contains(value, value)
+    assert json_problems({"a": [value]}) == [f"$.a[0]: {value!r} is not a JSON number"]
+    with pytest.raises(ValueError, match="is not a JSON number"):
+        exact(value)
+
+
+def test_what_is_no_json_data_is_named() -> None:
+    data: dict[object, object] = {1: "a", "b": (1,)}
+    assert json_problems(data) == [
+        "$: the member name 1 is not a string",
+        "$.b: (1,) is not JSON data",
+    ]
+    good: Data = {"a": [1, 1.5, Decimal("2.5"), True, None, "x", {}]}
+    assert json_problems(good) == []
+
+
+def test_floats_in_an_output_are_compared_exactly() -> None:
+    expect: JsonObject = {"outcome": "value", "value": Decimal("1.5"), "type": {"type": "number"}}
+    actual = json.loads('{"outcome": "value", "value": 1.5, "type": {"type": "number"}}')
+    assert compare("expression", {}, expect, actual).passed
+    integer: JsonObject = {"outcome": "value", "value": 1, "type": {"type": "integer"}}
+    actual = json.loads('{"outcome": "value", "value": 1.0, "type": {"type": "integer"}}')
+    assert compare("expression", {}, integer, actual).passed
+    command: JsonObject = {"commands": [{"type": "t", "n": Decimal("0.1")}], "order": "ordered"}
+    actual = json.loads('{"commands": [{"type": "t", "n": 0.1}]}')
+    assert not compare("decide", {}, command, actual).passed
+
+
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity"])
+def test_an_output_with_a_number_json_lacks_is_malformed(text: str) -> None:
+    expect: JsonObject = {"outcome": "valid", "additionalDiagnostics": "allowed"}
+    actual = json.loads(
+        '{"outcome": "valid", "diagnostics": [{"code": "PGV010", "pointer": "", "severity": '
+        f'"info", "message": "m", "actual": {{"n": [{text}]}}}}]}}'
+    )
+    verdict = compare("validation", ONE_MANIFEST, expect, actual)
+    assert verdict.message == (
+        f"the output is malformed: $.diagnostics[0].actual.n[0]: {float(text)!r} is not a JSON"
+        " number"
+    )

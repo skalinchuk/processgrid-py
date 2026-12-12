@@ -48,7 +48,9 @@ from conformance_compare import (
     DiagnosticCheck,
     compare,
     diagnostic_check,
+    exact,
     json_equal,
+    json_problems,
     manifest_names,
 )
 from conformance_schema import plain, schema_errors, schema_validator
@@ -346,12 +348,17 @@ def run_case(
         return Entry(case.id, "error", {"message": f"the engine failed: {error!r}"})
     if isinstance(handled, Skip):
         return Entry(case.id, "skip", {"reason": handled.reason})
-    verdict = compare(
-        case.type, case.given, case.expect, handled.actual, Checks(diagnostic=diagnostic)
-    )
+    # An output that is not JSON data cannot be recorded as the actual of a fail entry: there is
+    # no output to compare. A float stands for its exact value.
+    problems = json_problems(handled.actual)
+    if problems:
+        message = "the engine's output is not JSON data: " + "; ".join(problems)
+        return Entry(case.id, "error", {"message": message})
+    actual = as_object(exact(handled.actual), "the output")
+    verdict = compare(case.type, case.given, case.expect, actual, Checks(diagnostic=diagnostic))
     if verdict.passed:
         return Entry(case.id, "pass")
-    return Entry(case.id, "fail", {"actual": handled.actual, "message": verdict.message})
+    return Entry(case.id, "fail", {"actual": actual, "message": verdict.message})
 
 
 def run_directory(

@@ -19,13 +19,17 @@ case that gave no output to compare.
 """
 
 import functools
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import cast
 
 from conformance_schema import schema_errors, schema_validator
 from processgrid import _spec
 from processgrid.core.documents import JsonObject, JsonValue
+
+type Data = bool | int | float | Decimal | str | Sequence[Data] | Mapping[str, Data] | None
+"""JSON data as an engine may give it: exact numbers, or floats from a parser that is not exact."""
 
 type TypesEquivalent = Callable[[JsonValue, JsonValue], bool]
 """Tell whether two types (JSON Schemas of the type profile) are each assignable to the other."""
@@ -58,19 +62,30 @@ def _fail(*problems: str) -> Verdict:
     return Verdict(passed=False, message="; ".join(problem for problem in problems if problem))
 
 
-def _is_number(value: JsonValue) -> bool:
-    return isinstance(value, int | Decimal) and not isinstance(value, bool)
+def _exact_number(value: Data) -> Decimal | None:
+    """Return the exact value of a finite number, a float included; ``None`` for anything else."""
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        return None
+    number = Decimal(value)
+    return number if number.is_finite() else None
 
 
-def json_equal(left: JsonValue, right: JsonValue) -> bool:
+def _is_numeric(value: Data) -> bool:
+    return isinstance(value, int | float | Decimal) and not isinstance(value, bool)
+
+
+def json_equal(left: Data, right: Data) -> bool:
     """Tell whether two JSON values are equal as JSON data.
 
     Numbers are equal when they are mathematically equal (``1`` and ``1.0``), never equal to a
-    boolean; strings when they are the same code points, with no normalisation; arrays item by
-    item; objects member by member, whatever the order of the members.
+    boolean; a float stands for its exact binary value, so the float ``0.1`` is not ``0.1``. NaN
+    and infinity are not JSON numbers and equal nothing, themselves included. Strings are equal
+    when they are the same code points, with no normalisation; arrays item by item; objects
+    member by member, whatever the order of the members.
     """
-    if _is_number(left) or _is_number(right):
-        return _is_number(left) and _is_number(right) and left == right
+    if _is_numeric(left) or _is_numeric(right):
+        exact_left, exact_right = _exact_number(left), _exact_number(right)
+        return exact_left is not None and exact_left == exact_right
     if isinstance(left, list) and isinstance(right, list):
         return len(left) == len(right) and all(
             json_equal(a, b) for a, b in zip(left, right, strict=True)
@@ -79,10 +94,61 @@ def json_equal(left: JsonValue, right: JsonValue) -> bool:
         return left.keys() == right.keys() and all(json_equal(left[k], right[k]) for k in left)
     # null, booleans and strings: equal when identical. A list or an object is never equal to a
     # value of another type, and type() tells a boolean from the others.
-    return type(left) is type(right) and not isinstance(left, list | dict) and left == right
+    return (
+        (left is None or isinstance(left, bool | str))
+        and type(left) is type(right)
+        and (left == right)
+    )
 
 
-def contains(emitted: JsonValue, expected: JsonValue) -> bool:
+def json_problems(value: object, where: str = "$") -> list[str]:
+    """Return every place where ``value`` is not JSON data: NaN, infinity, or what JSON lacks."""
+    if value is None or isinstance(value, bool | str | int):
+        return []
+    if isinstance(value, float | Decimal):
+        return (
+            [] if _exact_number(value) is not None else [f"{where}: {value!r} is not a JSON number"]
+        )
+    if isinstance(value, list):
+        # isinstance gives a list or a dict no type of item: each is checked as any object.
+        items = cast("list[object]", value)
+        return [p for i, item in enumerate(items) for p in json_problems(item, f"{where}[{i}]")]
+    if isinstance(value, dict):
+        members = cast("dict[object, object]", value)
+        problems: list[str] = []
+        for name, item in members.items():
+            if not isinstance(name, str):
+                problems.append(f"{where}: the member name {name!r} is not a string")
+            else:
+                problems += json_problems(item, f"{where}.{name}")
+        return problems
+    return [f"{where}: {value!r} is not JSON data"]
+
+
+def exact(value: Data) -> JsonValue:
+    """Return JSON data with every float as the ``Decimal`` of its exact value.
+
+    Raise ValueError when ``value`` is not JSON data (``json_problems``).
+    """
+    problems = json_problems(value)
+    if problems:
+        raise ValueError(problems[0])
+    return _exact(value)
+
+
+def _exact(value: Data) -> JsonValue:
+    if isinstance(value, float):
+        return Decimal(value)
+    if value is None or isinstance(value, bool | int | str | Decimal):
+        return value
+    if isinstance(value, list):
+        return [_exact(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _exact(item) for name, item in value.items()}
+    raise ValueError(f"{value!r} is not JSON data")  # pragma: no cover - json_problems names it
+
+
+def contains(emitted: Data, expected: Data) -> bool:
     """Tell whether ``emitted`` contains ``expected``, as ``match: subset`` of a decide case says.
 
     Objects contain an object whose every member they have with a containing value; arrays of the
@@ -401,7 +467,7 @@ def compare(
         verdict = compare_decide(expect, actual)
     else:
         raise ValueError(f"unknown case type {case_type!r}")
-    malformed = output_problems(case_type, actual, checks.diagnostic)
+    malformed = json_problems(actual) + output_problems(case_type, actual, checks.diagnostic)
     if not malformed:
         return verdict
     return _fail("the output is malformed: " + "; ".join(malformed), verdict.message)

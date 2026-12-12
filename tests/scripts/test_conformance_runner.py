@@ -4,6 +4,7 @@ The schemas are the ones vendored from the pinned release (``src/processgrid/_sp
 and self-tests are written here, in the shapes of the specification's case format.
 """
 
+import json
 import shutil
 from collections.abc import Callable
 from decimal import Decimal
@@ -351,6 +352,59 @@ def test_a_malformed_output_of_the_engine_fails_with_it(spec: Path) -> None:
     message = str(entry.detail["message"])
     assert message.startswith("the output is malformed: the outcome None is not")
     assert "diagnostic 0: $.severity: 'ERROR' is not one of" in message
+
+
+def engine_giving(text: str) -> runner.Handler:
+    """Return a handler whose output is ``text`` as a JSON parser that is not exact reads it."""
+
+    def handler(case: runner.Case) -> runner.Handled:
+        del case
+        return runner.Output(json.loads(text))
+
+    return handler
+
+
+def expression_entry(spec: Path, output: str) -> runner.Entry:
+    """Run an expression case that expects the number 1.5 against an engine giving ``output``."""
+    path = write_case(
+        spec,
+        case(
+            "expression-one-and-a-half",
+            {"language": "cel", "expression": "1.5"},
+            {"outcome": "value", "value": Decimal("1.5"), "type": {"type": "number"}},
+        ),
+    )
+    schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
+    validator = schemas.schema_validator(schema, runner.schema_registry(spec))
+    return runner.run_case(path, "expression", validator, engine_giving(output))
+
+
+def test_a_float_in_the_output_is_its_exact_value(spec: Path) -> None:
+    passed = expression_entry(
+        spec, '{"outcome": "value", "value": 1.5, "type": {"type": "number"}}'
+    )
+    assert passed.outcome == "pass"
+    failed = expression_entry(
+        spec, '{"outcome": "value", "value": 0.1, "type": {"type": "number"}}'
+    )
+    assert failed.outcome == "fail"
+    exact = Decimal("0.1000000000000000055511151231257827021181583404541015625")
+    assert at(failed.detail, "actual", "value") == exact
+    assert runner.dump_json(failed.detail["actual"]).startswith(
+        '{"outcome": "value", "value": 0.1000'
+    )
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity"])
+def test_an_output_that_is_not_json_data_is_an_error(spec: Path, number: str) -> None:
+    entry = expression_entry(spec, f'{{"outcome": "value", "value": {number}, "type": {{}}}}')
+    assert (entry.outcome, entry.detail) == (
+        "error",
+        {
+            "message": f"the engine's output is not JSON data: $.value: {float(number)!r} is not a"
+            " JSON number"
+        },
+    )
 
 
 def test_diagnostics_are_checked_against_the_schema_of_the_release(
