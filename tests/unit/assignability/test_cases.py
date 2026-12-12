@@ -23,55 +23,6 @@ CASES = Path(__file__).parent / "cases"
 PREFIX = "validation-assignability-"
 EXPECTED_CASES = 251
 
-# The cases whose answer needs the inclusion of the languages of patterns, or the matching of a
-# value against a pattern: until both are implemented, each answers "not decided".
-WAITING_FOR_PATTERNS = frozenset(
-    f"{PREFIX}{name}"
-    for name in (
-        "formats-date-into-date-with-pattern",
-        "formats-date-time-into-zulu-date-time",
-        "formats-date-with-pattern-into-date",
-        "formats-duration-into-string-with-p",
-        "formats-zulu-date-time-into-date-time",
-        "maps-key-pattern-into-wider-key-pattern",
-        "maps-key-pattern-with-length-into-key-pattern",
-        "maps-map-key-pattern-into-plain-map",
-        "maps-map-with-excluded-key-into-open-record",
-        "maps-plain-map-into-key-pattern",
-        "maps-record-into-map-wrong-key",
-        "patterns-alternation-into-class",
-        "patterns-alternation-into-one-option",
-        "patterns-anchored-into-unanchored",
-        "patterns-bounded-repeat-into-plus",
-        "patterns-currency-code-into-upper-case",
-        "patterns-digit-escape-into-class",
-        "patterns-dot-excludes-newline",
-        "patterns-kebab-case-into-lower-case",
-        "patterns-length-into-pattern",
-        "patterns-lower-case-into-kebab-case",
-        "patterns-negated-class-fails",
-        "patterns-negated-class",
-        "patterns-pattern-and-length-together",
-        "patterns-pattern-into-length",
-        "patterns-pattern-into-narrower-class",
-        "patterns-pattern-into-plain-string",
-        "patterns-pattern-into-same",
-        "patterns-pattern-into-shorter-length",
-        "patterns-pattern-into-wider-class",
-        "patterns-plain-string-into-pattern",
-        "patterns-plus-into-bounded-repeat",
-        "patterns-space-escape-is-ascii",
-        "patterns-string-into-dot-star",
-        "patterns-string-into-unanchored-dot-star",
-        "patterns-unanchored-into-anchored",
-        "patterns-unanchored-into-unanchored",
-        "patterns-unicode-literal",
-        "patterns-word-escape-into-class",
-        "strings-enum-into-string-with-pattern-fails",
-        "strings-enum-into-string-with-pattern",
-    )
-)
-
 
 @dataclass(frozen=True)
 class Case:
@@ -127,26 +78,16 @@ def test_every_case_is_read() -> None:
     ids = [case.id for case in CASES_READ]
     assert len(ids) == EXPECTED_CASES
     assert len(set(ids)) == EXPECTED_CASES
-    assert set(ids) >= WAITING_FOR_PATTERNS
-    decided = EXPECTED_CASES - len(WAITING_FOR_PATTERNS)
-    print(
-        f"assignability cases: {EXPECTED_CASES}, decided {decided}, "
-        f"waiting for pattern inclusion {len(WAITING_FOR_PATTERNS)}"
-    )
+    print(f"assignability cases: {EXPECTED_CASES}, all decided")
 
 
 @pytest.mark.parametrize("case", CASES_READ, ids=[case.id[len(PREFIX) :] for case in CASES_READ])
 def test_the_case_gets_the_specified_answer(case: Case) -> None:
     verdict = assignable(Type(case.source), Type(case.target))
-    if case.id in WAITING_FOR_PATTERNS:
-        assert isinstance(verdict, NotAssignable), verdict
-        assert verdict.reason.startswith("not decided"), verdict
-        assert "pattern" in verdict.reason, verdict
-    elif case.assignable:
+    if case.assignable:
         assert verdict == Assignable(), verdict
     else:
         assert isinstance(verdict, NotAssignable), verdict
-        assert not (verdict.reason.startswith("not decided") and "pattern" in verdict.reason)
 
 
 def test_the_copy_is_the_release() -> None:

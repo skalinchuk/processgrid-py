@@ -13,7 +13,9 @@ from hypothesis import strategies as st
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.assignability.instances import valid
+from processgrid.core.schema.assignability.patterns import Language, counterexample
 from processgrid.core.schema.assignability.positions import Node
+from processgrid.core.schema.regex import compile_portable, parse_portable
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import Assignable
 
@@ -38,6 +40,9 @@ def numeric(draw: st.DrawFn) -> JsonObject:
     return schema
 
 
+PATTERNS = ["a", "^a", "b$", "^[ab]*$", "^a+b?$", ".", "^(a|bc)+$", "a^", "^\\d{2}-", "[^a]"]
+
+
 @st.composite
 def textual(draw: st.DrawFn) -> JsonObject:
     schema: JsonObject = {"type": "string"}
@@ -47,10 +52,13 @@ def textual(draw: st.DrawFn) -> JsonObject:
         schema["minLength"] = least
     if most is not None and (least is None or most >= least):
         schema["maxLength"] = most
-    # The empty string stands for a string schema of length 0, format or not (it is the one law
-    # the algorithm breaks on purpose: such a source is treated as inhabited).
-    if draw(st.booleans()) and schema.get("maxLength") != 0:
-        schema["format"] = draw(st.sampled_from(["date", "uuid"]))
+    # The empty string stands for a string schema of length 0, format or pattern or not (it is
+    # the one law the algorithm breaks on purpose: such a source is treated as inhabited).
+    if schema.get("maxLength") != 0:
+        if draw(st.booleans()):
+            schema["format"] = draw(st.sampled_from(["date", "uuid"]))
+        if draw(st.booleans()):
+            schema["pattern"] = draw(st.sampled_from(PATTERNS))
     return schema
 
 
@@ -141,3 +149,44 @@ def test_assignable_scalars_are_sound(
     if assignable(Type(source), Type(target)) == Assignable():
         for value in samples:
             assert not _valid(value, source) or _valid(value, target), (value, source, target)
+
+
+def _regular(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
+    """Patterns made of smaller ones: sequences, options and repetitions."""
+    quantifiers = st.sampled_from(["*", "+", "?", "{2}", "{0,2}", "{1,}"])
+    return (
+        st.lists(inner, min_size=2, max_size=3).map("".join)
+        | st.lists(inner, min_size=2, max_size=3).map(lambda options: f"({'|'.join(options)})")
+        | st.tuples(inner, quantifiers).map(lambda pair: f"({pair[0]}){pair[1]}")
+    )
+
+
+atoms = st.sampled_from(["a", "b", ".", "[ab]", "[^a]", "\\n", "^", "$"])
+patterns = st.recursive(atoms, _regular, max_leaves=6)
+bounds = st.tuples(st.integers(min_value=0, max_value=3), st.none() | st.integers(0, 5))
+
+
+def _admits(pattern: str, least: int, most: int | None, text: str) -> bool:
+    within = least <= len(text) and (most is None or len(text) <= most)
+    return within and compile_portable(pattern).search(text)
+
+
+@given(patterns, bounds, patterns, bounds, st.lists(st.text("ab\nc", max_size=6), max_size=30))
+def test_pattern_inclusion_agrees_with_the_matcher(
+    source: str,
+    source_bounds: tuple[int, int | None],
+    target: str,
+    target_bounds: tuple[int, int | None],
+    samples: list[str],
+) -> None:
+    found = counterexample(
+        Language(parse_portable(source), *source_bounds),
+        Language(parse_portable(target), *target_bounds),
+    )
+    if found is None:
+        for text in samples:
+            if _admits(source, *source_bounds, text):
+                assert _admits(target, *target_bounds, text), (text, source, target)
+    else:
+        assert _admits(source, *source_bounds, found), (found, source, target)
+        assert not _admits(target, *target_bounds, found), (found, source, target)

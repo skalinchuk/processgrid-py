@@ -5,9 +5,8 @@ points of a finite set of numbers, the empty string, and the names of a record's
 validator decides exactly that, by the type profile: numbers are exact, every recognised format is
 asserted. It is the comparison's own until the engine's schema validation can take its place.
 
-A ``pattern`` is matched with the meaning of the portable subset; until the matcher of portable
-patterns is part of this package, a value that must be matched against one stops the comparison
-as "not decided".
+A ``pattern`` is matched with the meaning of the portable subset; a pattern outside the subset
+stops the comparison as "not decided".
 """
 
 from processgrid.core._json import JsonValue
@@ -21,6 +20,8 @@ from processgrid.core.schema.assignability.values import (
     json_equal,
     kind,
 )
+from processgrid.core.schema.regex import PortablePattern, compile_portable
+from processgrid.core.schema.regex_syntax import NotPortableError
 
 
 def literal_values(schema: dict[str, JsonValue]) -> list[JsonValue] | None:
@@ -78,9 +79,18 @@ def _string(text: str, node: Node) -> bool:
             raise node.undecided(f"the format {name!r} is not a recognised format")
         if not FORMATS[name](text):
             return False
-    if "pattern" in schema:
-        raise node.undecided(f"whether {text!r} matches the pattern needs the pattern matcher")
-    return True
+    return "pattern" not in schema or pattern_of(node).search(text)
+
+
+def pattern_of(node: Node) -> PortablePattern:
+    """Return the ``pattern`` of a string schema, compiled; stop when it is not portable."""
+    written = node.schema["pattern"]
+    if not isinstance(written, str):
+        raise node.undecided("the pattern is not a string")
+    try:
+        return compile_portable(written)
+    except NotPortableError as error:
+        raise node.undecided(f"the pattern is not portable: {error}") from error
 
 
 def _number(number: Number, schema: dict[str, JsonValue]) -> bool:

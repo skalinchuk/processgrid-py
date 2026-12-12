@@ -414,12 +414,15 @@ def test_lengths_alone() -> None:
     yes({"type": "string", "maxLength": 3}, {"type": "string", "maxLength": 3})
 
 
-def test_patterns_wait_for_their_inclusion() -> None:
+def test_patterns_are_compared_by_their_languages() -> None:
     patterned: JsonObject = {"type": "string", "pattern": "^a$"}
-    verdict = undecided(patterned, STRING)
-    assert "pattern" in verdict.reason
-    undecided(STRING, patterned)
+    yes(patterned, STRING)
+    yes(patterned, {"type": "string", "maxLength": 1})
+    assert decided_no(STRING, patterned).counterexample == ""
+    verdict = decided_no(patterned, {"type": "string", "minLength": 2})
+    assert verdict.counterexample == "a"
     decided_no(patterned, {"type": "string", "format": "date"})
+    yes({"type": "string", "format": "date", "pattern": "^a"}, {"type": "string", "format": "date"})
 
 
 # The facet of numbers.
@@ -605,7 +608,10 @@ def test_record_into_map() -> None:
     decided_no(record({"a": STRING}, closed=False), a_map(STRING))
     decided_no(record({"a": STRING}, closed=False), a_map({}, {"minLength": 1}))
     decided_no(record({"a": STRING}, closed=False), a_map({}, {"maxLength": 9}))
-    undecided(record({"a": STRING}, closed=False), a_map({}, {"pattern": "^a$"}))
+    decided_no(record({"a": STRING}, closed=False), a_map({}, {"pattern": "^a$"}))
+    yes(record({"a": STRING}), a_map(STRING, {"pattern": "^a$"}))
+    verdict = decided_no(record({"b": STRING}), a_map(STRING, {"pattern": "^a$"}))
+    assert verdict.counterexample == "b"
 
 
 def test_map_into_map() -> None:
@@ -802,13 +808,38 @@ TAGGED_UNION: JsonObject = {"anyOf": [tagged("a"), tagged("b")]}
             NotAssignable("", "", "the target requires the format 'date'"),
         ),
         (
+            STRING,
             {"type": "string", "pattern": "a"},
+            NotAssignable("", "", "the source admits ''; the target does not", ""),
+        ),
+        (
+            {"type": "string", "pattern": "^a{500}$"},
+            {"type": "string", "pattern": "^a+$"},
+            NotAssignable(
+                "", "", "not decided: a repetition of the pattern counts 500, more than 200"
+            ),
+        ),
+        (
+            {"type": "string", "pattern": "^a+$"},
+            {"type": "string", "pattern": "^a{1,201}$"},
+            NotAssignable(
+                "", "", "not decided: a repetition of the pattern counts 201, more than 200"
+            ),
+        ),
+        (
+            {"type": "string", "pattern": "(?<=a)"},
             STRING,
             NotAssignable(
                 "",
                 "",
-                "not decided: the inclusion of the languages of patterns is not implemented",
+                "not decided: the pattern is not portable: '(?' begins a lookaround, a named group "
+                "or flags, none of them portable (at offset 0)",
             ),
+        ),
+        (
+            STRING,
+            {"type": "string", "pattern": 1},
+            NotAssignable("", "", "not decided: the pattern is not a string"),
         ),
         (
             STRING,
@@ -909,10 +940,8 @@ TAGGED_UNION: JsonObject = {"anyOf": [tagged("a"), tagged("b")]}
         ),
         (
             {"const": "a"},
-            {"type": "string", "pattern": "a"},
-            NotAssignable(
-                "", "", "not decided: whether 'a' matches the pattern needs the pattern matcher"
-            ),
+            {"type": "string", "pattern": "b"},
+            NotAssignable("", "", "the target rejects the value 'a'", "a"),
         ),
         (
             {"const": ["a"]},

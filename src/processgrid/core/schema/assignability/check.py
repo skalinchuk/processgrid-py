@@ -18,11 +18,18 @@ from processgrid.core.schema.assignability.bounds import (
     numbers,
     upper,
 )
-from processgrid.core.schema.assignability.instances import literal_values, valid
+from processgrid.core.schema.assignability.instances import literal_values, pattern_of, valid
+from processgrid.core.schema.assignability.patterns import (
+    Language,
+    RepetitionError,
+    TooLargeError,
+    check_repetitions,
+    counterexample,
+)
 from processgrid.core.schema.assignability.positions import Node, UndecidedError, follow
 from processgrid.core.schema.assignability.values import json_equal, kind, to_json_number
 from processgrid.core.schema.types import Type
-from processgrid.core.schema.verdict import Assignable, NotAssignable, Verdict
+from processgrid.core.schema.verdict import Assignable, NotAssignable, OverLimit, Verdict
 
 MAX_DEPTH = 256
 """The deepest comparison, ``check`` within ``check``, that is decided."""
@@ -341,11 +348,7 @@ class _Comparison:
         if "format" in t and s.get("format") != t["format"]:
             return _no(source, target, f"the target requires the format {t['format']!r}")
         if "pattern" in s or "pattern" in t:
-            return _no(
-                source,
-                target,
-                "not decided: the inclusion of the languages of patterns is not implemented",
-            )
+            return _languages(source, target)
         least, most = count(s, "minLength") or 0, count(s, "maxLength")
         floor, ceiling = count(t, "minLength") or 0, count(t, "maxLength")
         if least < floor:
@@ -478,6 +481,32 @@ class _Comparison:
                 if verdict != _YES:
                     return verdict
         return _YES
+
+
+def _language(node: Node) -> Language:
+    """Return the strings a string schema admits by its ``pattern`` and its lengths."""
+    schema = node.schema
+    tree = pattern_of(node).tree if "pattern" in schema else None
+    if tree is not None:
+        try:
+            check_repetitions(tree)
+        except RepetitionError as error:
+            raise node.undecided(str(error)) from error
+    return Language(tree, count(schema, "minLength") or 0, count(schema, "maxLength"))
+
+
+def _languages(source: Node, target: Node) -> Verdict:
+    """Compare two string schemas, one of them with a ``pattern``, by their languages."""
+    try:
+        found = counterexample(_language(source), _language(target))
+    except TooLargeError:
+        return OverLimit(
+            f"the comparison of the patterns at {source.pointer!r} and {target.pointer!r} needs "
+            "more states than the engine allows"
+        )
+    if found is None:
+        return _YES
+    return _no(source, target, f"the source admits {found!r}; the target does not", found)
 
 
 def _followed(node: Node) -> Node:

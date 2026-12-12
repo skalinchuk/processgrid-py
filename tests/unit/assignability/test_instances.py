@@ -104,13 +104,26 @@ def test_a_reference_that_names_nothing_stops_the_comparison() -> None:
     assert not stopped.value.in_source
 
 
-def test_a_pattern_is_not_matched_yet() -> None:
+def test_a_pattern_is_matched_by_the_portable_subset() -> None:
     schema: JsonObject = {"type": "string", "pattern": "^a$"}
-    with pytest.raises(UndecidedError, match="pattern matcher"):
-        valid("a", node(schema))
+    assert is_valid("a", schema)
+    assert not is_valid("ab", schema)
+    assert is_valid("xay", {"type": "string", "pattern": "a"})
+    assert not is_valid("a\n", schema)
+    assert is_valid("a", {"type": "string", "pattern": "^\\w$"})
+    assert not is_valid("\u00e9", {"type": "string", "pattern": "^\\w$"})
+    assert is_valid("a", {"type": "string", "minLength": 1})
     assert not is_valid(1, schema)
     assert not is_valid("ab", {**schema, "maxLength": 1})
     assert not is_valid("a", {**schema, "format": "date"})
+
+
+def test_a_pattern_outside_the_subset_stops_the_comparison() -> None:
+    with pytest.raises(UndecidedError, match="not portable") as stopped:
+        valid("a", node({"type": "string", "pattern": "(?=a)"}))
+    assert stopped.value.reason.startswith("the pattern is not portable: ")
+    with pytest.raises(UndecidedError, match=r"^the pattern is not a string$"):
+        valid("a", node({"type": "string", "pattern": ["a"]}))
 
 
 def test_an_unknown_format_stops_the_comparison() -> None:
