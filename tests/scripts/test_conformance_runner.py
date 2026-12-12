@@ -1073,3 +1073,54 @@ def test_a_repository_without_a_commit_lists_nothing_before(
     shutil.copy(passing, listed)
     assert gate.main([str(result), str(spec), str(listed)]) == 0
     assert "listed 1; listed before 0\n" in capsys.readouterr().out
+
+
+# --- exact numbers in the case format --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("version", "outcome"),
+    [
+        (Decimal("1"), "pass"),
+        (Decimal("1.0"), "pass"),
+        (Decimal("1E0"), "pass"),
+        (Decimal("1.00000000000000001"), "error"),
+        (Decimal("0.99999999999999999"), "error"),
+    ],
+)
+def test_a_case_is_validated_with_its_exact_numbers(
+    spec: Path, tmp_path: Path, version: Decimal, outcome: str
+) -> None:
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["formatVersion"] = version
+    write_case(spec, data)
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-two": outcome}
+    if outcome == "error":
+        assert "the case format rejects the case" in str(entries[0].detail["message"])
+
+
+@pytest.mark.parametrize(
+    ("value", "integer"),
+    [
+        (Decimal("2"), True),
+        (Decimal("2.000"), True),
+        (Decimal("2E0"), True),
+        (Decimal("2E+3"), True),
+        (Decimal("2.00000000000000001"), False),
+        (Decimal("2.5"), False),
+    ],
+)
+def test_an_integer_is_an_integral_number(value: Decimal, integer: bool) -> None:
+    validator = schemas.schema_validator({"type": "integer", "minimum": 0, "maximum": 2000})
+    assert (not schemas.schema_errors(validator, value)) is integer
+    assert not schemas.schema_errors(schemas.schema_validator({"type": "number"}), value)
+
+
+def test_numbers_are_compared_with_their_exact_values() -> None:
+    at_most_two = schemas.schema_validator({"maximum": 2})
+    assert not schemas.schema_errors(at_most_two, Decimal("2.000"))
+    assert schemas.schema_errors(at_most_two, Decimal("2.00000000000000001"))
+    one = schemas.schema_validator({"const": 1})
+    assert not schemas.schema_errors(one, Decimal("1E0"))
+    assert schemas.schema_errors(one, Decimal("1.00000000000000001"))
