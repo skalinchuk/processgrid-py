@@ -1,0 +1,161 @@
+# Expressions with typed inputs and the outcome the expression profile gives: strings and code points.
+entries:
+
+- id: cel-size-counts-code-points
+  expression: size('héllo')
+  expected: {outcome: value, value: 5, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: size of a string counts code points, not bytes.
+
+- id: cel-size-of-astral-character
+  expression: size('😀')
+  expected: {outcome: value, value: 1, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A character outside the Basic Multilingual Plane is one code point, not two UTF-16 units.
+
+- id: cel-size-method-astral
+  expression: '''😀a''.size()'
+  expected: {outcome: value, value: 2, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: The method form of size counts code points too.
+
+- id: cel-size-of-combining-sequence
+  expression: size('e\u0301')
+  expected: {outcome: value, value: 2, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A letter and a combining accent are two code points.
+
+- id: cel-size-of-field
+  expression: size(input.s)
+  variables: {input: {schema: {type: object, properties: {s: {type: string, maxLength: 10}}, required: [s], additionalProperties: false}, value: {s: naïve😀}}}
+  expected: {outcome: value, value: 6, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: A count has the schema of a non-negative integer, whatever the bounds of the string.
+
+- id: cel-order-upper-before-lower
+  expression: "'Z' < 'a'"
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Strings are ordered by code point, and Z comes before a.
+
+- id: cel-order-by-code-point-not-utf16
+  expression: '''\uffff'' < ''😀'''
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: By code point U+FFFF comes before U+1F600, although its UTF-16 unit is greater than the surrogate that begins U+1F600.
+
+- id: cel-order-accented-after-ascii
+  expression: "'é' > 'z'"
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: é is U+00E9, after z by code point.
+
+- id: cel-contains-empty
+  expression: "'abc'.contains('')"
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: The empty string is a substring of every string.
+
+- id: cel-starts-with-longer
+  expression: "'abc'.startsWith('abcd')"
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A string does not begin with a longer string.
+
+- id: cel-ends-with-after-astral
+  expression: '''😀x''.endsWith(''x'')'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: endsWith compares the last code points.
+
+- id: cel-lower-ascii-keeps-non-ascii
+  expression: "'ÄB'.lowerAscii()"
+  expected: {outcome: value, value: Äb, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: lowerAscii changes only A to Z.
+
+- id: cel-upper-ascii-keeps-sharp-s
+  expression: "'straße'.upperAscii()"
+  expected: {outcome: value, value: STRAßE, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: upperAscii changes only a to z, so ß is kept.
+
+- id: cel-upper-ascii-of-enumeration
+  expression: input.s.upperAscii()
+  variables: {input: {schema: {type: object, properties: {s: {type: string, enum: [open, closed]}}, required: [s], additionalProperties: false}, value: {s: open}}}
+  expected: {outcome: value, value: OPEN, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: A string enumeration may be the receiver, and the result is a string.
+
+- id: cel-lower-ascii-of-int
+  expression: input.n.lowerAscii()
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: lowerAscii requires a string receiver.
+
+- id: cel-slice-of-string
+  expression: "'héllo'.slice(1, 2)"
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: slice is adopted for lists only, so a string has no method slice.
+
+- id: cel-concatenation
+  expression: "'a' + 'b'"
+  expected: {outcome: value, value: ab, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: + joins two strings.
+
+- id: cel-string-plus-int
+  expression: "'n: ' + 1"
+  expected: {outcome: static-error, code: PGX112}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A string added to an int is the specific mistake PGX112.
+
+- id: cel-int-plus-string
+  expression: 1 + 'a'
+  expected: {outcome: static-error, code: PGX112}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A string added to a value that is not a string is PGX112, whichever side the string is on.
+
+- id: cel-length-of-string
+  expression: "'abc'.length"
+  expected: {outcome: static-error, code: PGX105}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: length on a string is the mistake PGX105.
+
+- id: cel-index-of-string
+  expression: "'abc'[0]"
+  expected: {outcome: static-error, code: PGX213}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: A string cannot be indexed.
+
+- id: cel-string-less-than-int
+  expression: "'a' < 1"
+  expected: {outcome: static-error, code: PGX203}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: No relational overload takes a string and an int.
+
+- id: cel-string-of-bool
+  expression: string(true)
+  expected: {outcome: value, value: "true", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: string of a bool writes true or false.
+
+- id: cel-string-of-negative-int
+  expression: string(-15)
+  expected: {outcome: value, value: "-15", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: string of an int writes - and the decimal digits.
+
+- id: cel-string-of-null
+  expression: string(null)
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: string has no overload for null.
+
+- id: cel-string-plus-null
+  expression: "'a' + null"
+  expected: {outcome: static-error, code: PGX112}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A string added to a value that is not a string is PGX112.

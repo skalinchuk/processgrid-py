@@ -1,0 +1,392 @@
+# Expressions with typed inputs and the outcome the expression profile gives: numbers, int and double, overflow and division.
+entries:
+
+- id: cel-int-division-truncates
+  expression: 7 / 2
+  expected: {outcome: value, value: 3, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Integer division truncates toward zero.
+
+- id: cel-int-division-negative-truncates
+  expression: -7 / 2
+  expected: {outcome: value, value: -3, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Integer division truncates toward zero, so -3.5 becomes -3, not -4.
+
+- id: cel-remainder-sign-of-dividend
+  expression: -8 % 3
+  expected: {outcome: value, value: -2, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The remainder has the sign of the dividend.
+
+- id: cel-remainder-negative-divisor
+  expression: 8 % -3
+  expected: {outcome: value, value: 2, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The remainder has the sign of the dividend, whatever the sign of the divisor.
+
+- id: cel-double-division
+  expression: 7.0 / 2.0
+  expected: {outcome: value, value: 3.5, type: {type: number}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Division of doubles is not truncated.
+
+- id: cel-mixed-literal-addition
+  expression: 1 + 2.0
+  expected: {outcome: static-error, code: PGX115}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: Arithmetic does not mix an int with a double.
+
+- id: cel-mixed-field-multiplication
+  expression: input.price * 3
+  variables: {input: {schema: {type: object, properties: {price: {type: number}}, required: [price], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX115}
+  section: {file: profiles/expression-cel.md, heading: 'Numbers, decimals and money'}
+  reason: A number field is a double and 3 is an int, which arithmetic does not mix.
+
+- id: cel-compare-int-with-double
+  expression: 2 < 2.5
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Relationship to CEL}
+  reason: The relational operators accept an int and a double, compared on one number line.
+
+- id: cel-equal-int-and-double
+  expression: 3 == 3.0
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: == accepts one int and one double, which are equal when they are the same number.
+
+- id: cel-compare-int-field-with-double
+  expression: input.qty >= 2.5
+  variables: {input: {schema: {type: object, properties: {qty: {type: integer}}, required: [qty], additionalProperties: false}, value: {qty: 3}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Relationship to CEL}
+  reason: An integer field may be compared with a double literal.
+
+- id: cel-list-of-int-and-double
+  expression: '[1, 2.0]'
+  expected: {outcome: static-error, code: PGX208}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: int and double have no common type, so the elements of the list have none.
+
+- id: cel-conditional-int-or-double
+  expression: 'true ? 1 : 2.0'
+  expected: {outcome: static-error, code: PGX208}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: 'The branches of ?: need a common type, and int and double have none.'
+
+- id: cel-int-in-list-of-doubles
+  expression: 1 in [1.0, 2.0]
+  expected: {outcome: static-error, code: PGX214}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: in requires the left operand to have the element type of the list, and the int/double exception is made only for ==, != and the relations.
+
+- id: cel-list-of-int-equals-list-of-double
+  expression: '[1] == [1.0]'
+  expected: {outcome: static-error, code: PGX203}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: list(int) and list(double) have no common type, and only a top-level int and double are exempt.
+
+- id: cel-greatest-mixed
+  expression: math.greatest(1, 2.0)
+  expected: {outcome: static-error, code: PGX115}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: math.greatest does not mix int and double arguments.
+
+- id: cel-greatest-of-ints
+  expression: math.greatest(4, 9, -2)
+  expected: {outcome: value, value: 9, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: The greatest of the int arguments.
+
+- id: cel-least-of-list
+  expression: math.least([2.5, -0.5])
+  expected: {outcome: value, value: -0.5, type: {type: number}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: The least of the elements of a list of doubles.
+
+- id: cel-greatest-of-empty-list
+  expression: math.greatest(input.xs)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer}}}, required: [xs], additionalProperties: false}, value: {xs: []}}}
+  expected: {outcome: evaluation-error, code: PGX310}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: The greatest of a list without elements is outside the domain of the function.
+
+- id: cel-greatest-of-strings
+  expression: math.greatest('a', 'b')
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: math.greatest takes only ints or doubles.
+
+- id: cel-int-of-double-truncates
+  expression: int(2.9)
+  expected: {outcome: value, value: 2, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: int of a double truncates toward zero.
+
+- id: cel-int-of-negative-double-truncates
+  expression: int(-2.9)
+  expected: {outcome: value, value: -2, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: int of a negative double truncates toward zero, not down.
+
+- id: cel-int-of-double-out-of-range
+  expression: int(1e19)
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: 1e19 is outside the range of int.
+
+- id: cel-double-of-int
+  expression: double(3)
+  expected: {outcome: value, value: 3.0, type: {type: number}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: double of an int is the same number as a double.
+
+- id: cel-double-of-exponent-string
+  expression: double('2.5e1')
+  expected: {outcome: value, value: 25.0, type: {type: number}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A string with the syntax of a JSON number converts.
+
+- id: cel-double-of-leading-dot
+  expression: double('.5')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A JSON number does not begin with a dot.
+
+- id: cel-double-of-trailing-dot
+  expression: double('1.')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A JSON number has digits after its decimal point.
+
+- id: cel-double-of-nan
+  expression: double('NaN')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: NaN is not a JSON number.
+
+- id: cel-int-of-leading-zeros
+  expression: int('007')
+  expected: {outcome: value, value: 7, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A string of decimal digits converts, leading zeros included.
+
+- id: cel-int-of-plus-sign
+  expression: int('+5')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: Only a - may precede the digits.
+
+- id: cel-int-of-leading-space
+  expression: int(' 5')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A string with a space is not an optional - and decimal digits.
+
+- id: cel-int-of-decimal-string
+  expression: int('1.0')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A decimal point is not a decimal digit.
+
+- id: cel-int-of-smallest-string
+  expression: int('-9223372036854775808')
+  expected: {outcome: value, value: -9223372036854775808, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: The smallest int converts from its decimal string.
+
+- id: cel-int-of-string-past-largest
+  expression: int('9223372036854775808')
+  expected: {outcome: evaluation-error, code: PGX305}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: One more than the largest int is out of range.
+
+- id: cel-float-with-leading-dot
+  expression: .5 + .25
+  expected: {outcome: value, value: 0.75, type: {type: number}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A float literal may begin with its decimal point.
+
+- id: cel-exponent-literal-equals-int
+  expression: 1e3 == 1000
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A literal with an exponent is a double, equal to the int with the same value.
+
+- id: cel-binary-rounding
+  expression: 0.1 + 0.2 == 0.3
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: 'Numbers, decimals and money'}
+  reason: Doubles have binary rounding, so the sum is not exactly 0.3.
+
+- id: cel-string-of-rounded-product
+  expression: string(0.1 * 3.0)
+  expected: {outcome: value, value: "0.30000000000000004", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: string of a double writes the shortest decimal that converts back to the same binary64 number.
+
+- id: cel-string-of-large-double
+  expression: string(1e22)
+  expected: {outcome: value, value: "1e+22", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: ECMAScript writes a number of 1e21 or more in exponent form with a signed exponent.
+
+- id: cel-string-of-double-below-exponent-form
+  expression: string(1e20)
+  expected: {outcome: value, value: "100000000000000000000", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: ECMAScript writes a number below 1e21 with all its digits.
+
+- id: cel-string-of-small-double
+  expression: string(0.000001)
+  expected: {outcome: value, value: "0.000001", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: ECMAScript writes 1e-6 in decimal form.
+
+- id: cel-string-of-smaller-double
+  expression: string(0.0000001)
+  expected: {outcome: value, value: "1e-7", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: ECMAScript writes a number below 1e-6 in exponent form.
+
+- id: cel-string-of-negative-zero
+  expression: string(-0.0)
+  expected: {outcome: value, value: "0", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: ECMAScript writes negative zero as 0.
+
+- id: cel-string-of-trailing-zero
+  expression: string(2.50)
+  expected: {outcome: value, value: "2.5", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: The shortest decimal of 2.50 has no trailing zero.
+
+- id: cel-negative-zero-equals-zero
+  expression: -0.0 == 0
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Numbers are compared on one number line, where -0.0 and 0 are the same number.
+
+- id: cel-double-division-by-zero-result
+  expression: 1.0 / 0.0
+  expected: {outcome: evaluation-error, code: PGX307}
+  section: {file: profiles/expression-cel.md, heading: From CEL values and types back to JSON}
+  reason: Dividing a double by zero gives an infinity, which cannot be converted to JSON.
+
+- id: cel-infinity-compared
+  expression: 1.0 / 0.0 > 1e308
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: An infinity inside the expression may be compared; only the result must be finite.
+
+- id: cel-nan-not-equal-to-itself
+  expression: 0.0 / 0.0 == 0.0 / 0.0
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Equality is as in CEL, where NaN is not equal to itself.
+
+- id: cel-int-division-by-zero
+  expression: 5 / 0
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Dividing an int by zero is an evaluation error.
+
+- id: cel-int-remainder-by-zero
+  expression: 5 % 0
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: A remainder by zero is an evaluation error.
+
+- id: cel-division-by-zero-field
+  expression: input.a / input.b
+  variables: {input: {schema: {type: object, properties: {a: {type: integer}, b: {type: integer}}, required: [a, b], additionalProperties: false}, value: {a: 1, b: 0}}}
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Division by a field whose value is zero fails at run time.
+
+- id: cel-overflow-of-addition
+  expression: 9223372036854775807 + 1
+  expected: {outcome: evaluation-error, code: PGX302}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: int arithmetic that leaves the range of int is an error.
+
+- id: cel-largest-int-literal
+  expression: "9223372036854775807"
+  expected: {outcome: value, value: 9223372036854775807, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: The largest int is a valid literal.
+
+- id: cel-smallest-int-literal
+  expression: "-9223372036854775808"
+  expected: {outcome: value, value: -9223372036854775808, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: 9223372036854775808 is allowed directly after a unary minus.
+
+- id: cel-int-literal-past-largest
+  expression: "9223372036854775808"
+  expected: {outcome: static-error, code: PGX009}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: Without a unary minus the literal is beyond the largest int.
+
+- id: cel-overflow-of-subtraction
+  expression: -9223372036854775808 - 1
+  expected: {outcome: evaluation-error, code: PGX302}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Subtracting 1 from the smallest int leaves the range.
+
+- id: cel-negating-smallest-int
+  expression: -(-9223372036854775808)
+  expected: {outcome: evaluation-error, code: PGX302}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Negating the smallest int is an overflow.
+
+- id: cel-dividing-smallest-int-by-minus-one
+  expression: -9223372036854775808 / -1
+  expected: {outcome: evaluation-error, code: PGX302}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The quotient 2^63 is beyond the largest int.
+
+- id: cel-overflow-of-multiplication
+  expression: 4611686018427387904 * 2
+  expected: {outcome: evaluation-error, code: PGX302}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: 2^62 times 2 is 2^63, one beyond the largest int.
+
+- id: cel-largest-int-by-arithmetic
+  expression: 4611686018427387903 * 2 + 1
+  expected: {outcome: value, value: 9223372036854775807, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The arithmetic reaches the largest int exactly, which is not an overflow.
+
+- id: cel-overflow-of-field
+  expression: input.n + 1
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}, value: {n: 9223372036854775807}}}
+  expected: {outcome: evaluation-error, code: PGX302}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: A field that holds the largest int overflows when 1 is added.
+
+- id: cel-negation-drops-bounds
+  expression: -input.n
+  variables: {input: {schema: {type: object, properties: {n: {type: integer, minimum: 1}}, required: [n], additionalProperties: false}, value: {n: 5}}}
+  expected: {outcome: value, value: -5, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: A computed arithmetic result carries no bounds, so the minimum of n is not kept.
+
+- id: cel-precedence-of-multiplication
+  expression: 1 + 2 * 3
+  expected: {outcome: value, value: 7, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: '* binds tighter than +.'
+
+- id: cel-subtraction-associates-left
+  expression: 10 - 2 - 3
+  expected: {outcome: value, value: 5, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: Binary operators associate to the left.
+
+- id: cel-parentheses-override
+  expression: 2 * (3 + 4)
+  expected: {outcome: value, value: 14, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: Parentheses group an expression.

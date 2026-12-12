@@ -1,0 +1,74 @@
+# Expressions with typed inputs and the outcome the expression profile gives: mistakes carried over from other languages.
+entries:
+
+- id: cel-triple-equals
+  expression: input.n === 1
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX101}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: === is the JavaScript habit for ==.
+
+- id: cel-not-double-equals
+  expression: input.n !== 1
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX102}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: '!== is the JavaScript habit for !=.'
+
+- id: cel-optional-chaining
+  expression: input.order?.coupon
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX103}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: ?. does not exist in CEL.
+
+- id: cel-single-equals
+  expression: input.n = 1
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX109}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: A single = is not a comparison.
+
+- id: cel-word-and
+  expression: true and false
+  expected: {outcome: static-error, code: PGX110}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: and is not an operator of CEL.
+
+- id: cel-word-or
+  expression: true or false
+  expected: {outcome: static-error, code: PGX110}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: The code of and covers or too.
+
+- id: cel-parse-int
+  expression: parseInt('5')
+  expected: {outcome: static-error, code: PGX113}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: parseInt is a function of JavaScript.
+
+- id: cel-python-len
+  expression: len('a')
+  expected: {outcome: static-error, code: PGX113}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: The code covers len of Python too.
+
+- id: cel-typeof
+  expression: typeof input.n
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX118}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: typeof does not exist in CEL.
+
+- id: cel-arrow-function
+  expression: input.xs.filter(x => x > 1)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX106}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: Arrow functions do not exist in CEL.
+
+- id: cel-backtick-template
+  expression: '`n`'
+  expected: {outcome: static-error, code: PGX107}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: Backtick template literals do not exist in CEL.

@@ -1,0 +1,93 @@
+# Expressions with typed inputs and the outcome the expression profile gives: presence tests of optional fields.
+entries:
+
+- id: cel-has-absent-optional
+  expression: has(input.order)
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}, value: {}}}
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: has is false for an absent optional field.
+
+- id: cel-has-through-optional
+  expression: has(input.order.coupon)
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX205}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: input.order is optional, so reading it inside has needs a presence test first.
+
+- id: cel-has-nested-absent
+  expression: has(input.order) && has(input.order.coupon)
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}, value: {order: {}}}}
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: The first test narrows input.order, and its coupon is absent.
+
+- id: cel-has-nested-present
+  expression: has(input.order) && has(input.order.coupon)
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}, value: {order: {coupon: {code: SAVE}}}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: Both optional fields are present.
+
+- id: cel-has-nested-default
+  expression: 'has(input.order) && has(input.order.coupon) ? input.order.coupon.code : ''none'''
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}, value: {order: {coupon: {code: SAVE}}}}}
+  expected: {outcome: value, value: SAVE, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: The facts of the condition hold in the branch taken when it is true.
+
+- id: cel-has-tests-in-wrong-order
+  expression: has(input.order.coupon) && has(input.order)
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX205}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: Facts are established left to right, so the first test reads input.order before it is narrowed.
+
+- id: cel-optional-path-without-test
+  expression: input.order.coupon.code
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX205}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: Every optional field on the path needs a presence test.
+
+- id: cel-outer-test-does-not-cover-inner
+  expression: 'has(input.order) ? input.order.coupon.code : '''''
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX205}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: The test of order does not establish that coupon is present.
+
+- id: cel-negated-test-in-or
+  expression: '!has(input.order) || has(input.order.coupon)'
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}, value: {}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: In a || b the facts of a when false hold in b.
+
+- id: cel-outer-fact-holds-in-predicate
+  expression: has(input.order) && [1].exists(x, has(input.order.coupon))
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}, value: {order: {}}}}
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: Facts established outside a macro about paths that do not start with the iteration variable hold in its predicate.
+
+- id: cel-has-of-identifier
+  expression: has(input)
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX210}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: The argument of has must be a field selection.
+
+- id: cel-has-on-int
+  expression: has(input.n.f)
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX210}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: has selects from a value without fields.
+
+- id: cel-optional-compared-with-null
+  expression: input.order == null
+  variables: {input: {schema: {type: object, properties: {order: {type: object, properties: {coupon: {type: object, properties: {code: {type: string}}, required: [code], additionalProperties: false}}, additionalProperties: false}}, additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX114}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: An optional field that is not nullable is tested with has, not compared with null.

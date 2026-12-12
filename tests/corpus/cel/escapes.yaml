@@ -1,0 +1,110 @@
+# Expressions with typed inputs and the outcome the expression profile gives: string literals and escapes.
+entries:
+
+- id: cel-escape-newline
+  expression: size('a\nb')
+  expected: {outcome: value, value: 3, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \n is one code point.
+
+- id: cel-escape-backslash
+  expression: '''\\'''
+  expected: {outcome: value, value: \, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \\ is one backslash.
+
+- id: cel-double-quoted-apostrophe
+  expression: '"it''s"'
+  expected: {outcome: value, value: it's, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: An apostrophe needs no escape in a double-quoted string.
+
+- id: cel-escape-apostrophe
+  expression: '''it\''s'''
+  expected: {outcome: value, value: it's, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \' is an apostrophe.
+
+- id: cel-escape-quotation-mark
+  expression: '''\"'''
+  expected: {outcome: value, value: '"', type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \" is allowed in a single-quoted string too.
+
+- id: cel-unicode-escape-equals-literal
+  expression: '''\u00e9'' == ''é'''
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A \u escape denotes its code point.
+
+- id: cel-unicode-escape-upper-hex
+  expression: '''\u00E9'''
+  expected: {outcome: value, value: é, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: Hexadecimal digits may be upper case.
+
+- id: cel-raw-string-keeps-backslash
+  expression: r'a\nb'
+  expected: {outcome: value, value: a\nb, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A raw string interprets no escape.
+
+- id: cel-raw-string-size
+  expression: size(R'\n')
+  expected: {outcome: value, value: 2, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A raw string with the prefix R keeps the backslash and the n.
+
+- id: cel-hex-escape
+  expression: '''\x41'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \x escapes are not in the profile.
+
+- id: cel-bell-escape
+  expression: '''\a'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \a is not an allowed escape.
+
+- id: cel-vertical-tab-escape
+  expression: '''\v'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \v is not an allowed escape.
+
+- id: cel-octal-escape
+  expression: '''\101'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: Octal escapes are not in the profile.
+
+- id: cel-long-unicode-escape
+  expression: '''\U0001F600'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: \U escapes are not in the profile.
+
+- id: cel-short-unicode-escape
+  expression: '''\u00e'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A \u escape has exactly four hexadecimal digits.
+
+- id: cel-surrogate-escape
+  expression: '''\uD83D'''
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A \u escape must not denote a surrogate code point.
+
+- id: cel-unterminated-string
+  expression: "'abc"
+  expected: {outcome: static-error, code: PGX002}
+  section: {file: profiles/expression-cel.md, heading: Codes}
+  reason: A string literal without its closing quote is not terminated.
+
+- id: cel-digit-escape-in-cooked-string
+  expression: '''7''.matches(''\d'')'
+  expected: {outcome: static-error, code: PGX008}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: Outside a raw string \d is not an allowed escape.

@@ -1,0 +1,63 @@
+# Pairs of profile types with the verdict of the assignability algorithm: arrays.
+entries:
+
+- id: assign-tuple-into-bounded-list-of-union
+  source: {type: array, prefixItems: [{type: string}, {type: integer}], items: false, minItems: 2}
+  target: {type: array, items: {anyOf: [{type: string}, {type: integer}]}, maxItems: 2}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: The tuple has exactly two items, within the target's maximum, and each item selects its branch of the union.
+
+- id: assign-single-item-needs-no-uniqueness
+  source: {type: array, items: {type: integer}, maxItems: 1}
+  target: {type: array, items: {type: number}, uniqueItems: true}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: A source of at most one item cannot repeat an item, so the target's uniqueItems does not require the source's.
+
+- id: assign-empty-array-items-not-compared
+  source: {type: array, items: {type: integer}, maxItems: 0}
+  target: {type: array, items: {type: string}, maxItems: 0}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: Items are compared only at indexes below the source's maximum, which is 0, so the item schemas never meet.
+
+- id: assign-may-be-empty
+  source: {type: array, items: {type: string}}
+  target: {type: array, items: {type: string}, minItems: 1}
+  verdict: not-assignable
+  counterexample: []
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: The source's minimum 0 is below the target's minimum 1.
+
+- id: assign-too-many-items
+  source: {type: array, items: {type: integer}, maxItems: 5}
+  target: {type: array, items: {type: integer}, maxItems: 4}
+  verdict: not-assignable
+  counterexample: [0, 0, 0, 0, 0]
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: The source's maximum 5 is greater than the target's 4.
+
+- id: assign-item-type-wider
+  source: {type: array, items: {type: number}}
+  target: {type: array, items: {type: integer}}
+  verdict: not-assignable
+  counterexample: [0.5]
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: The source's items are numbers and the target's items must be integers.
+
+- id: assign-uniqueness-missing
+  source: {type: array, items: {type: integer}, maxItems: 2}
+  target: {type: array, items: {type: integer}, uniqueItems: true}
+  verdict: not-assignable
+  counterexample: [1, 1]
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: A source of up to two items without uniqueItems admits a repeated item.
+
+- id: assign-tuple-second-item
+  source: {type: array, prefixItems: [{type: string}, {type: string}], items: false, minItems: 2}
+  target: {type: array, prefixItems: [{type: string}, {type: integer}], items: false, minItems: 2}
+  verdict: not-assignable
+  counterexample: [a, b]
+  section: {file: profiles/assignability.md, heading: Arrays}
+  reason: The items at index 1 are compared and a string is not an integer.

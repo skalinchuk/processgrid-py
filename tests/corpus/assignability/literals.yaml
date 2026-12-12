@@ -1,0 +1,79 @@
+# Pairs of profile types with the verdict of the assignability algorithm: literals, null and booleans.
+entries:
+
+- id: assign-const-into-enum
+  source: {const: red}
+  target: {type: string, enum: [red, green]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The one value of the source is listed by the target.
+
+- id: assign-boolean-into-enum-of-both
+  source: {type: boolean}
+  target: {enum: [true, false]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The boolean part of the source is the finite set false and true, both listed by the target.
+
+- id: assign-integer-range-into-literal-enum
+  source: {type: integer, minimum: 1, maximum: 3}
+  target: {enum: [1, 2, 3, 4]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The three integers of the source are enumerated and each is listed by the target.
+
+- id: assign-enum-wider
+  source: {enum: [a, b, c]}
+  target: {type: string, enum: [a, b]}
+  verdict: not-assignable
+  counterexample: c
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The source lists c, which the target does not.
+
+- id: assign-number-const-into-string
+  source: {const: 1}
+  target: {type: string}
+  verdict: not-assignable
+  counterexample: 1
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The listed value 1 is not a string.
+
+- id: assign-boolean-into-const-true
+  source: {type: boolean}
+  target: {const: true}
+  verdict: not-assignable
+  counterexample: false
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The boolean part of the source includes false, which the target does not list.
+
+- id: assign-nullable-into-non-nullable
+  source: {type: [string, "null"]}
+  target: {type: string}
+  verdict: not-assignable
+  counterexample: null
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The null part of the source is compared with a target that does not declare null.
+
+- id: assign-anything-into-object
+  source: {}
+  target: {type: object, additionalProperties: true}
+  verdict: not-assignable
+  counterexample: 1
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: A source of the kind anything is assignable only to a target of the kind anything.
+
+- id: assign-true-is-not-one
+  source: {const: true}
+  target: {enum: [1]}
+  verdict: not-assignable
+  counterexample: true
+  section: {file: profiles/assignability.md, heading: Inputs and validity}
+  reason: Values are compared as JSON data, so true is not 1.
+
+- id: assign-string-one-is-not-number
+  source: {const: "1"}
+  target: {type: integer}
+  verdict: not-assignable
+  counterexample: "1"
+  section: {file: profiles/assignability.md, heading: Inputs and validity}
+  reason: Values are compared as JSON data, so the string 1 is not the integer 1.

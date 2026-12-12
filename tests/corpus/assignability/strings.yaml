@@ -1,0 +1,70 @@
+# Pairs of profile types with the verdict of the assignability algorithm: strings and their lengths.
+entries:
+
+- id: assign-lengths-within
+  source: {type: string, minLength: 2, maxLength: 5}
+  target: {type: string, maxLength: 8}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Strings}
+  reason: Without patterns the source's lengths from 2 to 5 lie within the target's from 0 to 8.
+
+- id: assign-same-format-with-length
+  source: {type: string, format: email, maxLength: 50}
+  target: {type: string, format: email}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Strings}
+  reason: The target's format is the source's, and the source's lengths lie within the target's unbounded ones.
+
+- id: assign-lengths-include-empty
+  source: {type: string, maxLength: 10}
+  target: {type: string, minLength: 1}
+  verdict: not-assignable
+  counterexample: ""
+  section: {file: profiles/assignability.md, heading: Strings}
+  reason: The source's minimum length 0 is below the target's minimum 1.
+
+- id: assign-lengths-too-long
+  source: {type: string, minLength: 1, maxLength: 10}
+  target: {type: string, maxLength: 9}
+  verdict: not-assignable
+  counterexample: aaaaaaaaaa
+  section: {file: profiles/assignability.md, heading: Strings}
+  reason: The source admits strings of 10 code points and the target at most 9.
+
+- id: assign-other-format
+  source: {type: string, format: date}
+  target: {type: string, format: date-time}
+  verdict: not-assignable
+  counterexample: '2026-01-01'
+  section: {file: profiles/assignability.md, heading: Strings}
+  reason: A target with a format requires the same format in the source, and date is not date-time.
+
+- id: assign-no-format-into-format
+  source: {type: string}
+  target: {type: string, format: uuid}
+  verdict: not-assignable
+  counterexample: x
+  section: {file: profiles/assignability.md, heading: Strings}
+  reason: A source without a format admits strings that the target's uuid format rejects.
+
+- id: assign-pair-of-astral-code-points
+  source: {const: 😀😀}
+  target: {type: string, maxLength: 2}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Inputs and validity}
+  reason: Lengths count code points, so two characters outside the Basic Multilingual Plane have the length 2.
+
+- id: assign-one-astral-code-point-too-short
+  source: {const: 😀}
+  target: {type: string, minLength: 2}
+  verdict: not-assignable
+  counterexample: 😀
+  section: {file: profiles/assignability.md, heading: Inputs and validity}
+  reason: Lengths count code points, so one character outside the Basic Multilingual Plane has the length 1, not 2.
+
+- id: assign-empty-string-only
+  source: {type: string, maxLength: 0}
+  target: {const: ""}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: A string part with maxLength 0 is the finite set of the empty string, which the target accepts.

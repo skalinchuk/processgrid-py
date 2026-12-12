@@ -1,0 +1,98 @@
+# Expressions with typed inputs and the outcome the expression profile gives: null and nullable values.
+entries:
+
+- id: cel-null-equals-null
+  expression: null == null
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: null is equal to null.
+
+- id: cel-null-literal
+  expression: "null"
+  expected: {outcome: value, value: null, type: {type: "null"}}
+  section: {file: profiles/expression-cel.md, heading: From CEL values and types back to JSON}
+  reason: null_type converts to the schema of type null.
+
+- id: cel-list-of-null
+  expression: '[null]'
+  expected: {outcome: value, value: [null], type: {type: array, items: {type: "null"}}}
+  section: {file: profiles/expression-cel.md, heading: From CEL values and types back to JSON}
+  reason: A list of null_type converts to an array of nulls.
+
+- id: cel-conditional-null-or-int
+  expression: 'true ? null : 5'
+  expected: {outcome: value, value: null, type: {type: [integer, "null"]}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: null_type and int have the common type int?, whose schema adds null to the type.
+
+- id: cel-list-of-int-and-null
+  expression: '[1, null]'
+  expected: {outcome: value, value: [1, null], type: {type: array, items: {type: [integer, "null"]}}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: int and null_type have the common type int?.
+
+- id: cel-null-less-than-int
+  expression: null < 1
+  expected: {outcome: static-error, code: PGX203}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: No relational overload takes null.
+
+- id: cel-null-in-list-of-null
+  expression: null in [null]
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: null is an element of a list that holds null.
+
+- id: cel-object-with-null-member
+  expression: '{''a'': null}'
+  expected: {outcome: value, value: {a: null}, type: {type: object, properties: {a: {type: "null"}}, required: [a], additionalProperties: false}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A map literal with string literal keys has an object type with one required field per key.
+
+- id: cel-int-compared-with-null
+  expression: 1 == null
+  expected: {outcome: static-error, code: PGX215}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A value that cannot be null compared with null is PGX215.
+
+- id: cel-required-field-compared-with-null
+  expression: input.n == null
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX215}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A required integer field cannot be null.
+
+- id: cel-nullable-without-test
+  expression: input.note.size()
+  variables: {input: {schema: {type: object, properties: {note: {type: [string, "null"]}}, required: [note], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX206}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: A nullable value must be narrowed by a null test before it is used.
+
+- id: cel-nullable-with-test-null
+  expression: 'input.note != null ? input.note.size() : 0'
+  variables: {input: {schema: {type: object, properties: {note: {type: [string, "null"]}}, required: [note], additionalProperties: false}, value: {note: null}}}
+  expected: {outcome: value, value: 0, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: The value is null, so the other branch is taken.
+
+- id: cel-nullable-with-test-present
+  expression: 'input.note != null ? input.note.size() : 0'
+  variables: {input: {schema: {type: object, properties: {note: {type: [string, "null"]}}, required: [note], additionalProperties: false}, value: {note: abc}}}
+  expected: {outcome: value, value: 3, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: '!= null narrows the nullable string in the branch taken when true.'
+
+- id: cel-nullable-equals-null
+  expression: input.note == null
+  variables: {input: {schema: {type: object, properties: {note: {type: [string, "null"]}}, required: [note], additionalProperties: false}, value: {note: null}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A nullable value may be compared with null without a test.
+
+- id: cel-nullable-path-keeps-schema
+  expression: input.note
+  variables: {input: {schema: {type: object, properties: {note: {type: [string, "null"]}}, required: [note], additionalProperties: false}, value: {note: null}}}
+  expected: {outcome: value, value: null, type: {type: [string, "null"]}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: A plain path keeps the schema of the field, and a nullable field that is null has the value null.

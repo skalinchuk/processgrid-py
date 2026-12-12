@@ -1,0 +1,87 @@
+# Expressions with typed inputs and the outcome the expression profile gives: patterns of matches.
+entries:
+
+- id: cel-dot-matches-astral
+  expression: '''😀''.matches(''^.$'')'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: A pattern is matched by code points, so . matches one character outside the Basic Multilingual Plane.
+
+- id: cel-dot-rejects-line-separator
+  expression: '''\u2028''.matches(''^.$'')'
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: . does not match U+2028, which RE2's . matches.
+
+- id: cel-dot-rejects-carriage-return
+  expression: '''\r''.matches(''.'')'
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: . does not match U+000D.
+
+- id: cel-dollar-not-before-final-newline
+  expression: '''a\n''.matches(''^a$'')'
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: $ matches only at the end of the input.
+
+- id: cel-digit-class-ascii
+  expression: '''7''.matches(r''^\d$'')'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: \d matches an ASCII digit.
+
+- id: cel-digit-class-not-unicode
+  expression: '''\u0663''.matches(r''^\d$'')'
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: \d is [0-9] only, not other decimal digits.
+
+- id: cel-space-class-vertical-tab
+  expression: '''\u000b''.matches(r''^\s$'')'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: \s matches U+000B, which RE2's \s does not.
+
+- id: cel-space-class-not-no-break
+  expression: '''\u00a0''.matches(r''\s'')'
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: \s is the ASCII white space only.
+
+- id: cel-matches-function-style
+  expression: matches('order-17', '-[0-9]+$')
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: matches may be called as a function, and the search is unanchored at the start.
+
+- id: cel-matches-case-sensitive
+  expression: "'Ab'.matches('^[a-z]+$')"
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: A class of lower-case letters does not match A.
+
+- id: cel-pattern-property-escape
+  expression: '''x''.matches(r''\p{L}'')'
+  expected: {outcome: static-error, code: PGX212}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: Unicode property escapes are outside the portable subset.
+
+- id: cel-pattern-backreference
+  expression: '''aa''.matches(r''(a)\1'')'
+  expected: {outcome: static-error, code: PGX212}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: Backreferences are outside the portable subset.
+
+- id: cel-pattern-reversed-count
+  expression: "'a'.matches('a{2,1}')"
+  expected: {outcome: static-error, code: PGX212}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: In {m,n} m must not exceed n.
+
+- id: cel-pattern-not-literal
+  expression: "'a'.matches(input.s)"
+  variables: {input: {schema: {type: object, properties: {s: {type: string}}, required: [s], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX212}
+  section: {file: profiles/expression-cel.md, heading: Patterns}
+  reason: The pattern of matches must be a string literal.

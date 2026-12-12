@@ -1,0 +1,131 @@
+# Pairs of profile types with the verdict of the assignability algorithm: records and maps.
+entries:
+
+- id: assign-closed-into-open-subset
+  source: {type: object, properties: {a: {type: string}, b: {type: integer}}, required: [a, b], additionalProperties: false}
+  target: {type: object, properties: {a: {type: string}}, required: [a], additionalProperties: true}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The target requires only a, which the source requires, and an open target accepts the source's further property b.
+
+- id: assign-closed-record-into-map
+  source: {type: object, properties: {x: {type: integer}, y: {type: integer}}, additionalProperties: false}
+  target: {type: object, additionalProperties: {type: number}, propertyNames: {type: string, maxLength: 1}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: Each property name has one code point, within the key schema, and each integer property fits the map's number values.
+
+- id: assign-map-keys-by-pattern
+  source: {type: object, additionalProperties: {type: integer, minimum: 0}, propertyNames: {type: string, pattern: '^k[0-9]+$'}}
+  target: {type: object, additionalProperties: {type: number}, propertyNames: {type: string, pattern: ^k}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The key schemas are compared as strings, and every key of the form k followed by digits begins with k.
+
+- id: assign-map-keys-pattern-into-length
+  source: {type: object, additionalProperties: {type: integer}, propertyNames: {type: string, pattern: '^[a-z]{2}$'}}
+  target: {type: object, additionalProperties: {}, propertyNames: {type: string, maxLength: 2}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: Every key of two lower-case letters is at most two code points long, and any value fits a value schema of the kind anything.
+
+- id: assign-map-into-open-record
+  source: {type: object, additionalProperties: {type: string}}
+  target: {type: object, properties: {name: {type: string, minLength: 0}}, additionalProperties: true}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The open target requires nothing, and its one declared property is compared with the map's string values.
+
+- id: assign-closed-empty-record-into-map
+  source: {type: object, properties: {}, additionalProperties: false}
+  target: {type: object, additionalProperties: {type: string}, propertyNames: {type: string, minLength: 5}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: A closed record without properties declares no name, so no name or value has to fit the map.
+
+- id: assign-open-record-into-map-of-anything
+  source: {type: object, properties: {a: {type: integer}}, additionalProperties: true}
+  target: {type: object, additionalProperties: {}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: An open source fits a map whose value schema is of the kind anything and whose key schema has no constraint.
+
+- id: assign-required-missing-in-source
+  source: {type: object, properties: {a: {type: string}}, additionalProperties: false}
+  target: {type: object, properties: {a: {type: string}}, required: [a], additionalProperties: false}
+  verdict: not-assignable
+  counterexample: {}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The target requires a and the source does not.
+
+- id: assign-default-is-not-presence
+  source: {type: object, properties: {a: {type: string, default: x}}, additionalProperties: false}
+  target: {type: object, properties: {a: {type: string}}, required: [a], additionalProperties: false}
+  verdict: not-assignable
+  counterexample: {}
+  section: {file: profiles/assignability.md, heading: Inputs and validity}
+  reason: A default is an annotation, so a property that is not required is not assumed to be present.
+
+- id: assign-open-into-closed
+  source: {type: object, properties: {a: {type: string}}, required: [a], additionalProperties: true}
+  target: {type: object, properties: {a: {type: string}}, required: [a], additionalProperties: false}
+  verdict: not-assignable
+  counterexample: {a: "", b: 1}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: An open source requires an open target.
+
+- id: assign-extra-property-into-closed
+  source: {type: object, properties: {a: {type: string}, b: {type: integer}}, required: [a], additionalProperties: false}
+  target: {type: object, properties: {a: {type: string}}, additionalProperties: false}
+  verdict: not-assignable
+  counterexample: {a: x, b: 1}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The source declares b, which the closed target does not.
+
+- id: assign-open-into-open-declared-property
+  source: {type: object, properties: {}, additionalProperties: true}
+  target: {type: object, properties: {n: {type: integer}}, additionalProperties: true}
+  verdict: not-assignable
+  counterexample: {n: x}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: An open source requires every property of the target that it does not declare to be of the kind anything, and n is an integer.
+
+- id: assign-record-name-outside-key-pattern
+  source: {type: object, properties: {Ab: {type: string}}, additionalProperties: false}
+  target: {type: object, additionalProperties: {}, propertyNames: {type: string, pattern: '^[a-z]+$'}}
+  verdict: not-assignable
+  counterexample: {Ab: x}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The property name Ab is not valid against the map's key schema.
+
+- id: assign-open-record-into-constrained-keys
+  source: {type: object, properties: {a: {type: integer}}, additionalProperties: true}
+  target: {type: object, additionalProperties: {}, propertyNames: {type: string, pattern: '^[a-z]+$'}}
+  verdict: not-assignable
+  counterexample: {a: 1, B: 2}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: An open source requires a key schema without a pattern, since it admits members of any name.
+
+- id: assign-map-into-closed-record
+  source: {type: object, additionalProperties: {type: string}}
+  target: {type: object, properties: {a: {type: string}}, additionalProperties: false}
+  verdict: not-assignable
+  counterexample: {b: x}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: A map is never assignable to a closed record.
+
+- id: assign-map-keys-too-long
+  source: {type: object, additionalProperties: {type: integer}}
+  target: {type: object, additionalProperties: {type: integer}, propertyNames: {type: string, maxLength: 3}}
+  verdict: not-assignable
+  counterexample: {abcd: 1}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The source's keys have no maximum length and the target's at most 3.
+
+- id: assign-map-values-too-long
+  source: {type: object, additionalProperties: {type: string}}
+  target: {type: object, additionalProperties: {type: string, maxLength: 3}}
+  verdict: not-assignable
+  counterexample: {k: abcd}
+  section: {file: profiles/assignability.md, heading: Objects}
+  reason: The value schemas are compared and the source's strings have no maximum length.

@@ -1,0 +1,50 @@
+# Expressions with typed inputs and the outcome the expression profile gives: what is removed from CEL.
+entries:
+
+- id: cel-unsigned-literal
+  expression: 1u
+  expected: {outcome: static-error, code: PGX006}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: The literal suffix u of uint is removed.
+
+- id: cel-bytes-literal
+  expression: b'a'
+  expected: {outcome: static-error, code: PGX006}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: Bytes literals are removed.
+
+- id: cel-hexadecimal-literal
+  expression: "0x10"
+  expected: {outcome: static-error, code: PGX006}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: Hexadecimal integer literals are removed.
+
+- id: cel-dyn-function
+  expression: dyn(1)
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: dyn() is removed, so it is an unknown function.
+
+- id: cel-uint-function
+  expression: uint(1)
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: uint() is removed.
+
+- id: cel-bool-of-string
+  expression: bool('true')
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: bool(string) is removed.
+
+- id: cel-ordering-of-bools
+  expression: true < false
+  expected: {outcome: static-error, code: PGX203}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: The ordering of bool values is removed.
+
+- id: cel-timestamp-accessor
+  expression: timestamp('2026-01-01T00:00:00Z').getFullYear()
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: What is removed from CEL}
+  reason: The accessors of timestamps are removed.
