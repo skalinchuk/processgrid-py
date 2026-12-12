@@ -216,3 +216,96 @@ entries:
     verdict: pass
     section: "`validation`"
     reason: The expected diagnostic states no severity, so both reported diagnostics are matched by it in the sense of rule 2 and neither is an other diagnostic.
+
+  - id: validation-additional-expected-info-not-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          severity: info
+    actual:
+      outcome: valid
+      diagnostics: []
+    verdict: fail
+    section: "`validation`"
+    reason: An expected diagnostic of severity info is still compared by rule 2, and the case fails when it is not reported.
+
+  - id: validation-additional-expected-info-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          severity: info
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected diagnostic of severity info is reported with that severity, so rule 2 holds.
+
+  - id: validation-additional-expected-info-reported-as-warning
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          severity: info
+      additionalDiagnostics: allowed
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          source: processes/main.yaml
+          severity: warning
+          message: Synthetic warning.
+    verdict: fail
+    section: "`validation`"
+    reason: The expected info diagnostic is compared by rule 2 with its stated severity, and a warning at its place does not match it, so it is not reported.
+
+  - id: validation-additional-expected-info-unlisted-info-beside-it
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          severity: info
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+        - code: PGZ031
+          pointer: /spec
+          source: processes/main.yaml
+          severity: info
+          message: Other synthetic advice.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected info diagnostic is reported, and rule 3 does not count the other reported info diagnostic.

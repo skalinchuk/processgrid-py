@@ -290,3 +290,18 @@ entries:
     verdict: pass
     section: "`decide`"
     reason: An expected empty object has no member to check, so any emitted object contains it.
+
+  - id: decide-match-exact-string-normalisation-not-applied
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: "résumé"
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: "résumé"
+    verdict: fail
+    section: Comparing JSON values
+    reason: Strings are equal only as the same sequence of code points, with no normalisation, so the decomposed step name is not equal to the composed one.

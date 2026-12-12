@@ -219,6 +219,17 @@ def _check_expression_output(output: dict[str, JsonValue], side: str) -> list[st
     if not isinstance(outcome, str) or outcome not in EXPRESSION_MEMBERS:
         return [f"{side} `outcome` is not one of {sorted(EXPRESSION_MEMBERS)}"]
     members = EXPRESSION_MEMBERS[outcome]
+    if side == "actual" and "code" in members and "diagnostics" in output:
+        # An engine may report several diagnostics for an error; the actual output then lists
+        # them, each with its code, in place of the one `code`.
+        problems = [f"{side} {p}" for p in _keys(output, {"outcome", "diagnostics"}, set())]
+        reported, found = _objects(output["diagnostics"], f"{side} `diagnostics`")
+        problems += found
+        if not reported:
+            problems.append(f"{side} `diagnostics` is empty")
+        if any(not isinstance(item.get("code"), str) for item in reported):
+            problems.append(f"a diagnostic of {side} lacks a string `code`")
+        return problems
     problems = [f"{side} {p}" for p in _keys(output, members, set())]
     if "type" in members and not isinstance(output.get("type"), dict | bool):
         problems.append(f"{side} `type` is not a schema")
@@ -579,4 +590,20 @@ def test_expected_error_with_outcome_valid_is_rejected() -> None:
         "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "error"}],
     }
     with pytest.raises(CorpusError, match=r"an expected error contradicts the outcome valid"):
+        _check_one(entry)
+
+
+def test_actual_with_several_error_diagnostics() -> None:
+    entry = _expression_entry()
+    entry["expected"] = {"outcome": "type-error", "code": "PGZ101"}
+    entry["actual"] = {"outcome": "type-error", "diagnostics": [{"code": "PGZ101"}]}
+    assert _check_one(entry).entries == 1
+    entry["actual"] = {"outcome": "type-error", "diagnostics": []}
+    with pytest.raises(CorpusError, match=r"actual `diagnostics` is empty"):
+        _check_one(entry)
+    entry["actual"] = {"outcome": "type-error", "diagnostics": [{"pointer": ""}]}
+    with pytest.raises(CorpusError, match=r"a diagnostic of actual lacks a string `code`"):
+        _check_one(entry)
+    entry["actual"] = {"outcome": "type-error", "code": "PGZ101", "diagnostics": []}
+    with pytest.raises(CorpusError, match=r"actual has unknown `code`"):
         _check_one(entry)

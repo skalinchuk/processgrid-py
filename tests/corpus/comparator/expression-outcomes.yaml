@@ -202,3 +202,59 @@ entries:
     verdict: fail
     section: Comparing JSON values
     reason: An array is never equal to an object, even when both are empty.
+
+  - id: expression-outcome-type-error-code-among-several
+    type: expression
+    expected:
+      outcome: type-error
+      code: PGZ101
+    actual:
+      outcome: type-error
+      diagnostics:
+        - code: PGZ102
+        - code: PGZ101
+    verdict: pass
+    section: "`expression`"
+    reason: The case passes when one of the diagnostics reported at the expected stage has the code, whatever else is reported.
+
+  - id: expression-outcome-type-error-code-not-among-several
+    type: expression
+    expected:
+      outcome: type-error
+      code: PGZ101
+    actual:
+      outcome: type-error
+      diagnostics:
+        - code: PGZ102
+        - code: PGZ103
+    verdict: fail
+    section: "`expression`"
+    reason: None of the diagnostics reported at type checking has the expected code.
+
+  - id: expression-outcome-evaluation-error-code-among-several
+    type: expression
+    expected:
+      outcome: evaluation-error
+      code: PGZ201
+    actual:
+      outcome: evaluation-error
+      diagnostics:
+        - code: PGZ201
+        - code: PGZ202
+    verdict: pass
+    section: "`expression`"
+    reason: One of the diagnostics reported at evaluation has the expected code, and the other is not compared.
+
+  - id: expression-outcome-code-among-several-at-wrong-stage
+    type: expression
+    expected:
+      outcome: evaluation-error
+      code: PGZ201
+    actual:
+      outcome: type-error
+      diagnostics:
+        - code: PGZ201
+        - code: PGZ102
+    verdict: fail
+    section: "`expression`"
+    reason: The code counts only among the diagnostics reported at the expected stage, and these were reported by type checking.

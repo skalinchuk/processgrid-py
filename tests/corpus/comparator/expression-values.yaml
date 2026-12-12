@@ -276,3 +276,51 @@ entries:
     verdict: pass
     section: Comparing JSON values
     reason: Equality applies at every depth, so the numbers in nested arrays and objects compare mathematically and member order is ignored.
+
+  - id: expression-value-string-composed-not-equal-to-decomposed
+    type: expression
+    expected:
+      outcome: value
+      value: "café"
+      type:
+        type: string
+    actual:
+      outcome: value
+      value: "café"
+      type:
+        type: string
+    verdict: fail
+    section: Comparing JSON values
+    reason: Strings are compared as sequences of code points with no normalisation, so a composed and a decomposed form of one character are not equal.
+
+  - id: expression-value-string-decomposed-not-equal-to-composed
+    type: expression
+    expected:
+      outcome: value
+      value: "Å"
+      type:
+        type: string
+    actual:
+      outcome: value
+      value: "Å"
+      type:
+        type: string
+    verdict: fail
+    section: Comparing JSON values
+    reason: The expected decomposed form and the reported composed form are different sequences of code points, so they are not equal.
+
+  - id: expression-value-string-same-code-points-in-other-escape
+    type: expression
+    expected:
+      outcome: value
+      value: "café"
+      type:
+        type: string
+    actual:
+      outcome: value
+      value: "café"
+      type:
+        type: string
+    verdict: pass
+    section: Comparing JSON values
+    reason: An escape and the literal character are the same code point, so the two strings are the same sequence of code points.

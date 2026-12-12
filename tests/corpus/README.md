@@ -16,7 +16,7 @@ Each file is a YAML document with one member, `entries`, a list of entries. The 
 | `type` | yes | The case type: `validation`, `expression` or `decide`. |
 | `given` | for `validation` | The part of the case's `given` that the verdict depends on, in the shape of the case format. A validation entry gives `given.manifests`, because which manifest a diagnostic is about depends on the names and the number of the manifests; the content of each manifest is `{}`, since the verdict never depends on it. |
 | `expected` | yes | The `expect` of the case, written exactly in the shape the case format gives for its type. |
-| `actual` | yes | What the engine produced, in the shape of the `actual` of a failed entry of a result file: for `validation` the `outcome` and the reported `diagnostics`; for `expression` the `outcome` with the `value` and `type`, or with the `code`; for `decide` the emitted `commands`. |
+| `actual` | yes | What the engine produced, in the shape of the `actual` of a failed entry of a result file: for `validation` the `outcome` and the reported `diagnostics`; for `expression` the `outcome` with the `value` and `type`, or with the `code` (or, where the engine reports several diagnostics for an error, with `diagnostics`, a list of objects each with its `code`); for `decide` the emitted `commands`. |
 | `verdict` | yes | `pass` or `fail`: the outcome the comparison rules give for the pair. |
 | `section` | yes | The heading of the section of the specification's `conformance/README.md` whose rules decide the verdict, as written in that document. |
 | `reason` | yes | One sentence that says why the verdict follows from that section. |
@@ -27,7 +27,7 @@ The diagnostic codes are codes of the area `Z`, and the command types begin with
 
 ### Provenance
 
-Every entry was written from the named section of the specification's `conformance/README.md` (version 0.2.0) alone, without reading the code of this engine. That independence is the purpose of the corpus: it is a check on the engine that the engine's code did not shape. A comparison that the specification leaves undecided has no entry; the corpus does not invent a verdict for it.
+Every entry was written from the named section of the specification's `conformance/README.md` (version 0.2.0, with its later clarifications of the comparison rules) alone, without reading the code of this engine. That independence is the purpose of the corpus: it is a check on the engine that the engine's code did not shape. A comparison that the specification leaves undecided has no entry; the corpus does not invent a verdict for it.
 
 ### When the corpus and the engine disagree
 

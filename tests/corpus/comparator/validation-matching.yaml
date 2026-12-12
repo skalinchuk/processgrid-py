@@ -328,3 +328,103 @@ entries:
     verdict: pass
     section: "`validation`"
     reason: The message, actual and fix of a diagnostic are never compared.
+
+  - id: validation-match-no-source-with-several-manifests
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/a.yaml
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: When the case gives more than one manifest, a reported diagnostic without a source matches no expected diagnostic, so the expected one is not reported.
+
+  - id: validation-match-no-source-with-several-manifests-forbidden
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/a.yaml
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/a.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+          message: The same synthetic error without a source.
+    verdict: fail
+    section: "`validation`"
+    reason: The error without a source matches no expected diagnostic in a case with more than one manifest, so with additional diagnostics forbidden it is an unlisted error.
+
+  - id: validation-match-no-source-with-several-manifests-allowed
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/a.yaml
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/a.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ002
+          pointer: /spec
+          severity: error
+          message: Synthetic error without a source.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected diagnostic is reported with its source, and with `allowed` the unmatched error without a source is not a reason to fail.
+
+  - id: validation-match-no-source-info-with-several-manifests
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: valid
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          severity: info
+          message: Synthetic advice without a source.
+    verdict: pass
+    section: "`validation`"
+    reason: The info diagnostic without a source matches nothing, but rule 3 does not count a reported diagnostic of severity info.
