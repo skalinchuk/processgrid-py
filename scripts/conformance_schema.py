@@ -1,8 +1,10 @@
 """Validate JSON data against the specification's schemas, as JSON Schema 2020-12 reads them.
 
 The runner validates cases and its result with these, and the comparator the diagnostics that an
-engine reports. JSON data comes in with exact numbers (``Decimal``); the validator takes floats,
-and a ``pattern`` is rewritten so that Python's ``re`` reads it as ECMA 262 does.
+engine reports. JSON data comes in with exact numbers (``Decimal``) and is validated with them: an
+integral number becomes an ``int``, so that it is an ``integer``, and any other stays the exact
+``Decimal``, which is a ``number`` and never an ``integer``; nothing is rounded to a float. A
+``pattern`` is rewritten so that Python's ``re`` reads it as ECMA 262 does.
 """
 
 from decimal import Decimal
@@ -13,8 +15,8 @@ from referencing.jsonschema import Schema, SchemaRegistry
 
 from processgrid.core.documents import JsonObject, JsonValue
 
-type Plain = bool | int | float | str | list[Plain] | dict[str, Plain] | None
-"""JSON data as the schema validator takes it: a number that is not an integer is a float."""
+type Plain = bool | int | float | Decimal | str | list[Plain] | dict[str, Plain] | None
+"""JSON data as the schema validator takes it: an integral number is an ``int``."""
 
 DATA_KEYWORDS = frozenset({"const", "enum", "default", "examples"})
 """The keywords whose value is data, not a schema: a ``pattern`` member in it is not a keyword."""
@@ -56,7 +58,9 @@ def plain(value: JsonValue, *, schema: bool = False) -> Plain:
     if isinstance(value, list):
         return [plain(item, schema=schema) for item in value]
     if isinstance(value, Decimal):
-        return int(value) if value == value.to_integral_value() else float(value)
+        # 1, 1.0 and 1E0 are the integer 1; 1.00000000000000001 is no integer, whatever float
+        # it is nearest to, so it stays exact.
+        return int(value) if value == value.to_integral_value() else value
     return value
 
 
@@ -76,6 +80,10 @@ def schema_validator(
 def schema_errors(validator: Draft202012Validator, value: JsonValue) -> list[str]:
     """Return every way ``value`` breaks the validator's schema, each with its place."""
     # The stub's second overload of iter_errors, deprecated and untyped, makes the member partly
-    # unknown; the one-argument call used here is typed.
-    errors = validator.iter_errors(plain(value))  # pyright: ignore[reportUnknownMemberType]
+    # unknown; the one-argument call used here is typed. The stub types the instance as JSON with
+    # float numbers; the validator's type checker takes any numbers.Number, a Decimal included,
+    # and compares it exactly.
+    errors = validator.iter_errors(  # pyright: ignore[reportUnknownMemberType]
+        plain(value)  # pyright: ignore[reportArgumentType]
+    )
     return sorted(f"{error.json_path}: {error.message}" for error in errors)

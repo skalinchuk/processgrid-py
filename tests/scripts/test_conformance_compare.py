@@ -393,3 +393,27 @@ def test_an_output_with_a_number_json_lacks_is_malformed(text: str) -> None:
         f"the output is malformed: $.diagnostics[0].actual.n[0]: {float(text)!r} is not a JSON"
         " number"
     )
+
+
+# --- exact numbers in the schemas ------------------------------------------------------------
+
+INFO: JsonObject = {**WELL_FORMED, "severity": "info"}
+
+
+@pytest.mark.parametrize("start", [Decimal("1"), Decimal("1.0"), Decimal("1E0"), Decimal("10E-1")])
+def test_an_integral_decimal_is_an_integer_position(start: Decimal) -> None:
+    diagnostic: JsonObject = {**INFO, "span": {"start": start, "end": 2}}
+    actual: JsonObject = {"outcome": "valid", "diagnostics": [diagnostic]}
+    assert compare("validation", ONE_MANIFEST, {"outcome": "valid"}, actual).passed
+
+
+@pytest.mark.parametrize(
+    "start", [Decimal("1.00000000000000001"), Decimal("1.5"), Decimal("0.99999999999999999")]
+)
+def test_a_fractional_position_is_never_an_integer(start: Decimal) -> None:
+    diagnostic: JsonObject = {**INFO, "span": {"start": start, "end": 2}}
+    actual: JsonObject = {"outcome": "valid", "diagnostics": [diagnostic]}
+    verdict = compare("validation", ONE_MANIFEST, {"outcome": "valid"}, actual)
+    assert not verdict.passed
+    assert verdict.message.startswith("the output is malformed: diagnostic 0: $.span.start: ")
+    assert "is not of type 'integer'" in verdict.message

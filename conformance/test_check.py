@@ -263,6 +263,43 @@ class Fetch(Repository):
         self.assertEqual(status, 1, out)
         self.assertEqual([p.name for p in (self.root / "spec").iterdir()], ["earlier"])
 
+    def test_an_uncreatable_destination_fails(self) -> None:
+        pin_archive(self.root, release_archive(self.root), "0.1.0")
+        (self.root / "plain-file").write_text("a file\n", encoding="utf-8")
+        status, out = self.run_check("fetch", str(self.root / "plain-file" / "spec"))
+        self.assertEqual(status, 1, out)
+        self.assertIn("cannot create the directory", out)
+        self.assertNotIn("fetch: OK", out)
+        self.assertEqual((self.root / "plain-file").read_text(), "a file\n")
+
+    @unittest.skipIf(os.geteuid() == 0, "permissions do not bind the superuser")
+    def test_a_failed_replacement_keeps_the_earlier_copy(self) -> None:
+        pin_archive(self.root, release_archive(self.root), "0.1.0")
+        locked = self.root / "locked"
+        (locked / "spec").mkdir(parents=True)
+        (locked / "spec" / "earlier").write_text("kept\n", encoding="utf-8")
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+        status, out = self.run_check("fetch", str(locked / "spec"))
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"cannot write in {locked}", out)
+        self.assertNotIn("fetch: OK", out)
+        self.assertEqual([p.name for p in (locked / "spec").iterdir()], ["earlier"])
+        self.assertEqual([p.name for p in locked.iterdir()], ["spec"])
+
+    def test_an_earlier_copy_is_replaced_whole(self) -> None:
+        pin_archive(self.root, release_archive(self.root), "0.1.0")
+        (self.root / "spec").mkdir()
+        (self.root / "spec" / "earlier").write_text("gone\n", encoding="utf-8")
+        status, out = self.fetch()
+        self.assertEqual(status, 0, out)
+        self.assertEqual(
+            sorted(p.name for p in (self.root / "spec").iterdir()), ["conformance"]
+        )
+        self.assertEqual(
+            [p.name for p in self.root.iterdir() if p.name.startswith(".")], []
+        )
+
     def test_an_unpublished_release_is_named_as_such(self) -> None:
         empty = self.root / "published"
         empty.mkdir()
@@ -353,6 +390,60 @@ class LocalArchive(Repository):
         self.assertEqual(status, 1, out)
         self.assertIn("not the pinned version 9.9.9", out)
         self.assertFalse(out_file.exists())
+
+    def test_archive_to_an_uncreatable_destination_fails(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        (self.root / "plain-file").write_text("a file\n", encoding="utf-8")
+        status, out = self.run_check(
+            "archive",
+            str(self.root / "plain-file" / "spec.tar.gz"),
+            local_archive=str(self.archive),
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn("cannot create the directory", out)
+        self.assertNotIn("archive: OK", out)
+
+    def test_archive_over_a_directory_fails_and_keeps_it(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        target = self.root / "out" / "spec.tar.gz"
+        target.mkdir(parents=True)
+        (target / "earlier").write_text("kept\n", encoding="utf-8")
+        status, out = self.run_check(
+            "archive", str(target), local_archive=str(self.archive)
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn("is a directory", out)
+        self.assertNotIn("archive: OK", out)
+        self.assertEqual([p.name for p in target.iterdir()], ["earlier"])
+
+    @unittest.skipIf(os.geteuid() == 0, "permissions do not bind the superuser")
+    def test_archive_that_cannot_replace_keeps_the_earlier_file(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        locked = self.root / "locked"
+        locked.mkdir()
+        target = locked / "spec.tar.gz"
+        target.write_text("earlier\n", encoding="utf-8")
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+        status, out = self.run_check(
+            "archive", str(target), local_archive=str(self.archive)
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"cannot write in {locked}", out)
+        self.assertNotIn("archive: OK", out)
+        self.assertEqual(target.read_text(), "earlier\n")
+
+    def test_archive_replaces_an_earlier_file(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        target = self.root / "out" / "spec.tar.gz"
+        target.parent.mkdir()
+        target.write_text("earlier\n", encoding="utf-8")
+        status, out = self.run_check(
+            "archive", str(target), local_archive=str(self.archive)
+        )
+        self.assertEqual(status, 0, out)
+        self.assertEqual(target.read_bytes(), self.archive.read_bytes())
+        self.assertEqual([p.name for p in target.parent.iterdir()], ["spec.tar.gz"])
 
     def test_an_unset_or_empty_variable_downloads_the_url(self) -> None:
         for value in (None, ""):

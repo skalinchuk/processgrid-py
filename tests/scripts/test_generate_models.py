@@ -336,6 +336,15 @@ def record(**properties: JsonValue) -> JsonObject:
         (record(a={"$defs": {}}), "only at the root"),
         (record(a={"enum": []}), "enum is not a non-empty array"),
         (record(a={"const": {"x": 1}}), "a literal must be a scalar"),
+        (
+            record(a={"const": "ok", "maxLength": 1}),
+            "/properties/a: maxLength is outside the type profile here",
+        ),
+        (
+            record(a={"enum": ["a", "b"], "minimum": 1, "pattern": "a"}),
+            "/properties/a: minimum, pattern is outside the type profile here",
+        ),
+        (record(a={"const": 1, "items": {}}), "items is outside the type profile here"),
         (record(a={"type": "array", "items": False}), "items false without prefixItems"),
         (record(a={"type": "array", "prefixItems": []}), "prefixItems is not a non-empty array"),
         (
@@ -398,6 +407,19 @@ def test_the_allof_of_an_input_schema_fails_the_generator(
     assert main(["--spec", str(spec), "--output", str(tmp_path / "out.py")]) == 1
     output = capsys.readouterr().out
     assert f"models: {THING}#/properties/a: allOf is outside the type profile" in output
+    assert not (tmp_path / "out.py").exists()
+
+
+def test_a_literal_with_a_keyword_of_another_kind_fails_the_generator(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    schema: JsonObject = {**record(a={"type": "string"}), "$defs": {}}
+    schema["$defs"] = {"name": {"const": "ok", "maxLength": 1}}
+    schema["properties"] = {"a": {"$ref": "#/$defs/name"}}
+    spec = write_spec(tmp_path, {THING: schema}, {"thing": THING})
+    assert main(["--spec", str(spec), "--output", str(tmp_path / "out.py")]) == 1
+    output = capsys.readouterr().out
+    assert f"models: {THING}#/$defs/name: maxLength is outside the type profile here" in output
     assert not (tmp_path / "out.py").exists()
 
 

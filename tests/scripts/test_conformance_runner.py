@@ -6,12 +6,15 @@ and self-tests are written here, in the shapes of the specification's case forma
 
 import json
 import shutil
+import subprocess
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
+import conformance_compare as compare_module
 import conformance_progress as gate
 import conformance_runner as runner
 import conformance_schema as schemas
@@ -74,6 +77,21 @@ def reading_case(case_id: str, text: str, expect: JsonObject) -> JsonObject:
 
 TWO_DOCUMENTS = "a: 1\n---\nb: 2\n"
 
+VALID_ALONE = "validation-valid-alone"
+
+
+def write_valid_alone(spec: Path) -> None:
+    """Write the case that states that the manifest of ``reading_case`` alone is valid."""
+    write_case(
+        spec,
+        case(
+            VALID_ALONE,
+            {"manifests": {"environments/bench.yaml": ENVIRONMENT}},
+            {"outcome": "valid"},
+        ),
+    )
+
+
 EXPECT_PGV001: JsonObject = {
     "outcome": "invalid",
     "diagnostics": [{"code": "PGV001", "pointer": "", "source": "bad.yaml", "severity": "error"}],
@@ -106,6 +124,21 @@ def selftests() -> list[JsonObject]:
             },
         ),
         case(
+            "validation-selftest-expects-expected-member",
+            {"manifests": {"selftest/only.yaml": {"selftestShape": {"hue": "blue"}}}},
+            {
+                "outcome": "invalid",
+                "diagnostics": [
+                    {
+                        "code": "PGZ003",
+                        "pointer": "/selftestShape",
+                        "severity": "error",
+                        "expected": "colour: one of blue, red",
+                    }
+                ],
+            },
+        ),
+        case(
             "validation-selftest-expects-validity",
             {"manifests": {"selftest/only.yaml": {"selftestDocument": True}}},
             {"outcome": "valid"},
@@ -119,6 +152,14 @@ def selftests() -> list[JsonObject]:
             "expression-selftest-expects-type-error",
             {"language": "selftest-language", "expression": "<<synthetic>>"},
             {"outcome": "type-error", "code": "PGZ101"},
+        ),
+        case(
+            "decide-selftest-ordered-exact",
+            {"manifests": {"selftest/only.yaml": {}}, "history": []},
+            {
+                "commands": [{"type": "selftest.do", "position": 2}, {"type": "selftest.finish"}],
+                "order": "ordered",
+            },
         ),
         case(
             "decide-selftest-unordered-subset",
@@ -224,8 +265,9 @@ def test_reading_that_gives_another_diagnostic_fails_with_its_output(
         "diagnostics": [{"code": "PGV002", "pointer": "", "source": "bad.yaml"}],
     }
     write_case(spec, reading_case("validation-reading-other", TWO_DOCUMENTS, expect))
+    write_valid_alone(spec)
     entries, data = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-reading-other": "fail"}
+    assert outcomes(entries) == {"validation-reading-other": "fail", VALID_ALONE: "skip"}
     assert at(data, "cases", 0, "actual", "diagnostics", 0, "code") == "PGV001"
     assert "not reported: PGV002" in str(at(data, "cases", 0, "message"))
 
@@ -267,8 +309,9 @@ def test_a_file_given_as_bytes_is_read(spec: Path, tmp_path: Path) -> None:
         "files": {"bad.yaml": {"type": "bytes", "base64": "YTogMQotLS0KYjogMgo="}},
     }
     write_case(spec, data)
+    write_valid_alone(spec)
     entries, _ = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-reading-bytes": "pass"}
+    assert outcomes(entries) == {"validation-reading-bytes": "pass", VALID_ALONE: "skip"}
 
 
 @pytest.mark.parametrize(
@@ -283,13 +326,18 @@ def test_a_malformed_case_file_is_an_error_entry(
     spec: Path, tmp_path: Path, text: str, cause: str
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_valid_alone(spec)
     path = spec / "conformance" / "cases" / "validation" / "validation-broken.yaml"
     path.write_text(text, encoding="utf-8")
     entries, data = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-broken": "error", "validation-reading-two": "pass"}
+    assert outcomes(entries) == {
+        "validation-broken": "error",
+        "validation-reading-two": "pass",
+        VALID_ALONE: "skip",
+    }
     broken = next(e for e in entries if e.id == "validation-broken")
     assert cause in str(broken.detail["message"])
-    assert data["totals"] == {"cases": 2, "pass": 1, "fail": 0, "skip": 0, "error": 1}
+    assert data["totals"] == {"cases": 3, "pass": 1, "fail": 0, "skip": 1, "error": 1}
 
 
 def test_an_unknown_format_version_is_an_error(spec: Path, tmp_path: Path) -> None:
@@ -411,7 +459,11 @@ def test_diagnostics_are_checked_against_the_schema_of_the_release(
     spec: Path, tmp_path: Path
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
-    assert outcomes(run(spec, tmp_path)[0]) == {"validation-reading-two": "pass"}
+    write_valid_alone(spec)
+    assert outcomes(run(spec, tmp_path)[0]) == {
+        "validation-reading-two": "pass",
+        VALID_ALONE: "skip",
+    }
     # A release whose diagnostic schema requires a span, which reading does not give.
     path = spec / "schemas" / "common" / "diagnostic.schema.json"
     schema = runner.as_object(runner.read_json_file(path), "")
@@ -463,18 +515,144 @@ def test_result_problems_find_totals_and_repeated_entries() -> None:
 # --- the self-tests --------------------------------------------------------------------------
 
 
-def test_every_selftest_passes_with_the_stub_and_fails_with_a_seeded_fault(spec: Path) -> None:
-    registry = runner.schema_registry(spec)
+def selftest_validator(spec: Path) -> Draft202012Validator:
     schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
-    validator = schemas.schema_validator(schema, registry)
+    return schemas.schema_validator(schema, runner.schema_registry(spec))
+
+
+def test_every_selftest_passes_with_the_stub_and_fails_with_each_seeded_fault(spec: Path) -> None:
+    validator = selftest_validator(spec)
     directory = spec / "conformance" / "selftest"
     stub = {t: runner.case_format(runner.stub_engine) for t in runner.CASE_TYPES}
-    wrong = {t: runner.case_format(runner.seeded_wrong_engine) for t in runner.CASE_TYPES}
     passed = runner.run_directory(directory, validator, stub)
-    failed = runner.run_directory(directory, validator, wrong)
     assert [e.outcome for e in passed] == ["pass"] * len(selftests())
-    assert [e.outcome for e in failed] == ["fail"] * len(selftests())
+    for path in sorted(directory.glob("*/*")):
+        selftest = runner.load_case(path, path.parent.name, validator)
+        seeds = runner.seeded_wrong_outputs(selftest)
+        assert seeds
+        for _, output in seeds:
+            entry = runner.run_case(path, path.parent.name, validator, runner_giving(output))
+            assert entry.outcome == "fail"
     assert runner.run_selftests(directory, validator) == len(selftests())
+
+
+def runner_giving(output: JsonObject) -> runner.Handler:
+    def handler(case: runner.Case) -> runner.Handled:
+        del case
+        return runner.Output(output)
+
+    return handler
+
+
+def seeds_of(spec: Path, case_id: str) -> dict[str, JsonObject]:
+    """Return the seeded wrong outputs of a self-test of ``selftests()``, by what is wrong."""
+    path = next((spec / "conformance" / "selftest").glob(f"*/{case_id}.yaml"))
+    selftest = runner.load_case(path, path.parent.name, selftest_validator(spec))
+    return dict(runner.seeded_wrong_outputs(selftest))
+
+
+def test_the_expected_member_is_seeded_on_its_own(spec: Path) -> None:
+    seeds = seeds_of(spec, "validation-selftest-expects-expected-member")
+    reported: JsonObject = {
+        "severity": "error",
+        "message": runner.STUB_MESSAGE,
+        "code": "PGZ003",
+        "pointer": "/selftestShape",
+        "expected": "colour: one of blue, red",
+    }
+    without = {name: item for name, item in reported.items() if name != "expected"}
+    assert seeds["diagnostic 0 without expected"] == {
+        "outcome": "invalid",
+        "diagnostics": [without],
+    }
+    assert seeds["diagnostic 0 with another expected"] == {
+        "outcome": "invalid",
+        "diagnostics": [{**reported, "expected": {"seeded": "colour: one of blue, red"}}],
+    }
+    assert sorted(seeds) == [
+        "diagnostic 0 not reported",
+        "diagnostic 0 with another code",
+        "diagnostic 0 with another expected",
+        "diagnostic 0 with another pointer",
+        "diagnostic 0 with another severity",
+        "diagnostic 0 without expected",
+    ]
+
+
+def test_each_stated_member_is_seeded(spec: Path) -> None:
+    assert sorted(seeds_of(spec, "validation-selftest-expects-diagnostics")) == [
+        "diagnostic 0 about another document",
+        "diagnostic 0 not reported",
+        "diagnostic 0 with another code",
+        "diagnostic 0 with another pointer",
+        "diagnostic 0 with another severity",
+        "diagnostic 1 about another document",
+        "diagnostic 1 not reported",
+        "diagnostic 1 with another code",
+        "diagnostic 1 with another pointer",
+    ]
+    assert sorted(seeds_of(spec, "expression-selftest-expects-value")) == [
+        "another type",
+        "another value",
+        "the other outcome",
+    ]
+    assert sorted(seeds_of(spec, "expression-selftest-expects-type-error")) == [
+        "another code",
+        "the other outcome",
+    ]
+    assert sorted(seeds_of(spec, "decide-selftest-ordered-exact")) == [
+        "a command not emitted",
+        "an extra command",
+        "command 0 of another type",
+        "command 0 with a member added",
+        "command 1 of another type",
+        "command 1 with a member added",
+        "the commands in reverse order",
+    ]
+    assert sorted(seeds_of(spec, "decide-selftest-unordered-subset")) == [
+        "a command not emitted",
+        "an extra command",
+        "command 0 of another type",
+        "command 1 of another type",
+    ]
+
+
+def ignoring(member: str) -> Callable[[JsonObject, JsonObject, list[str]], bool]:
+    """Return the matching of diagnostics with ``member`` of the expected diagnostic ignored."""
+    original = compare_module.matches
+
+    def matches(expected: JsonObject, reported: JsonObject, names: list[str]) -> bool:
+        if member in ("expected", "severity"):
+            expected = {name: item for name, item in expected.items() if name != member}
+        elif member in expected:
+            reported = {**reported, member: expected[member]}
+        return original(expected, reported, names)
+
+    return matches
+
+
+@pytest.mark.parametrize(
+    ("member", "selftest", "fault"),
+    [
+        ("expected", "validation-selftest-expects-expected-member", "without expected"),
+        ("severity", "validation-selftest-expects-diagnostics", "with another severity"),
+        ("source", "validation-selftest-expects-diagnostics", "about another document"),
+        ("code", "validation-selftest-expects-diagnostics", "with another code"),
+        ("pointer", "validation-selftest-expects-diagnostics", "with another pointer"),
+    ],
+)
+def test_a_comparison_that_ignores_a_member_is_caught_by_the_selftests(
+    spec: Path, monkeypatch: pytest.MonkeyPatch, member: str, selftest: str, fault: str
+) -> None:
+    validator = selftest_validator(spec)
+    directory = spec / "conformance" / "selftest"
+    assert runner.run_selftests(directory, validator) == len(selftests())
+    monkeypatch.setattr(compare_module, "matches", ignoring(member))
+    with pytest.raises(runner.RunnerError) as caught:
+        runner.run_selftests(directory, validator)
+    assert f"self-test {selftest} gives pass with a seeded wrong output (diagnostic 0 {fault})" in (
+        str(caught.value)
+    )
 
 
 def test_a_selftest_the_stub_fails_stops_the_run(spec: Path, tmp_path: Path) -> None:
@@ -498,22 +676,45 @@ def test_seeded_faults_of_each_shape() -> None:
     valid = runner.Case(
         "validation-x", "validation", {"manifests": {"a.yaml": {}}}, {"outcome": "valid"}
     )
-    assert runner.seeded_wrong_engine(valid) == {
-        "outcome": "valid",
-        "diagnostics": [
+    assert runner.seeded_wrong_outputs(valid) == [
+        (
+            "an error reported",
             {
-                "code": "PGZ999",
-                "pointer": "",
-                "severity": "error",
-                "message": runner.STUB_MESSAGE,
-                "source": "a.yaml",
-            }
-        ],
-    }
+                "outcome": "valid",
+                "diagnostics": [
+                    {
+                        "code": "PGZ999",
+                        "pointer": "",
+                        "severity": "error",
+                        "message": runner.STUB_MESSAGE,
+                        "source": "a.yaml",
+                    }
+                ],
+            },
+        )
+    ]
     error = runner.Case(
-        "expression-x", "expression", {}, {"outcome": "evaluation-error", "code": "PGZ201"}
+        "expression-x", "expression", {}, {"outcome": "evaluation-error", "code": "PGZ999"}
     )
-    assert runner.seeded_wrong_engine(error) == {"outcome": "type-error", "code": "PGZ201"}
+    assert runner.seeded_wrong_outputs(error) == [
+        ("the other outcome", {"outcome": "type-error", "code": "PGZ999"}),
+        ("another code", {"outcome": "evaluation-error", "code": "PGZ998"}),
+    ]
+    absent = runner.Case(
+        "expression-x", "expression", {}, {"outcome": "absent", "type": {"type": "null"}}
+    )
+    assert dict(runner.seeded_wrong_outputs(absent)) == {
+        "the other outcome": {"outcome": "evaluation-error", "code": "PGZ999"},
+        "another type": {"outcome": "absent", "type": {"type": "string"}},
+        "a value": {"outcome": "absent", "type": {"type": "null"}, "value": None},
+    }
+    same = runner.Case(
+        "decide-x",
+        "decide",
+        {},
+        {"commands": [{"type": "a"}, {"type": "a"}], "order": "ordered", "match": "subset"},
+    )
+    assert "the commands in reverse order" not in dict(runner.seeded_wrong_outputs(same))
 
 
 # --- writing and reading ---------------------------------------------------------------------
@@ -567,11 +768,12 @@ def test_the_pinned_version_is_read(tmp_path: Path) -> None:
 
 def test_the_command_line(spec: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_valid_alone(spec)
     output = tmp_path / "result.json"
     assert runner.main([str(spec), str(output), "--spec-version", "0.2.0"]) == 0
     out = capsys.readouterr().out
     assert f"self-tests: {len(selftests())} pass with the stub engine" in out
-    assert "1 cases (validation 1, expression 0, decide 0): pass 1, fail 0, skip 0, error 0" in out
+    assert "2 cases (validation 2, expression 0, decide 0): pass 1, fail 0, skip 1, error 0" in out
     shutil.rmtree(spec / "conformance" / "cases")
     assert runner.main([str(spec), str(output), "--spec-version", "0.2.0"]) == 1
     assert "conformance-runner: there is no directory" in capsys.readouterr().out
@@ -588,9 +790,42 @@ def write_independent_list(spec: Path, ids: list[str]) -> None:
     path.write_text(runner.dump_json({"cases": entries}), encoding="utf-8")
 
 
+def git(directory: Path, *arguments: str) -> str:
+    """Run git in ``directory`` with a fixed identity and no hooks; return its output."""
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(directory),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            *arguments,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout
+
+
+def commit(directory: Path, message: str = "change") -> None:
+    """Commit everything in the repository at ``directory``."""
+    git(directory, "add", "--all")
+    git(directory, "commit", "--quiet", "--allow-empty", "-m", message)
+
+
 @pytest.fixture
 def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A suite of one passing and one skipped case, run; the result, the spec and the list."""
+    """A suite of one passing and one skipped case, run; the result, the spec and the list.
+
+    The list lies in a repository of its own, committed once.
+    """
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
     write_case(
         spec,
@@ -599,8 +834,12 @@ def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
     write_independent_list(spec, ["validation-other", "validation-reading-two"])
     result = tmp_path / "result.json"
     runner.run(spec, result, "0.2.0")
-    passing = tmp_path / "passing.txt"
+    repository = tmp_path / "repository"
+    passing = repository / "conformance" / "passing.txt"
+    passing.parent.mkdir(parents=True)
+    git(repository, "init", "--quiet")
     passing.write_text("# listed\nvalidation-reading-two\n", encoding="utf-8")
+    commit(repository)
     return result, spec, passing
 
 
@@ -614,7 +853,8 @@ def test_the_gate_passes_with_the_passing_case_listed(
 ) -> None:
     assert check(gated) == 0
     assert capsys.readouterr().out == (
-        "conformance-progress: 2 cases: pass 1, fail 0, skip 1, error 0; listed 1\n"
+        "conformance-progress: 2 cases: pass 1, fail 0, skip 1, error 0; listed 1;"
+        " listed before 1\n"
     )
 
 
@@ -711,7 +951,8 @@ def test_the_gate_fails_without_a_suite(
     shutil.rmtree(gated[1] / "conformance" / "cases")
     assert check(gated) == 1
     assert "there is no directory" in capsys.readouterr().out
-    assert gate.judge({}, [], ["a"], independent=[]).problems[0] == "the suite has no case"
+    judged = gate.judge({}, [], ["a"], independent=[], accepted=gate.Accepted())
+    assert judged.problems[0] == "the suite has no case"
 
 
 def test_update_adds_newly_passing_cases(
@@ -856,3 +1097,435 @@ def test_the_gate_fails_without_an_independent_list(
         path.write_text(text, encoding="utf-8")
     assert check(gated) == 1
     assert "conformance-progress: cannot cross-check the suite: " in capsys.readouterr().out
+
+
+# --- the list only grows ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def two_passing(gated: tuple[Path, Path, Path]) -> tuple[Path, Path, Path]:
+    """The suite of ``gated`` with a second passing case, listed and committed."""
+    result, spec, passing = gated
+    write_case(spec, reading_case("validation-reading-bytes", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_independent_list(
+        spec, ["validation-other", "validation-reading-bytes", "validation-reading-two"]
+    )
+    runner.run(spec, result, "0.2.0")
+    passing.write_text("validation-reading-bytes\nvalidation-reading-two\n", encoding="utf-8")
+    commit(passing.parent.parent)
+    return gated
+
+
+def regress(gated: tuple[Path, Path, Path]) -> None:
+    """Make validation-reading-two skipped and remove it from the list, in the same change."""
+    result, spec, passing = gated
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["rules"] = ["PGV001", "PGV010"]
+    write_case(spec, data)
+    runner.run(spec, result, "0.2.0")
+    passing.write_text("validation-reading-bytes\n", encoding="utf-8")
+
+
+REMOVED_WITHOUT_REASON = (
+    "case validation-reading-two was listed as passing before and is no longer listed; a case"
+    " leaves the list only with a reason in passing-removed.txt"
+)
+
+
+def test_a_case_removed_from_the_list_as_it_regresses_fails_the_gate(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    regress(two_passing)
+    assert check(two_passing) == 1
+    out = capsys.readouterr().out
+    assert "pass 1, fail 0, skip 2, error 0; listed 1; listed before 2" in out
+    assert out.endswith(f"\n  {REMOVED_WITHOUT_REASON}\n")
+    # Committed, on the branch or on the default branch alike: the history still lists it.
+    commit(two_passing[2].parent.parent)
+    assert check(two_passing) == 1
+    assert capsys.readouterr().out.endswith(f"\n  {REMOVED_WITHOUT_REASON}\n")
+
+
+def test_a_case_removed_with_a_reason_leaves_the_list(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    regress(two_passing)
+    removals = two_passing[2].with_name("passing-removed.txt")
+    removals.write_text(
+        "# removals\nvalidation-reading-two the case now cites a rule the engine lacks\n",
+        encoding="utf-8",
+    )
+    assert check(two_passing) == 0
+    assert "listed 1; listed before 2\n" in capsys.readouterr().out
+    commit(two_passing[2].parent.parent)
+    assert check(two_passing) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (
+            "validation-reading-two\n",
+            "the removal of case validation-reading-two in passing-removed.txt gives no reason",
+        ),
+        (
+            "validation-reading-two  \n",
+            "the removal of case validation-reading-two in passing-removed.txt gives no reason",
+        ),
+        (
+            "validation-reading-two a reason\nvalidation-reading-two again\n",
+            "the removal of case validation-reading-two is given more than once in"
+            " passing-removed.txt",
+        ),
+        (
+            "validation-reading-two a reason\nvalidation-never a reason\n",
+            "case validation-never is removed in passing-removed.txt and was never listed as"
+            " passing",
+        ),
+        (
+            "validation-reading-two a reason\nvalidation-reading-bytes a reason\n",
+            "case validation-reading-bytes is listed as passing and removed in passing-removed.txt",
+        ),
+    ],
+)
+def test_a_removal_that_does_not_hold_fails_the_gate(
+    two_passing: tuple[Path, Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    text: str,
+    problem: str,
+) -> None:
+    regress(two_passing)
+    two_passing[2].with_name("passing-removed.txt").write_text(text, encoding="utf-8")
+    assert check(two_passing) == 1
+    assert f"\n  {problem}\n" in capsys.readouterr().out
+
+
+def test_removals_may_be_named_elsewhere(
+    two_passing: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    regress(two_passing)
+    removals = tmp_path / "removals.txt"
+    removals.write_text("validation-reading-two a reason\n", encoding="utf-8")
+    assert check(two_passing) == 1
+    assert check(two_passing, "--removals", str(removals)) == 0
+
+
+def test_a_case_listed_on_a_merged_branch_stays_listed(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository = two_passing[2].parent.parent
+    git(repository, "checkout", "--quiet", "-b", "side", "HEAD~1")
+    two_passing[2].write_text("validation-reading-two\nvalidation-other\n", encoding="utf-8")
+    commit(repository, "list a case on a side branch")
+    git(repository, "checkout", "--quiet", "-")
+    git(repository, "merge", "--quiet", "--strategy=ours", "-m", "merge", "side")
+    assert check(two_passing) == 1
+    out = capsys.readouterr().out
+    assert "case validation-other was listed as passing before and is no longer listed" in out
+
+
+def test_update_does_not_add_a_removed_case(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    passing = two_passing[2]
+    passing.write_text("validation-reading-bytes\n", encoding="utf-8")
+    passing.with_name("passing-removed.txt").write_text(
+        "validation-reading-two a reason\n", encoding="utf-8"
+    )
+    assert check(two_passing, "--update") == 0
+    assert "0 newly passing case(s) added" in capsys.readouterr().out
+    assert gate.read_passing(passing) == ["validation-reading-bytes"]
+
+
+def test_the_gate_fails_outside_a_repository(
+    gated: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, passing = gated
+    elsewhere = tmp_path / "elsewhere" / "passing.txt"
+    elsewhere.parent.mkdir()
+    shutil.copy(passing, elsewhere)
+    assert gate.main([str(result), str(spec), str(elsewhere)]) == 1
+    assert "is not in a git repository, so what was listed before cannot be read" in (
+        capsys.readouterr().out
+    )
+
+
+def test_the_gate_fails_in_a_shallow_clone(
+    two_passing: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, passing = two_passing
+    repository = passing.parent.parent
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "--quiet", "--depth", "1", repository.as_uri(), str(clone))
+    shallow = clone / "conformance" / "passing.txt"
+    assert gate.main([str(result), str(spec), str(shallow)]) == 1
+    assert "the clone is shallow, so what was listed before cannot be read" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_repository_without_a_commit_lists_nothing_before(
+    gated: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, passing = gated
+    fresh = tmp_path / "fresh"
+    git(tmp_path, "init", "--quiet", str(fresh))
+    listed = fresh / "passing.txt"
+    shutil.copy(passing, listed)
+    assert gate.main([str(result), str(spec), str(listed)]) == 0
+    assert "listed 1; listed before 0\n" in capsys.readouterr().out
+
+
+# --- exact numbers in the case format --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("version", "outcome"),
+    [
+        (Decimal("1"), "pass"),
+        (Decimal("1.0"), "pass"),
+        (Decimal("1E0"), "pass"),
+        (Decimal("1.00000000000000001"), "error"),
+        (Decimal("0.99999999999999999"), "error"),
+    ],
+)
+def test_a_case_is_validated_with_its_exact_numbers(
+    spec: Path, tmp_path: Path, version: Decimal, outcome: str
+) -> None:
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["formatVersion"] = version
+    write_case(spec, data)
+    write_valid_alone(spec)
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-two": outcome, VALID_ALONE: "skip"}
+    if outcome == "error":
+        assert "the case format rejects the case" in str(entries[0].detail["message"])
+
+
+@pytest.mark.parametrize(
+    ("value", "integer"),
+    [
+        (Decimal("2"), True),
+        (Decimal("2.000"), True),
+        (Decimal("2E0"), True),
+        (Decimal("2E+3"), True),
+        (Decimal("2.00000000000000001"), False),
+        (Decimal("2.5"), False),
+    ],
+)
+def test_an_integer_is_an_integral_number(value: Decimal, integer: bool) -> None:
+    validator = schemas.schema_validator({"type": "integer", "minimum": 0, "maximum": 2000})
+    assert (not schemas.schema_errors(validator, value)) is integer
+    assert not schemas.schema_errors(schemas.schema_validator({"type": "number"}), value)
+
+
+def test_numbers_are_compared_with_their_exact_values() -> None:
+    at_most_two = schemas.schema_validator({"maximum": 2})
+    assert not schemas.schema_errors(at_most_two, Decimal("2.000"))
+    assert schemas.schema_errors(at_most_two, Decimal("2.00000000000000001"))
+    one = schemas.schema_validator({"const": 1})
+    assert not schemas.schema_errors(one, Decimal("1E0"))
+    assert schemas.schema_errors(one, Decimal("1.00000000000000001"))
+
+
+# --- the embedded manifests of a reading case ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("manifests", "reason"),
+    [
+        ({"environments/bench.yaml": ENVIRONMENT}, None),
+        ({"environments/elsewhere.yaml": ENVIRONMENT}, None),
+        (
+            {"environments/bench.yaml": None},
+            "the manifest environments/bench.yaml is not one that a valid case of the release"
+            " gives on its own",
+        ),
+        (
+            {"environments/bench.yaml": {**ENVIRONMENT, "metadata": {"name": "cold-room"}}},
+            "the manifest environments/bench.yaml is not one that a valid case",
+        ),
+        (
+            {"environments/bench.yaml": ENVIRONMENT, "environments/cold.yaml": ENVIRONMENT},
+            "the case embeds 2 manifests, and reading alone decides only a case that embeds one",
+        ),
+        (
+            {
+                "environments/bench.yaml": ENVIRONMENT,
+                "environments/cold.yaml": {**ENVIRONMENT, "metadata": {"name": "cold"}},
+            },
+            "the case embeds 2 manifests",
+        ),
+        ({}, "the case embeds 0 manifests"),
+    ],
+)
+def test_a_reading_case_passes_only_with_a_manifest_known_to_be_valid(
+    spec: Path, tmp_path: Path, manifests: JsonObject, reason: str | None
+) -> None:
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["given"] = {"manifests": manifests, "files": {"bad.yaml": TWO_DOCUMENTS}}
+    write_case(spec, data)
+    write_valid_alone(spec)
+    entries, _ = run(spec, tmp_path)
+    entry = entries[0]
+    assert entry.id == "validation-reading-two"
+    if reason is None:
+        assert entry.outcome == "pass"
+    else:
+        assert entry.outcome == "skip"
+        assert reason in str(entry.detail["reason"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {
+            "given": {
+                "manifests": {"environments/bench.yaml": ENVIRONMENT},
+                "now": "2026-01-01T00:00:00Z",
+            }
+        },
+        {
+            "given": {
+                "manifests": {"environments/bench.yaml": ENVIRONMENT},
+                "files": {"x.yaml": "a: 1\n"},
+            }
+        },
+        {"given": {"manifests": {"a.yaml": ENVIRONMENT, "b.yaml": {"other": True}}}},
+        {"expect": {"outcome": "valid", "additionalDiagnostics": "allowed"}},
+        {
+            "expect": {
+                "outcome": "valid",
+                "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "warning"}],
+            }
+        },
+        {
+            "expect": {
+                "outcome": "invalid",
+                "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "error"}],
+            }
+        },
+    ],
+)
+def test_only_a_case_that_gives_one_manifest_alone_and_expects_no_diagnostic_vouches(
+    spec: Path, tmp_path: Path, change: JsonObject
+) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    voucher = case(
+        VALID_ALONE, {"manifests": {"environments/bench.yaml": ENVIRONMENT}}, {"outcome": "valid"}
+    )
+    voucher.update(change)
+    write_case(spec, voucher)
+    entries, _ = run(spec, tmp_path)
+    assert (entries[0].id, entries[0].outcome) == ("validation-reading-two", "skip")
+    write_case(
+        spec,
+        case(
+            VALID_ALONE,
+            {"manifests": {"environments/bench.yaml": ENVIRONMENT}},
+            {"outcome": "valid", "diagnostics": [], "additionalDiagnostics": "forbidden"},
+        ),
+    )
+    entries, _ = run(spec, tmp_path)
+    assert (entries[0].id, entries[0].outcome) == ("validation-reading-two", "pass")
+
+
+def test_an_unreadable_case_vouches_for_nothing(spec: Path, tmp_path: Path) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    path = spec / "conformance" / "cases" / "validation" / f"{VALID_ALONE}.yaml"
+    path.write_text("formatVersion: [", encoding="utf-8")
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-two": "skip", VALID_ALONE: "error"}
+
+
+# --- a refused update leaves the list as it was ----------------------------------------------
+
+
+def add_entry(entry: JsonObject) -> Callable[[tuple[Path, Path, Path]], None]:
+    def change(gated: tuple[Path, Path, Path]) -> None:
+        edit_cases(gated[0], lambda cases: [*cases, entry])
+
+    return change
+
+
+def make_error(gated: tuple[Path, Path, Path]) -> None:
+    edit_cases(
+        gated[0],
+        lambda cases: [
+            {"id": "validation-other", "outcome": "error", "message": "x"}
+            if at(c, "id") == "validation-other"
+            else c
+            for c in cases
+        ],
+    )
+
+
+def unlist_the_independent_case(gated: tuple[Path, Path, Path]) -> None:
+    write_independent_list(gated[1], ["validation-reading-two"])
+
+
+def drop_from_the_list(gated: tuple[Path, Path, Path]) -> None:
+    gated[2].write_text("# nothing listed\n", encoding="utf-8")
+    edit_cases(
+        gated[0],
+        lambda cases: [
+            {"id": "validation-reading-two", "outcome": "skip", "reason": "x"}
+            if at(c, "id") == "validation-reading-two"
+            else c
+            for c in cases
+        ],
+    )
+
+
+def unreasoned_removal(gated: tuple[Path, Path, Path]) -> None:
+    gated[2].with_name("passing-removed.txt").write_text("validation-other\n", encoding="utf-8")
+
+
+def unreadable_result(gated: tuple[Path, Path, Path]) -> None:
+    gated[0].write_text("{", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("change", "cause"),
+    [
+        (
+            add_entry({"id": "validation-elsewhere", "outcome": "pass"}),
+            "the result has an entry for validation-elsewhere, which is not a case of the suite",
+        ),
+        (make_error, "case validation-other has the outcome error"),
+        (
+            unlist_the_independent_case,
+            "case validation-other of the suite is not in conformance/results/schema-level.json",
+        ),
+        (drop_from_the_list, "case validation-reading-two was listed as passing before"),
+        (unreasoned_removal, "the removal of case validation-other in passing-removed.txt"),
+        (unreadable_result, "is not JSON"),
+    ],
+)
+def test_a_refused_update_leaves_the_list_byte_for_byte(
+    gated: tuple[Path, Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[tuple[Path, Path, Path]], None],
+    cause: str,
+) -> None:
+    passing = gated[2]
+    change(gated)
+    before = passing.read_bytes()
+    files = sorted(p.name for p in passing.parent.iterdir())
+    assert check(gated, "--update") == 1
+    out = capsys.readouterr().out
+    assert cause in out
+    assert "newly passing case(s) added" not in out
+    assert passing.read_bytes() == before
+    assert sorted(p.name for p in passing.parent.iterdir()) == files
+
+
+def test_an_update_writes_the_whole_list_once(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    passing = gated[2]
+    passing.write_text("# old header\n", encoding="utf-8")
+    assert check(gated, "--update") == 0
+    assert "1 newly passing case(s) added" in capsys.readouterr().out
+    assert passing.read_text(encoding="utf-8") == gate.HEADER + "validation-reading-two\n"
+    assert [p.name for p in passing.parent.iterdir()] == ["passing.txt"]
