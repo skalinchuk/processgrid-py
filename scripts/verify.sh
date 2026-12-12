@@ -4,6 +4,8 @@
 #   scripts/verify.sh                 # every check, in order; fails if any fails
 #   scripts/verify.sh <check> [args]  # one check
 #   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
+#   scripts/verify.sh spec-data [archive]     # the vendored specification data and models against
+#                                     # the release archive (default: $PROCESSGRID_SPEC_ARCHIVE)
 #   scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...
 #                                     # the baseline from the results of a nightly run
 #   scripts/verify.sh --list          # the names of the checks, one per line
@@ -19,7 +21,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-checks=(format lint types architecture tests compatibility property api build mutation benchmark)
+checks=(format lint types architecture tests compatibility property spec-data api build mutation benchmark)
 
 run() { uv run --locked --quiet "$@"; }
 
@@ -52,6 +54,22 @@ check_compatibility() {
 
 check_property() { run pytest tests/property --hypothesis-show-statistics; }
 
+# The data vendored from the pinned specification release (src/processgrid/_spec/) and the models
+# generated from it (src/processgrid/core/model/_generated.py) are what the release archive gives:
+# no file missing, extra or changed, the module as the generator writes it, and every valid example
+# of the release loads into its model. The archive is the argument or PROCESSGRID_SPEC_ARCHIVE; the
+# check fails without it.
+check_spec_data() {
+  local archive="${1:-${PROCESSGRID_SPEC_ARCHIVE:-}}"
+  if [ -z "$archive" ]; then
+    echo "no specification archive: name it as an argument or in PROCESSGRID_SPEC_ARCHIVE"
+    return 1
+  fi
+  run python scripts/vendor_spec.py "$archive" --check || return 1
+  run python scripts/generate_models.py --check || return 1
+  run python scripts/generate_models.py examples "$archive"
+}
+
 # "--against <tag>" names the previous release; by default it is the highest release tag
 # reachable from HEAD and not on HEAD.
 check_api() { run python scripts/api_check.py "$@"; }
@@ -66,10 +84,22 @@ check_build() {
   done
   ls -1 dist
   # The wheel installs and imports under the package name, in a new environment without the
-  # project; no cache, so a wheel of the same file name built before is never used instead.
-  uv run --isolated --no-project --offline --no-cache --quiet --with "${artefacts[0]}" \
-    python -c 'import processgrid; print("wheel imports", processgrid.__name__)' || return 1
+  # project, with its run-time dependencies from the local cache; the package itself is reinstalled,
+  # so a wheel of the same file name built before is never used instead. The wheel must ship the
+  # vendored specification data unchanged and import the generated models.
+  uv run --isolated --no-project --offline --reinstall-package processgrid --quiet \
+    --with "${artefacts[0]}" python -I -c "$wheel_probe" || return 1
 }
+
+wheel_probe='
+import processgrid, processgrid._spec as spec, processgrid.core.model as model
+files = spec.files()
+assert files, "the wheel ships no specification data"
+assert not spec.altered(), f"changed in the wheel: {spec.altered()}"
+assert len(spec.schemas()) == len(model.SCHEMAS), "a schema without its model"
+print("wheel imports", processgrid.__name__, "with", len(files), "files of specification",
+      spec.spec_version(), "and", len(model.SCHEMAS), "schema models")
+'
 
 # Mutation testing of the core; the score is written to reports/mutation-score.json.
 check_mutation() {
@@ -127,7 +157,8 @@ check_benchmark() {
 verdict() {
   local name="$1"
   shift
-  if "check_$name" "$@"; then
+  # A hyphen in the name of a check is an underscore in the name of its function.
+  if "check_${name//-/_}" "$@"; then
     echo "$name: PASS"
   else
     echo "$name: FAIL"
