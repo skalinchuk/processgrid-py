@@ -78,7 +78,9 @@ check_spec_data() {
 # fetched (conformance/check.sh fetch, which uses PROCESSGRID_SPEC_ARCHIVE when it is set), the
 # runner writes reports/conformance-result.json with one entry for every case, and the gate fails
 # when conformance/passing.txt is empty, names a case that does not pass, an entry is an error, or
-# the cases of the suite, the entries and the release's results/schema-level.json disagree. "--update" adds the newly passing cases to the list; it never removes one. The
+# the cases of the suite, the entries and the release's results/schema-level.json disagree, or a
+# case listed in any commit of the history is no longer listed without a reason in
+# conformance/passing-removed.txt. "--update" adds the newly passing cases to the list; it never removes one. The
 # conformance check proper (100 % of the suite) stays inactive until the engine passes it all.
 check_conformance_progress() {
   local update=()

@@ -6,6 +6,7 @@ and self-tests are written here, in the shapes of the specification's case forma
 
 import json
 import shutil
+import subprocess
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
@@ -588,9 +589,42 @@ def write_independent_list(spec: Path, ids: list[str]) -> None:
     path.write_text(runner.dump_json({"cases": entries}), encoding="utf-8")
 
 
+def git(directory: Path, *arguments: str) -> str:
+    """Run git in ``directory`` with a fixed identity and no hooks; return its output."""
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(directory),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            *arguments,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout
+
+
+def commit(directory: Path, message: str = "change") -> None:
+    """Commit everything in the repository at ``directory``."""
+    git(directory, "add", "--all")
+    git(directory, "commit", "--quiet", "--allow-empty", "-m", message)
+
+
 @pytest.fixture
 def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A suite of one passing and one skipped case, run; the result, the spec and the list."""
+    """A suite of one passing and one skipped case, run; the result, the spec and the list.
+
+    The list lies in a repository of its own, committed once.
+    """
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
     write_case(
         spec,
@@ -599,8 +633,12 @@ def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
     write_independent_list(spec, ["validation-other", "validation-reading-two"])
     result = tmp_path / "result.json"
     runner.run(spec, result, "0.2.0")
-    passing = tmp_path / "passing.txt"
+    repository = tmp_path / "repository"
+    passing = repository / "conformance" / "passing.txt"
+    passing.parent.mkdir(parents=True)
+    git(repository, "init", "--quiet")
     passing.write_text("# listed\nvalidation-reading-two\n", encoding="utf-8")
+    commit(repository)
     return result, spec, passing
 
 
@@ -614,7 +652,8 @@ def test_the_gate_passes_with_the_passing_case_listed(
 ) -> None:
     assert check(gated) == 0
     assert capsys.readouterr().out == (
-        "conformance-progress: 2 cases: pass 1, fail 0, skip 1, error 0; listed 1\n"
+        "conformance-progress: 2 cases: pass 1, fail 0, skip 1, error 0; listed 1;"
+        " listed before 1\n"
     )
 
 
@@ -711,7 +750,8 @@ def test_the_gate_fails_without_a_suite(
     shutil.rmtree(gated[1] / "conformance" / "cases")
     assert check(gated) == 1
     assert "there is no directory" in capsys.readouterr().out
-    assert gate.judge({}, [], ["a"], independent=[]).problems[0] == "the suite has no case"
+    judged = gate.judge({}, [], ["a"], independent=[], accepted=gate.Accepted())
+    assert judged.problems[0] == "the suite has no case"
 
 
 def test_update_adds_newly_passing_cases(
@@ -856,3 +896,180 @@ def test_the_gate_fails_without_an_independent_list(
         path.write_text(text, encoding="utf-8")
     assert check(gated) == 1
     assert "conformance-progress: cannot cross-check the suite: " in capsys.readouterr().out
+
+
+# --- the list only grows ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def two_passing(gated: tuple[Path, Path, Path]) -> tuple[Path, Path, Path]:
+    """The suite of ``gated`` with a second passing case, listed and committed."""
+    result, spec, passing = gated
+    write_case(spec, reading_case("validation-reading-bytes", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_independent_list(
+        spec, ["validation-other", "validation-reading-bytes", "validation-reading-two"]
+    )
+    runner.run(spec, result, "0.2.0")
+    passing.write_text("validation-reading-bytes\nvalidation-reading-two\n", encoding="utf-8")
+    commit(passing.parent.parent)
+    return gated
+
+
+def regress(gated: tuple[Path, Path, Path]) -> None:
+    """Make validation-reading-two skipped and remove it from the list, in the same change."""
+    result, spec, passing = gated
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["rules"] = ["PGV001", "PGV010"]
+    write_case(spec, data)
+    runner.run(spec, result, "0.2.0")
+    passing.write_text("validation-reading-bytes\n", encoding="utf-8")
+
+
+REMOVED_WITHOUT_REASON = (
+    "case validation-reading-two was listed as passing before and is no longer listed; a case"
+    " leaves the list only with a reason in passing-removed.txt"
+)
+
+
+def test_a_case_removed_from_the_list_as_it_regresses_fails_the_gate(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    regress(two_passing)
+    assert check(two_passing) == 1
+    out = capsys.readouterr().out
+    assert "pass 1, fail 0, skip 2, error 0; listed 1; listed before 2" in out
+    assert out.endswith(f"\n  {REMOVED_WITHOUT_REASON}\n")
+    # Committed, on the branch or on the default branch alike: the history still lists it.
+    commit(two_passing[2].parent.parent)
+    assert check(two_passing) == 1
+    assert capsys.readouterr().out.endswith(f"\n  {REMOVED_WITHOUT_REASON}\n")
+
+
+def test_a_case_removed_with_a_reason_leaves_the_list(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    regress(two_passing)
+    removals = two_passing[2].with_name("passing-removed.txt")
+    removals.write_text(
+        "# removals\nvalidation-reading-two the case now cites a rule the engine lacks\n",
+        encoding="utf-8",
+    )
+    assert check(two_passing) == 0
+    assert "listed 1; listed before 2\n" in capsys.readouterr().out
+    commit(two_passing[2].parent.parent)
+    assert check(two_passing) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (
+            "validation-reading-two\n",
+            "the removal of case validation-reading-two in passing-removed.txt gives no reason",
+        ),
+        (
+            "validation-reading-two  \n",
+            "the removal of case validation-reading-two in passing-removed.txt gives no reason",
+        ),
+        (
+            "validation-reading-two a reason\nvalidation-reading-two again\n",
+            "the removal of case validation-reading-two is given more than once in"
+            " passing-removed.txt",
+        ),
+        (
+            "validation-reading-two a reason\nvalidation-never a reason\n",
+            "case validation-never is removed in passing-removed.txt and was never listed as"
+            " passing",
+        ),
+        (
+            "validation-reading-two a reason\nvalidation-reading-bytes a reason\n",
+            "case validation-reading-bytes is listed as passing and removed in passing-removed.txt",
+        ),
+    ],
+)
+def test_a_removal_that_does_not_hold_fails_the_gate(
+    two_passing: tuple[Path, Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    text: str,
+    problem: str,
+) -> None:
+    regress(two_passing)
+    two_passing[2].with_name("passing-removed.txt").write_text(text, encoding="utf-8")
+    assert check(two_passing) == 1
+    assert f"\n  {problem}\n" in capsys.readouterr().out
+
+
+def test_removals_may_be_named_elsewhere(
+    two_passing: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    regress(two_passing)
+    removals = tmp_path / "removals.txt"
+    removals.write_text("validation-reading-two a reason\n", encoding="utf-8")
+    assert check(two_passing) == 1
+    assert check(two_passing, "--removals", str(removals)) == 0
+
+
+def test_a_case_listed_on_a_merged_branch_stays_listed(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository = two_passing[2].parent.parent
+    git(repository, "checkout", "--quiet", "-b", "side", "HEAD~1")
+    two_passing[2].write_text("validation-reading-two\nvalidation-other\n", encoding="utf-8")
+    commit(repository, "list a case on a side branch")
+    git(repository, "checkout", "--quiet", "-")
+    git(repository, "merge", "--quiet", "--strategy=ours", "-m", "merge", "side")
+    assert check(two_passing) == 1
+    out = capsys.readouterr().out
+    assert "case validation-other was listed as passing before and is no longer listed" in out
+
+
+def test_update_does_not_add_a_removed_case(
+    two_passing: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    passing = two_passing[2]
+    passing.write_text("validation-reading-bytes\n", encoding="utf-8")
+    passing.with_name("passing-removed.txt").write_text(
+        "validation-reading-two a reason\n", encoding="utf-8"
+    )
+    assert check(two_passing, "--update") == 0
+    assert "0 newly passing case(s) added" in capsys.readouterr().out
+    assert gate.read_passing(passing) == ["validation-reading-bytes"]
+
+
+def test_the_gate_fails_outside_a_repository(
+    gated: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, passing = gated
+    elsewhere = tmp_path / "elsewhere" / "passing.txt"
+    elsewhere.parent.mkdir()
+    shutil.copy(passing, elsewhere)
+    assert gate.main([str(result), str(spec), str(elsewhere)]) == 1
+    assert "is not in a git repository, so what was listed before cannot be read" in (
+        capsys.readouterr().out
+    )
+
+
+def test_the_gate_fails_in_a_shallow_clone(
+    two_passing: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, passing = two_passing
+    repository = passing.parent.parent
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "--quiet", "--depth", "1", repository.as_uri(), str(clone))
+    shallow = clone / "conformance" / "passing.txt"
+    assert gate.main([str(result), str(spec), str(shallow)]) == 1
+    assert "the clone is shallow, so what was listed before cannot be read" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_repository_without_a_commit_lists_nothing_before(
+    gated: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, passing = gated
+    fresh = tmp_path / "fresh"
+    git(tmp_path, "init", "--quiet", str(fresh))
+    listed = fresh / "passing.txt"
+    shutil.copy(passing, listed)
+    assert gate.main([str(result), str(spec), str(listed)]) == 0
+    assert "listed 1; listed before 0\n" in capsys.readouterr().out

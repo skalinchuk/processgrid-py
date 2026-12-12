@@ -14,14 +14,25 @@ of the release's ``conformance/results/schema-level.json``: the gate fails when 
 that a case that is missing from ``cases/`` is noticed. It prints the counts of the result and of
 the list.
 
-``--update`` adds every newly passing case to the list and never removes one: it refuses, and
-writes nothing, when a listed case no longer passes.
+The list only grows. Every id that ``PASSING_FILE`` lists in any commit of the history of ``HEAD``
+must still be listed, unless the file of removals (``--removals``, by default
+``passing-removed.txt`` beside the list) names it with a reason: one removal per line, the id, a
+space and the reason; a line beginning with ``#`` is a comment. The gate fails when the list is not
+in a git repository, when the clone is shallow (its history cannot show what was listed before),
+when a removal gives no reason, names a case twice, names a case that was never listed or names a
+case that is still listed.
+
+``--update`` adds every newly passing case to the list, except a case named in the file of
+removals, and never removes one. It refuses, and leaves the list as it was, when the list it would
+write does not pass the gate; otherwise it replaces the list atomically.
 """
 
 import argparse
+import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from processgrid.core.documents import Parsed, read_json
@@ -29,10 +40,20 @@ from processgrid.core.documents import Parsed, read_json
 OUTCOMES = ("pass", "fail", "skip", "error")
 INDEPENDENT_LIST = Path("conformance") / "results" / "schema-level.json"
 """The release's result of its own checker on the suite: one entry for every case."""
+REMOVALS = "passing-removed.txt"
+"""The file of removals from the list, by default beside the list."""
 
 
 class GateError(Exception):
     """An input of the gate cannot be read; the message says why."""
+
+
+@dataclass(frozen=True)
+class Accepted:
+    """The cases listed as passing before, and the reason of each one removed since."""
+
+    listed: Collection[str] = ()
+    removed: Mapping[str, str] = field(default_factory=dict[str, str])
 
 
 @dataclass(frozen=True)
@@ -90,17 +111,91 @@ def read_passing(path: Path) -> list[str]:
     """Return the ids the list names; a missing file is an empty list."""
     if not path.is_file():
         return []
-    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return listed(path.read_text(encoding="utf-8"))
+
+
+def _git(directory: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+    """Run git in ``directory``; raise GateError when git cannot be run at all."""
+    try:
+        return subprocess.run(
+            ["git", "-C", str(directory), *arguments], capture_output=True, check=False
+        )
+    except OSError as error:
+        raise GateError(f"cannot run git: {error}") from error
+
+
+def accepted_ids(passing: Path) -> list[str]:
+    """Return every id that the list names in any commit of the history of ``HEAD``.
+
+    Raise GateError when the list is not in a git repository or the clone is shallow, so that the
+    history cannot show what was listed before.
+    """
+    directory = passing.resolve().parent
+    top = _git(directory, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        raise GateError(
+            f"{passing} is not in a git repository, so what was listed before cannot be read"
+        )
+    shallow = _git(directory, "rev-parse", "--is-shallow-repository")
+    if shallow.stdout.strip() != b"false":
+        raise GateError(
+            "the clone is shallow, so what was listed before cannot be read: fetch the whole"
+            " history (git fetch --unshallow; in CI, check out with fetch-depth 0)"
+        )
+    if _git(directory, "rev-parse", "--verify", "--quiet", "HEAD").returncode != 0:
+        return []  # no commit yet: nothing was listed before
+    root = Path(top.stdout.decode().strip()).resolve()
+    relative = passing.resolve().relative_to(root).as_posix()
+    log = _git(root, "log", "--full-history", "--format=%H", "HEAD", "--", relative)
+    if log.returncode != 0:
+        raise GateError(f"cannot read the history of {relative}: {log.stderr.decode().strip()}")
+    ids: set[str] = set()
+    for commit in log.stdout.decode().split():
+        shown = _git(root, "show", f"{commit}:{relative}")
+        if shown.returncode == 0:  # otherwise the commit removed the file
+            ids.update(listed(shown.stdout.decode()))
+    return sorted(ids)
+
+
+def listed(text: str) -> list[str]:
+    """Return the ids that the text of a list names."""
+    lines = (line.strip() for line in text.splitlines())
     return [line for line in lines if line and not line.startswith("#")]
 
 
+def read_removals(path: Path) -> tuple[dict[str, str], list[str]]:
+    """Return the reason of every removal by id, and the problems of the file of removals.
+
+    A missing file names no removal.
+    """
+    if not path.is_file():
+        return {}, []
+    removals: dict[str, str] = {}
+    problems: list[str] = []
+    for line in listed(path.read_text(encoding="utf-8")):
+        case, _, reason = line.partition(" ")
+        if case in removals:
+            problems.append(f"the removal of case {case} is given more than once in {path.name}")
+        elif not reason.strip():
+            problems.append(f"the removal of case {case} in {path.name} gives no reason")
+        else:
+            removals[case] = reason.strip()
+    return removals, problems
+
+
 def judge(
-    outcomes: dict[str, str], suite: list[str], passing: list[str], *, independent: list[str]
+    outcomes: dict[str, str],
+    suite: list[str],
+    passing: list[str],
+    *,
+    independent: list[str],
+    accepted: Accepted,
 ) -> Gate:
     """Return the problems of a result against the suite and the list of passing cases.
 
     ``independent`` is an independent list of the cases of the suite, which must name the same
-    cases as ``suite``.
+    cases as ``suite``. Each case of ``accepted.listed`` must still be listed unless
+    ``accepted.removed`` gives the reason it is not.
     """
     problems: list[str] = []
     if not suite:
@@ -141,6 +236,22 @@ def judge(
     ]
     duplicates = sorted(case for case, n in Counter(passing).items() if n > 1)
     problems += [f"case {case} is listed more than once" for case in duplicates]
+    problems += [
+        f"case {case} was listed as passing before and is no longer listed; a case leaves the"
+        f" list only with a reason in {REMOVALS}"
+        for case in sorted(accepted.listed)
+        if case not in passing and case not in accepted.removed
+    ]
+    problems += [
+        f"case {case} is removed in {REMOVALS} and was never listed as passing"
+        for case in sorted(accepted.removed)
+        if case not in accepted.listed
+    ]
+    problems += [
+        f"case {case} is listed as passing and removed in {REMOVALS}"
+        for case in sorted(accepted.removed)
+        if case in passing
+    ]
     counts = Counter(outcomes.values())
     summary = (
         f"{len(outcomes)} cases: "
@@ -150,9 +261,12 @@ def judge(
     return Gate(problems, summary, passing)
 
 
-def update(outcomes: dict[str, str], passing: list[str]) -> tuple[list[str], list[str]]:
+def update(
+    outcomes: dict[str, str], passing: list[str], removed: Collection[str] = ()
+) -> tuple[list[str], list[str]]:
     """Return the list with every newly passing case added, and the cases that were added.
 
+    A case in ``removed`` is not added again: it returns only when its removal is withdrawn.
     Raise GateError when a listed case no longer passes: a case is never removed from the list.
     """
     lost = [case for case in passing if outcomes.get(case) != "pass"]
@@ -162,7 +276,9 @@ def update(outcomes: dict[str, str], passing: list[str]) -> tuple[list[str], lis
             + ", ".join(lost)
         )
     added = sorted(
-        case for case, outcome in outcomes.items() if outcome == "pass" and case not in passing
+        case
+        for case, outcome in outcomes.items()
+        if outcome == "pass" and case not in passing and case not in removed
     )
     return sorted({*passing, *added}), added
 
@@ -181,24 +297,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("spec", type=Path, help="the unpacked specification release")
     parser.add_argument("passing", type=Path, help="the list of passing cases")
     parser.add_argument("--update", action="store_true", help="add the newly passing cases")
+    parser.add_argument(
+        "--removals", type=Path, help=f"the file of removals (default: {REMOVALS} beside the list)"
+    )
     arguments = parser.parse_args(argv)
+    removals_file: Path = arguments.removals or arguments.passing.with_name(REMOVALS)
     try:
         outcomes = read_result(arguments.result)
         suite = suite_ids(arguments.spec)
         independent = independent_ids(arguments.spec)
         passing = read_passing(arguments.passing)
+        accepted = accepted_ids(arguments.passing)
+        removed, removal_problems = read_removals(removals_file)
         if arguments.update:
-            passing, added = update(outcomes, passing)
+            passing, added = update(outcomes, passing, removed)
             arguments.passing.write_text(HEADER + "".join(f"{c}\n" for c in passing), "utf-8")
             print(f"conformance-progress: {len(added)} newly passing case(s) added to the list")
     except GateError as error:
         print(f"conformance-progress: {error}")
         return 1
-    gate = judge(outcomes, suite, passing, independent=independent)
-    print(f"conformance-progress: {gate.summary}")
-    for problem in gate.problems:
+    gate = judge(
+        outcomes, suite, passing, independent=independent, accepted=Accepted(accepted, removed)
+    )
+    problems = removal_problems + gate.problems
+    print(f"conformance-progress: {gate.summary}; listed before {len(accepted)}")
+    for problem in problems:
         print(f"  {problem}")
-    return 1 if gate.problems else 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

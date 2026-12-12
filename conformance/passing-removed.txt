@@ -1,0 +1,3 @@
+# Cases removed from passing.txt, one per line: the id, a space and the reason. A case listed in
+# passing.txt in any commit of the history leaves the list only with a removal here, reviewed with
+# the change that makes it; scripts/verify.sh conformance-progress fails otherwise.
