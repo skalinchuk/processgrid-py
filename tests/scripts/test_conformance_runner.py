@@ -12,7 +12,9 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
+import conformance_compare as compare_module
 import conformance_progress as gate
 import conformance_runner as runner
 import conformance_schema as schemas
@@ -122,6 +124,21 @@ def selftests() -> list[JsonObject]:
             },
         ),
         case(
+            "validation-selftest-expects-expected-member",
+            {"manifests": {"selftest/only.yaml": {"selftestShape": {"hue": "blue"}}}},
+            {
+                "outcome": "invalid",
+                "diagnostics": [
+                    {
+                        "code": "PGZ003",
+                        "pointer": "/selftestShape",
+                        "severity": "error",
+                        "expected": "colour: one of blue, red",
+                    }
+                ],
+            },
+        ),
+        case(
             "validation-selftest-expects-validity",
             {"manifests": {"selftest/only.yaml": {"selftestDocument": True}}},
             {"outcome": "valid"},
@@ -135,6 +152,14 @@ def selftests() -> list[JsonObject]:
             "expression-selftest-expects-type-error",
             {"language": "selftest-language", "expression": "<<synthetic>>"},
             {"outcome": "type-error", "code": "PGZ101"},
+        ),
+        case(
+            "decide-selftest-ordered-exact",
+            {"manifests": {"selftest/only.yaml": {}}, "history": []},
+            {
+                "commands": [{"type": "selftest.do", "position": 2}, {"type": "selftest.finish"}],
+                "order": "ordered",
+            },
         ),
         case(
             "decide-selftest-unordered-subset",
@@ -490,18 +515,144 @@ def test_result_problems_find_totals_and_repeated_entries() -> None:
 # --- the self-tests --------------------------------------------------------------------------
 
 
-def test_every_selftest_passes_with_the_stub_and_fails_with_a_seeded_fault(spec: Path) -> None:
-    registry = runner.schema_registry(spec)
+def selftest_validator(spec: Path) -> Draft202012Validator:
     schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
-    validator = schemas.schema_validator(schema, registry)
+    return schemas.schema_validator(schema, runner.schema_registry(spec))
+
+
+def test_every_selftest_passes_with_the_stub_and_fails_with_each_seeded_fault(spec: Path) -> None:
+    validator = selftest_validator(spec)
     directory = spec / "conformance" / "selftest"
     stub = {t: runner.case_format(runner.stub_engine) for t in runner.CASE_TYPES}
-    wrong = {t: runner.case_format(runner.seeded_wrong_engine) for t in runner.CASE_TYPES}
     passed = runner.run_directory(directory, validator, stub)
-    failed = runner.run_directory(directory, validator, wrong)
     assert [e.outcome for e in passed] == ["pass"] * len(selftests())
-    assert [e.outcome for e in failed] == ["fail"] * len(selftests())
+    for path in sorted(directory.glob("*/*")):
+        selftest = runner.load_case(path, path.parent.name, validator)
+        seeds = runner.seeded_wrong_outputs(selftest)
+        assert seeds
+        for _, output in seeds:
+            entry = runner.run_case(path, path.parent.name, validator, runner_giving(output))
+            assert entry.outcome == "fail"
     assert runner.run_selftests(directory, validator) == len(selftests())
+
+
+def runner_giving(output: JsonObject) -> runner.Handler:
+    def handler(case: runner.Case) -> runner.Handled:
+        del case
+        return runner.Output(output)
+
+    return handler
+
+
+def seeds_of(spec: Path, case_id: str) -> dict[str, JsonObject]:
+    """Return the seeded wrong outputs of a self-test of ``selftests()``, by what is wrong."""
+    path = next((spec / "conformance" / "selftest").glob(f"*/{case_id}.yaml"))
+    selftest = runner.load_case(path, path.parent.name, selftest_validator(spec))
+    return dict(runner.seeded_wrong_outputs(selftest))
+
+
+def test_the_expected_member_is_seeded_on_its_own(spec: Path) -> None:
+    seeds = seeds_of(spec, "validation-selftest-expects-expected-member")
+    reported: JsonObject = {
+        "severity": "error",
+        "message": runner.STUB_MESSAGE,
+        "code": "PGZ003",
+        "pointer": "/selftestShape",
+        "expected": "colour: one of blue, red",
+    }
+    without = {name: item for name, item in reported.items() if name != "expected"}
+    assert seeds["diagnostic 0 without expected"] == {
+        "outcome": "invalid",
+        "diagnostics": [without],
+    }
+    assert seeds["diagnostic 0 with another expected"] == {
+        "outcome": "invalid",
+        "diagnostics": [{**reported, "expected": {"seeded": "colour: one of blue, red"}}],
+    }
+    assert sorted(seeds) == [
+        "diagnostic 0 not reported",
+        "diagnostic 0 with another code",
+        "diagnostic 0 with another expected",
+        "diagnostic 0 with another pointer",
+        "diagnostic 0 with another severity",
+        "diagnostic 0 without expected",
+    ]
+
+
+def test_each_stated_member_is_seeded(spec: Path) -> None:
+    assert sorted(seeds_of(spec, "validation-selftest-expects-diagnostics")) == [
+        "diagnostic 0 about another document",
+        "diagnostic 0 not reported",
+        "diagnostic 0 with another code",
+        "diagnostic 0 with another pointer",
+        "diagnostic 0 with another severity",
+        "diagnostic 1 about another document",
+        "diagnostic 1 not reported",
+        "diagnostic 1 with another code",
+        "diagnostic 1 with another pointer",
+    ]
+    assert sorted(seeds_of(spec, "expression-selftest-expects-value")) == [
+        "another type",
+        "another value",
+        "the other outcome",
+    ]
+    assert sorted(seeds_of(spec, "expression-selftest-expects-type-error")) == [
+        "another code",
+        "the other outcome",
+    ]
+    assert sorted(seeds_of(spec, "decide-selftest-ordered-exact")) == [
+        "a command not emitted",
+        "an extra command",
+        "command 0 of another type",
+        "command 0 with a member added",
+        "command 1 of another type",
+        "command 1 with a member added",
+        "the commands in reverse order",
+    ]
+    assert sorted(seeds_of(spec, "decide-selftest-unordered-subset")) == [
+        "a command not emitted",
+        "an extra command",
+        "command 0 of another type",
+        "command 1 of another type",
+    ]
+
+
+def ignoring(member: str) -> Callable[[JsonObject, JsonObject, list[str]], bool]:
+    """Return the matching of diagnostics with ``member`` of the expected diagnostic ignored."""
+    original = compare_module.matches
+
+    def matches(expected: JsonObject, reported: JsonObject, names: list[str]) -> bool:
+        if member in ("expected", "severity"):
+            expected = {name: item for name, item in expected.items() if name != member}
+        elif member in expected:
+            reported = {**reported, member: expected[member]}
+        return original(expected, reported, names)
+
+    return matches
+
+
+@pytest.mark.parametrize(
+    ("member", "selftest", "fault"),
+    [
+        ("expected", "validation-selftest-expects-expected-member", "without expected"),
+        ("severity", "validation-selftest-expects-diagnostics", "with another severity"),
+        ("source", "validation-selftest-expects-diagnostics", "about another document"),
+        ("code", "validation-selftest-expects-diagnostics", "with another code"),
+        ("pointer", "validation-selftest-expects-diagnostics", "with another pointer"),
+    ],
+)
+def test_a_comparison_that_ignores_a_member_is_caught_by_the_selftests(
+    spec: Path, monkeypatch: pytest.MonkeyPatch, member: str, selftest: str, fault: str
+) -> None:
+    validator = selftest_validator(spec)
+    directory = spec / "conformance" / "selftest"
+    assert runner.run_selftests(directory, validator) == len(selftests())
+    monkeypatch.setattr(compare_module, "matches", ignoring(member))
+    with pytest.raises(runner.RunnerError) as caught:
+        runner.run_selftests(directory, validator)
+    assert f"self-test {selftest} gives pass with a seeded wrong output (diagnostic 0 {fault})" in (
+        str(caught.value)
+    )
 
 
 def test_a_selftest_the_stub_fails_stops_the_run(spec: Path, tmp_path: Path) -> None:
@@ -525,22 +676,45 @@ def test_seeded_faults_of_each_shape() -> None:
     valid = runner.Case(
         "validation-x", "validation", {"manifests": {"a.yaml": {}}}, {"outcome": "valid"}
     )
-    assert runner.seeded_wrong_engine(valid) == {
-        "outcome": "valid",
-        "diagnostics": [
+    assert runner.seeded_wrong_outputs(valid) == [
+        (
+            "an error reported",
             {
-                "code": "PGZ999",
-                "pointer": "",
-                "severity": "error",
-                "message": runner.STUB_MESSAGE,
-                "source": "a.yaml",
-            }
-        ],
-    }
+                "outcome": "valid",
+                "diagnostics": [
+                    {
+                        "code": "PGZ999",
+                        "pointer": "",
+                        "severity": "error",
+                        "message": runner.STUB_MESSAGE,
+                        "source": "a.yaml",
+                    }
+                ],
+            },
+        )
+    ]
     error = runner.Case(
-        "expression-x", "expression", {}, {"outcome": "evaluation-error", "code": "PGZ201"}
+        "expression-x", "expression", {}, {"outcome": "evaluation-error", "code": "PGZ999"}
     )
-    assert runner.seeded_wrong_engine(error) == {"outcome": "type-error", "code": "PGZ201"}
+    assert runner.seeded_wrong_outputs(error) == [
+        ("the other outcome", {"outcome": "type-error", "code": "PGZ999"}),
+        ("another code", {"outcome": "evaluation-error", "code": "PGZ998"}),
+    ]
+    absent = runner.Case(
+        "expression-x", "expression", {}, {"outcome": "absent", "type": {"type": "null"}}
+    )
+    assert dict(runner.seeded_wrong_outputs(absent)) == {
+        "the other outcome": {"outcome": "evaluation-error", "code": "PGZ999"},
+        "another type": {"outcome": "absent", "type": {"type": "string"}},
+        "a value": {"outcome": "absent", "type": {"type": "null"}, "value": None},
+    }
+    same = runner.Case(
+        "decide-x",
+        "decide",
+        {},
+        {"commands": [{"type": "a"}, {"type": "a"}], "order": "ordered", "match": "subset"},
+    )
+    assert "the commands in reverse order" not in dict(runner.seeded_wrong_outputs(same))
 
 
 # --- writing and reading ---------------------------------------------------------------------

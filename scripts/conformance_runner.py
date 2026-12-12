@@ -16,8 +16,9 @@ case, is validated against ``conformance/result.schema.json`` before it is writt
 ``conformance/spec-release.txt``.
 
 Before the suite, the self-tests of the case format (``conformance/selftest/``) check the runner's
-own reading of the format: each passes when a stub engine returns what it expects and fails when
-the stub returns a seeded wrong output. They are never counted in the result.
+own reading of the format: each passes when a stub engine returns what it expects and fails with
+each seeded wrong output, each of which changes one thing that the self-test states. They are
+never counted in the result.
 
 The handlers are what the engine implements so far. Validation reads the files of a case that
 cites only the reading rules (``PGV001``-``PGV003``) and gives no context beyond its manifests and
@@ -379,25 +380,125 @@ def stub_engine(case: Case) -> JsonObject:
     return dict(expect)
 
 
-def seeded_wrong_engine(case: Case) -> JsonObject:
-    """Return the stub's output with one seeded fault that the case must catch."""
+type Seed = tuple[str, JsonObject]
+"""A seeded wrong output, with what is wrong in it."""
+
+
+def seeded_wrong_outputs(case: Case) -> list[Seed]:
+    """Return the stub's output with each seeded fault that the case must catch, one at a time.
+
+    Each fault changes exactly one thing that the case's expectation states, so that a comparison
+    that ignores that one thing passes it: for every expected diagnostic, its absence and each of
+    its stated members changed (``code``, ``pointer``, ``source``, ``severity``, ``expected``) or,
+    for ``expected``, left out; for an expression, the outcome, the code, the type and the value;
+    for a decision, a command added or not emitted, each command's type changed, a member added
+    under exact matching and the order reversed under ordered matching.
+    """
     output = stub_engine(case)
     if case.type == "validation":
-        diagnostics = _list(output.get("diagnostics"))
-        if diagnostics:
-            return {**output, "diagnostics": diagnostics[1:]}
-        names = manifest_names(case.given)
+        return _seeded_validation(case, output)
+    if case.type == "decide":
+        return _seeded_decide(case, output)
+    return _seeded_expression(case, output)
+
+
+def _seeded_validation(case: Case, output: JsonObject) -> list[Seed]:
+    diagnostics = [as_object(d, "a diagnostic") for d in _list(output.get("diagnostics"))]
+    names = manifest_names(case.given)
+    if not diagnostics:
         seeded: JsonObject = {
             "code": "PGZ999",
             "pointer": "",
             "severity": "error",
             "message": STUB_MESSAGE,
+            "source": names[0],
         }
-        return {**output, "diagnostics": [{**seeded, "source": names[0]}]}
-    if case.type == "decide":
-        return {"commands": [*_list(output.get("commands")), {"type": "seeded.extra"}]}
-    wrong = "type-error" if case.expect.get("outcome") == "evaluation-error" else "evaluation-error"
-    return {"outcome": wrong, "code": case.expect.get("code", "PGZ999")}
+        return [("an error reported", {**output, "diagnostics": [seeded]})]
+    expected = [
+        as_object(d, "an expected diagnostic") for d in _list(case.expect.get("diagnostics"))
+    ]
+    seeds: list[Seed] = []
+    for index, (reported, stated) in enumerate(zip(diagnostics, expected, strict=True)):
+        before, after = diagnostics[:index], diagnostics[index + 1 :]
+        changed: list[tuple[str, JsonObject]] = [
+            (
+                "with another code",
+                {**reported, "code": _other(reported.get("code"), "PGZ999", "PGZ998")},
+            ),
+            ("with another pointer", {**reported, "pointer": f"{reported.get('pointer')}/seeded"}),
+        ]
+        others = [name for name in names if name != stated.get("source")]
+        if "source" in stated and others:
+            changed.append(("about another document", {**reported, "source": others[0]}))
+        if "severity" in stated:
+            severity = _other(reported.get("severity"), "info", "warning")
+            changed.append(("with another severity", {**reported, "severity": severity}))
+        if "expected" in stated:
+            wrong: JsonObject = {"seeded": reported.get("expected")}
+            changed.append(("with another expected", {**reported, "expected": wrong}))
+            left_out = {name: item for name, item in reported.items() if name != "expected"}
+            changed.append(("without expected", left_out))
+        seeds.append(
+            _seed(f"diagnostic {index} not reported", output, "diagnostics", [*before, *after])
+        )
+        seeds += [
+            _seed(f"diagnostic {index} {what}", output, "diagnostics", [*before, item, *after])
+            for what, item in changed
+        ]
+    return seeds
+
+
+def _seeded_expression(case: Case, output: JsonObject) -> list[Seed]:
+    outcome = case.expect.get("outcome")
+    wrong = "type-error" if outcome == "evaluation-error" else "evaluation-error"
+    seeds: list[Seed] = [
+        ("the other outcome", {"outcome": wrong, "code": case.expect.get("code", "PGZ999")})
+    ]
+    if outcome in ("type-error", "evaluation-error"):
+        code = _other(output.get("code"), "PGZ999", "PGZ998")
+        seeds.append(("another code", {**output, "code": code}))
+    if "type" in output:
+        other: JsonObject = {"type": "null"}
+        if json_equal(output["type"], other):
+            other = {"type": "string"}
+        seeds.append(("another type", {**output, "type": other}))
+    if outcome == "value":
+        seeds.append(("another value", {**output, "value": {"seeded": output.get("value")}}))
+    if outcome == "absent":
+        seeds.append(("a value", {**output, "value": None}))
+    return seeds
+
+
+def _seeded_decide(case: Case, output: JsonObject) -> list[Seed]:
+    commands = [as_object(c, "a command") for c in _list(output.get("commands"))]
+    extra: JsonObject = {"type": "seeded.extra"}
+    seeds = [_seed("an extra command", {}, "commands", [*commands, extra])]
+    if commands:
+        seeds.append(_seed("a command not emitted", {}, "commands", commands[:-1]))
+    for index, command in enumerate(commands):
+        before, after = commands[:index], commands[index + 1 :]
+        retyped: JsonObject = {**command, "type": f"{command.get('type')}.seeded"}
+        what = f"command {index} of another type"
+        seeds.append(_seed(what, {}, "commands", [*before, retyped, *after]))
+        if case.expect.get("match", "exact") == "exact":
+            extended: JsonObject = {**command, "seeded": True}
+            what = f"command {index} with a member added"
+            seeds.append(_seed(what, {}, "commands", [*before, extended, *after]))
+    backwards = commands[::-1]
+    if case.expect.get("order") == "ordered" and not json_equal(backwards, commands):
+        seeds.append(_seed("the commands in reverse order", {}, "commands", backwards))
+    return seeds
+
+
+def _seed(what: str, output: JsonObject, member: str, items: Sequence[JsonValue]) -> Seed:
+    """Return the seed ``what``: ``output`` with the list ``items`` as its ``member``."""
+    listed: list[JsonValue] = [*items]
+    return what, {**output, member: listed}
+
+
+def _other(value: JsonValue, first: str, second: str) -> str:
+    """Return ``first``, or ``second`` when ``value`` is ``first``."""
+    return second if value == first else first
 
 
 # --- running ---------------------------------------------------------------------------------
@@ -482,28 +583,48 @@ def misplaced_files(directory: Path) -> list[str]:
 def run_selftests(
     directory: Path, validator: Draft202012Validator, diagnostic: DiagnosticCheck | None = None
 ) -> int:
-    """Check that every self-test passes with the stub engine and fails with a seeded fault.
+    """Check that every self-test passes with the stub engine and fails with every seeded fault.
 
-    Return how many self-tests there are; raise RunnerError naming every one that misbehaves.
+    Return how many self-tests there are; raise RunnerError naming every one that misbehaves, and
+    for a seeded fault, which one.
     """
     stub = {name: case_format(stub_engine) for name in CASE_TYPES}
-    wrong = {name: case_format(seeded_wrong_engine) for name in CASE_TYPES}
+    entries = run_directory(directory, validator, stub, diagnostic)
     problems = [
         f"self-test {e.id} gives {e.outcome} with the stub engine: {e.detail}"
-        for e in run_directory(directory, validator, stub, diagnostic)
+        for e in entries
         if e.outcome != "pass"
     ]
-    seeded = run_directory(directory, validator, wrong, diagnostic)
-    problems += [
-        f"self-test {e.id} gives {e.outcome} with a seeded wrong output"
-        for e in seeded
-        if e.outcome != "fail"
-    ]
-    if not seeded:
+    for path in sorted(p for p in directory.glob("*/*") if p.is_file()):
+        case_type = path.parent.name
+        if case_type not in CASE_TYPES:
+            continue  # an error entry of the stub's run already
+        try:
+            seeds = seeded_wrong_outputs(load_case(path, case_type, validator))
+        except CaseError:
+            continue  # likewise
+        for what, output in seeds:
+            entry = run_case(path, case_type, validator, _giving(output), diagnostic)
+            if entry.outcome != "fail":
+                problems.append(
+                    f"self-test {entry.id} gives {entry.outcome} with a seeded wrong output"
+                    f" ({what})"
+                )
+    if not entries:
         problems.append(f"no self-test under {directory}")
     if problems:
         raise RunnerError("; ".join(problems))
-    return len(seeded)
+    return len(entries)
+
+
+def _giving(output: JsonObject) -> Handler:
+    """Return a handler whose output is always ``output``."""
+
+    def handler(case: Case) -> Handled:
+        del case  # every case is given the same output
+        return Output(output)
+
+    return handler
 
 
 def totals(entries: list[Entry]) -> dict[str, int]:
@@ -577,7 +698,7 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
     case_validator = schema_validator(case_schema, registry)
     diagnostic = diagnostic_check(diagnostic_schema)
     selftests = run_selftests(conformance / "selftest", case_validator, diagnostic)
-    print(f"self-tests: {selftests} pass with the stub engine and fail with a seeded wrong output")
+    print(f"self-tests: {selftests} pass with the stub engine and fail with every seeded fault")
     cases = conformance / "cases"
     handlers = engine_handlers(valid_alone_manifests(cases, case_validator))
     entries = run_directory(cases, case_validator, handlers, diagnostic)
