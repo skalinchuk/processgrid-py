@@ -308,7 +308,7 @@ class Generator:
         else:
             kind = self.typed_kind(schema, place)
             allowed = KEYWORDS[kind]
-        outside: set[str] = set() if kind == "literal" else keywords - allowed
+        outside = keywords - allowed
         if outside:
             raise OutsideProfileError(
                 f"{place}: {', '.join(sorted(outside))} is outside the type profile here"
