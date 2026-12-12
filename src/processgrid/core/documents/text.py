@@ -20,7 +20,7 @@ def decode(data: bytes) -> str:
     for mark, encoding in _MARKS:
         if data.startswith(mark):
             return data[len(mark) :].decode(encoding)
-    return data.decode("utf-8")
+    return data.decode("utf-8")  # pragma: no mutate - codec names are case-insensitive
 
 
 def lone_surrogate(text: str) -> int | None:

@@ -86,7 +86,8 @@ class _Converter:
     def __init__(self, source: str | None) -> None:
         self.source = source
         self.diagnostics: list[Diagnostic] = []
-        self.depth = 0
+        # Any start at most 1 gives the same verdicts: a collection makes it at least 1.
+        self.depth = 0  # pragma: no mutate
         """The deepest nesting of collections met so far."""
 
     def refuse(self, code: str, pointer: str, message: str) -> None:
@@ -115,6 +116,10 @@ class _Converter:
             return value
         # A collection: ``depth`` collections enclose it.
         self.depth = max(self.depth, depth + 1)
+        # Too deep: the document is refused, so what is inside is not converted; stopping one
+        # level later ("> MAX_DEPTH") refuses it all the same.
+        if depth >= MAX_DEPTH:  # pragma: no mutate
+            return None
         children: list[tuple[_Raw, str, int, _Put]] = []
         if isinstance(value, _Object):
             members: JsonObject = {}
@@ -122,7 +127,8 @@ class _Converter:
                 if key in members:
                     self.refuse(DUPLICATE_KEY, pointer, f"The key '{key}' appears more than once.")
                     continue
-                members[key] = None
+                # A placeholder that keeps the order of the members; the value replaces it.
+                members[key] = None  # pragma: no mutate
                 children.append(
                     (member, child(pointer, key), depth + 1, _into_object(members, key))
                 )
@@ -173,9 +179,9 @@ def read_json(data: bytes, *, source: str | None = None) -> Reading:
 
 
 def _has_lone_surrogate(value: JsonValue) -> bool:
+    # The list grows while it is walked: each collection adds its items after it.
     work: list[JsonValue] = [value]
-    while work:
-        item = work.pop()
+    for item in work:
         if isinstance(item, str):
             if lone_surrogate(item) is not None:
                 return True

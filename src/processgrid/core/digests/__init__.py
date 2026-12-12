@@ -66,8 +66,8 @@ def manifest_digest(
 
 
 def _check_path(path: str) -> None:
-    segments = path.split("/")
-    if not path or path.startswith("/") or "\\" in path or "" in segments:
+    # An empty path, a leading or trailing "/" and "//" each make an empty segment.
+    if "\\" in path or "" in path.split("/"):
         raise ValueError(f"not a relative path with '/' between non-empty segments: {path!r}")
 
 

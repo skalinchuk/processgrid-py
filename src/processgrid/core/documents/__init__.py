@@ -29,9 +29,9 @@ def read_document(data: bytes, syntax: Syntax = "yaml", *, source: str | None = 
 
     JSON is a subset of YAML 1.2, so ``yaml`` reads a JSON document too; ``json`` reads only JSON.
     """
-    if syntax == "json":
-        return read_json(data, source=source)
-    return read_yaml(data, source=source)
+    if syntax == "yaml":
+        return read_yaml(data, source=source)
+    return read_json(data, source=source)
 
 
 __all__ = [

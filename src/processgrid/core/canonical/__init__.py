@@ -60,25 +60,22 @@ def number_text(value: float) -> str:
         raise ValueError(f"{value} has no text in JSON")
     if value == 0:
         return "0"
-    if value < 0:
+    if value < 0:  # pragma: no mutate - zero has returned already, so "<=" is the same
         return "-" + number_text(-value)
-    mantissa, _, exponent = repr(value).partition("e")
-    whole, _, fraction = mantissa.partition(".")
-    digits = (whole + fraction).lstrip("0")
-    # value = 0.<digits> * 10**point
-    point = len(whole) + int(exponent or "0") - (len(whole + fraction) - len(digits))
-    digits = digits.rstrip("0")
+    # The shortest digits that read back as the value, without leading or trailing zeros.
+    _, digit_tuple, exponent = Decimal(repr(value)).normalize().as_tuple()
+    digits = "".join(map(str, digit_tuple))
     count = len(digits)
-    if count <= point <= _PLAIN_LIMIT:
+    # value = 0.<digits> * 10**point; the exponent of a finite value is an int.
+    point = count + int(exponent)
+    if point > _PLAIN_LIMIT or point <= _SMALL_LIMIT:
+        head = digits[0] + ("." + digits[1:] if count > 1 else "")
+        return f"{head}e{point - 1:+d}"
+    if point >= count:
         return digits + "0" * (point - count)
-    if 0 < point <= _PLAIN_LIMIT:
+    if point > 0:
         return digits[:point] + "." + digits[point:]
-    if _SMALL_LIMIT < point <= 0:
-        return "0." + "0" * -point + digits
-    shown = point - 1
-    sign = "+" if shown >= 0 else "-"
-    head = digits[0] + ("." + digits[1:] if count > 1 else "")
-    return f"{head}e{sign}{abs(shown)}"
+    return "0." + "0" * -point + digits
 
 
 def exact_number_text(value: int | Decimal) -> str | None:
@@ -119,7 +116,9 @@ def _name_order(name: object) -> bytes:
     if not isinstance(name, str):
         raise TypeError(f"not JSON data: a member name is a {type(name).__name__}")
     # Big-endian code units compare as byte strings in the order of the code units.
-    return name.encode("utf-16-be", "surrogatepass")
+    # A lone surrogate raises UnicodeEncodeError, a ValueError: it is no JSON data.
+    codec = "utf-16-be"  # pragma: no mutate - codec names are case-insensitive
+    return name.encode(codec)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +167,7 @@ def canonical(value: JsonValue, *, source: str | None = None) -> Canonical | Not
             out.append(_literal(node, pointer))
     if diagnostics:
         return NotCanonical(tuple(diagnostics))
-    return Canonical("".join(out).encode("utf-8"))
+    return Canonical("".join(out).encode("utf-8"))  # pragma: no mutate - case-insensitive codec
 
 
 def _literal(node: object, pointer: str) -> str:
