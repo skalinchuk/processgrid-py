@@ -6,7 +6,9 @@ keywords = ["processgrid", "workflow", "process automation", "agents", "conforma
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pyyaml>=6.0.2",
+]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Developers",
@@ -31,6 +33,7 @@ dev = [
     "pytest-benchmark>=5.3",
     "pytest-cov>=7.1",
     "ruff>=0.17",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [build-system]
