@@ -1,0 +1,667 @@
+"""Schema validation and the reduction of its failures to one diagnostic per mistake."""
+
+from collections.abc import Callable
+from decimal import Decimal
+
+import pytest
+
+from processgrid import _spec
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.diagnostics import ABSENT, Diagnostic, Fix, Replacement
+from processgrid.core.schema.reduction import (
+    DiagnosticTable,
+    _fixed_values,  # pyright: ignore[reportPrivateUsage] - narrowing no union of the spec needs
+    _included,  # pyright: ignore[reportPrivateUsage] - a cycle the validator never lets through
+    as_array,
+    as_object,
+)
+from processgrid.core.schema.validation import (
+    ENVELOPE,
+    INDEX,
+    TABLE,
+    TOO_DEEP,
+    SchemaSet,
+    is_integral,
+    is_multiple,
+    validate_manifest,
+)
+
+FILES: dict[str, JsonValue] = {path: _spec.read(path) for path in _spec.files()}
+SPEC = SchemaSet(FILES)
+TEST_ID = "https://example.test/t/test.schema.json"
+TEST_PATH = "t/test.schema.json"
+
+
+def with_schema(schema: JsonObject, **more: JsonValue) -> SchemaSet:
+    """Return the specification's schemas with ``schema`` beside them at ``TEST_PATH``."""
+    extra = {f"t/{name}.schema.json": value for name, value in more.items()}
+    return SchemaSet({**FILES, TEST_PATH: {"$id": TEST_ID, **schema}, **extra})
+
+
+def pairs(diagnostics: tuple[Diagnostic, ...]) -> list[tuple[str, str]]:
+    return [(d.code, d.pointer) for d in diagnostics]
+
+
+Check = Callable[[JsonValue], list[tuple[str, str]]]
+
+
+def checker(schema: JsonObject, **more: JsonValue) -> Check:
+    schemas = with_schema(schema, **more)
+    return lambda value: pairs(schemas.validate(value, TEST_PATH))
+
+
+# --- Exact numbers ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("number", "integral"),
+    [
+        (0, True),
+        (-3, True),
+        (Decimal("1.0"), True),
+        (Decimal("1E+2"), True),
+        (Decimal("100E-2"), True),
+        (Decimal("1.5"), False),
+        (Decimal("0.1"), False),
+        (Decimal("1E-400"), False),
+        (Decimal("1E+400000"), True),
+        (Decimal("10.00"), True),
+        (Decimal("10.01"), False),
+        (Decimal("0E-5"), True),
+    ],
+)
+def test_a_number_is_integral_however_it_is_written(number: int | Decimal, integral: bool) -> None:
+    assert is_integral(number) is integral
+
+
+@pytest.mark.parametrize(
+    ("number", "step", "multiple"),
+    [
+        (Decimal("0.3"), Decimal("0.1"), True),
+        (Decimal("0.35"), Decimal("0.1"), False),
+        (10, 5, True),
+        (10, 3, False),
+        (0, 7, True),
+        (Decimal("0"), Decimal("0.3"), True),
+        (Decimal("1E+400"), 3, False),
+        (Decimal("1E+400"), 5, True),
+        (Decimal("1E+400"), Decimal("0.001"), True),
+        (Decimal("1E-400"), Decimal("1E-401"), True),
+        (Decimal("1E-400"), 1, False),
+        (Decimal("12.5"), Decimal("2.5"), True),
+        (Decimal("12.5"), 5, False),
+        (25, Decimal("0.5"), True),
+        (Decimal("7.5"), Decimal("0.75"), True),
+        (Decimal("0.05"), Decimal("0.1"), False),
+        (-6, 3, True),
+        (Decimal("1E+1"), 4, False),
+        (Decimal("1.00"), 1, True),
+        (Decimal("1.20"), 1, False),
+        (Decimal("1.01"), 1, False),
+    ],
+)
+def test_multiples_are_decided_exactly(
+    number: int | Decimal, step: int | Decimal, multiple: bool
+) -> None:
+    assert is_multiple(number, step) is multiple
+
+
+def test_numbers_are_validated_exactly() -> None:
+    check = checker({"type": "integer", "minimum": 0, "multipleOf": Decimal("0.1")})
+    assert check(Decimal("1.0")) == []
+    assert check(Decimal("1E+2")) == []
+    assert check(Decimal("1.5")) == [("PGS002", "")]
+    assert check(True) == [("PGS002", "")]
+    assert check(-1) == [("PGS016", "")]
+    decimal = checker({"type": "number", "multipleOf": Decimal("0.1")})
+    assert decimal(Decimal("0.3")) == []
+    assert decimal(Decimal("0.35")) == [("PGS017", "")]
+    assert decimal(Decimal("1E+400")) == []
+    loose = checker({"multipleOf": Decimal("0.1")})
+    assert loose("text") == []
+    assert checker({"multipleOf": 0})(1) == []
+    big = checker({"type": "number", "maximum": 9007199254740992})
+    assert big(Decimal("9007199254740993.0")) == [("PGS016", "")]
+    assert big(Decimal("9007199254740992.0")) == []
+
+
+def test_a_pattern_has_the_profile_meaning() -> None:
+    check = checker({"type": "string", "pattern": "^\\d+$"})
+    assert check("123") == []
+    assert check("123\n") == [("PGS014", "")]
+    assert check("١٢٣") == [("PGS014", "")]
+    assert check(7) == [("PGS002", "")]
+    search = checker({"pattern": "[0-9]"})
+    assert search("a1b") == []
+    assert search(5) == []
+
+
+# --- The reduction ------------------------------------------------------------------------------
+
+
+def test_each_member_that_is_not_allowed_is_reported_where_it_is() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "patternProperties": {"^x-": {}},
+            "additionalProperties": False,
+        }
+    )
+    assert check({"a": "", "x-note": 1, "b": 1, "c/d": 2}) == [
+        ("PGS005", "/b"),
+        ("PGS005", "/c~1d"),
+    ]
+
+
+def test_two_missing_properties_of_one_object_are_one_diagnostic() -> None:
+    check = checker({"type": "object", "required": ["a", "b"]})
+    diagnostics = with_schema({"type": "object", "required": ["a", "b"]}).validate({}, TEST_PATH)
+    assert check({}) == [("PGS001", "")]
+    assert diagnostics[0].message.startswith("Required property is missing: ")
+    assert diagnostics[0].severity == "error"
+    assert diagnostics[0].expected is ABSENT
+
+
+def test_a_false_schema_is_reported_at_the_value_it_forbids() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {"a": False, "list": {"type": "array", "prefixItems": [{}, False]}},
+            "dependentSchemas": {"b": False},
+        }
+    )
+    assert check({"a": 1}) == [("PGS099", "/a")]
+    assert check({"b": 1}) == [("PGS099", "")]
+    assert check({"list": [1, 2]}) == [("PGS099", "/list/1")]
+    assert check({"list": [1]}) == []
+
+
+def test_the_closing_keywords_report_the_container() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {"t": {"type": "array", "prefixItems": [{}], "items": False}},
+            "unevaluatedProperties": False,
+        }
+    )
+    assert check({"t": [1, 2]}) == [("PGS009", "/t")]
+    assert check({"t": [], "z": 1}) == [("PGS005", "")]
+
+
+def test_a_failure_under_property_names_is_reported_at_the_object() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z]+$", "maxLength": 5},
+            "properties": {
+                "propertyNames": {"type": "string"},
+                "inner": {"propertyNames": False},
+            },
+        }
+    )
+    assert check({"Ab": 1}) == [("PGS006", "")]
+    assert check({"abcdef": 1}) == [("PGS006", "")]
+    assert check({"inner": {"x": 1}}) == [("PGS006", "/inner")]
+    # A property called propertyNames is a name, not the keyword.
+    assert check({"propertyNames": 1}) == [("PGS006", ""), ("PGS002", "/propertyNames")]
+
+
+def test_every_other_keyword_has_its_own_code() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {
+                "e": {"enum": ["a"]},
+                "c": {"const": 1},
+                "n": {"type": "array", "minItems": 1, "uniqueItems": True},
+                "s": {"type": "string", "minLength": 2},
+                "x": {"not": {"type": "string"}},
+                "d": {"$dynamicRef": "#nowhere"},
+                "m": {"minProperties": 1},
+            },
+            "dependentRequired": {"e": ["c"]},
+        }
+    )
+    assert check({"e": "b"}) == [("PGS008", ""), ("PGS003", "/e")]
+    assert check({"c": Decimal("1.0")}) == []
+    assert check({"c": True}) == [("PGS004", "/c")]
+    assert check({"n": []}) == [("PGS010", "/n")]
+    assert check({"n": [1, Decimal("1.0")]}) == [("PGS011", "/n")]
+    assert check({"s": "a"}) == [("PGS013", "/s")]
+    assert check({"x": "a"}) == [("PGS020", "/x")]
+    assert check({"m": {}}) == [("PGS007", "/m")]
+
+
+def test_a_reference_into_another_schema_is_followed() -> None:
+    check = checker(
+        {"type": "object", "properties": {"v": {"$ref": "other.schema.json#/$defs/V"}}},
+        other={
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.test/t/other.schema.json",
+            "$defs": {"V": {"type": "integer"}},
+        },
+    )
+    assert check({"v": 1}) == []
+    assert check({"v": Decimal("1.0")}) == []
+    # A root that names its dialect is read with exact numbers too.
+    root = checker(
+        {"$ref": "whole.schema.json"},
+        whole={
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.test/t/whole.schema.json",
+            "type": "integer",
+        },
+    )
+    assert root(Decimal("1.0")) == []
+    assert root(Decimal("1.5")) == [("PGS002", "")]
+    assert check({"v": "1"}) == [("PGS002", "/v")]
+
+
+# --- Unions -------------------------------------------------------------------------------------
+
+
+def shape(kind: str, **properties: JsonValue) -> JsonObject:
+    return {
+        "type": "object",
+        "properties": {"kind": {"const": kind}, **properties},
+        "required": ["kind"],
+        "additionalProperties": False,
+    }
+
+
+UNION: JsonObject = {
+    "anyOf": [shape("circle", radius={"type": "number"}), {"$ref": "#/$defs/Square"}],
+    "$defs": {"Square": shape("square", side={"type": "number"})},
+}
+TYPED: JsonObject = {"anyOf": [{"type": "string", "minLength": 2}, shape("circle")]}
+
+
+def test_a_branch_selected_by_its_discriminator_reports_its_own_failures() -> None:
+    check = checker(UNION)
+    assert check({"kind": "circle", "radius": "big"}) == [("PGS002", "/radius")]
+    assert check({"kind": "square", "side": 1, "extra": 1}) == [("PGS005", "/extra")]
+    assert check({"kind": "circle", "radius": 1}) == []
+
+
+def test_a_branch_selected_by_type_reports_its_own_failures() -> None:
+    check = checker(TYPED)
+    assert check("a") == [("PGS013", "")]
+    assert check({"kind": "circle", "x": 1}) == [("PGS005", "/x")]
+
+
+def test_a_value_no_branch_admits_by_type_is_the_union() -> None:
+    assert checker(TYPED)(7) == [("PGS019", "")]
+    assert checker(UNION)(7) == [("PGS019", "")]
+
+
+def test_a_discriminator_is_one_of_every_branch() -> None:
+    # The string branch fixes no kind, so kind selects no branch: two object branches remain.
+    schema: JsonObject = {"anyOf": [shape("a"), shape("b"), {"type": "string"}]}
+    (diagnostic,) = with_schema(schema).validate({"kind": "a", "x": 1}, TEST_PATH)
+    assert (diagnostic.code, diagnostic.pointer) == ("PGS019", "")
+    assert diagnostic.expected == "kind: one of a, b"
+
+
+def test_an_unmatched_discriminator_names_it_in_expected() -> None:
+    (diagnostic,) = with_schema(UNION).validate({"kind": "triangle"}, TEST_PATH)
+    assert (diagnostic.code, diagnostic.pointer) == ("PGS019", "")
+    assert diagnostic.expected == "kind: one of circle, square"
+    assert "'kind' is 'triangle', but must be one of circle, square" in diagnostic.message
+    assert diagnostic.fix is None
+
+
+def test_a_missing_discriminator_written_under_another_name_is_named_with_a_fix() -> None:
+    (diagnostic,) = with_schema(UNION).validate(
+        {"type": "square", "form": "circle", "side": 1}, TEST_PATH
+    )
+    assert diagnostic.expected == "kind: one of circle, square"
+    assert "the discriminator 'kind' is missing" in diagnostic.message
+    assert "'form' is not the discriminator, 'kind' is" in diagnostic.message
+    assert diagnostic.fix == Fix(
+        "Write 'form' as 'kind': the union is told apart by 'kind'.",
+        Replacement("", {"type": "square", "kind": "circle", "side": 1}),
+    )
+
+
+def test_a_member_with_the_value_beside_a_wrong_discriminator_gets_no_replacement() -> None:
+    (diagnostic,) = with_schema(UNION).validate({"kind": "cone", "shape": "square"}, TEST_PATH)
+    assert diagnostic.fix is not None
+    assert diagnostic.fix.replacement is None
+    assert diagnostic.expected == "kind: one of circle, square"
+
+
+def test_a_member_that_is_a_container_is_never_the_discriminator() -> None:
+    (diagnostic,) = with_schema(UNION).validate({"form": ["square"]}, TEST_PATH)
+    assert diagnostic.fix is None
+
+
+def test_values_of_a_discriminator_that_are_not_strings_are_written_as_json() -> None:
+    schema: JsonObject = {
+        "anyOf": [
+            {**shape("x"), "properties": {"kind": {"enum": [2, Decimal("1.5")]}}},
+            {**shape("y"), "properties": {"kind": {"const": None}}},
+            {**shape("z"), "properties": {"kind": {"const": True}}},
+            {**shape("w"), "properties": {"kind": {"const": "10"}}},
+            {**shape("v"), "properties": {"kind": {"const": Decimal("1E+400")}}},
+            {**shape("u"), "properties": {"kind": {"const": [1]}}},
+            {**shape("t"), "properties": {"kind": {"const": False}}},
+        ]
+    }
+    (diagnostic,) = with_schema(schema).validate({"kind": "a"}, TEST_PATH)
+    assert diagnostic.expected == "kind: one of 1.5, 10, 1E+400, 2, [1], false, null, true"
+
+
+def test_a_discriminator_is_read_through_references_and_all_of() -> None:
+    schema: JsonObject = {
+        "anyOf": [
+            {"allOf": [{"$ref": "#/$defs/Tagged"}, {"properties": {"kind": {"enum": ["a", "b"]}}}]},
+            {"allOf": [{"$ref": "#/$defs/Tagged"}, {"properties": {"kind": {"const": "c"}}}]},
+        ],
+        "$defs": {
+            "Tagged": {
+                "type": "object",
+                "required": ["kind"],
+                "properties": {"kind": {"$ref": "#/$defs/Kind"}, "n": {"type": "integer"}},
+            },
+            "Kind": {"enum": ["a", "c", "d"]},
+        },
+    }
+    check = checker(schema)
+    assert check({"kind": "a", "n": "x"}) == [("PGS002", "/n")]
+    (diagnostic,) = with_schema(schema).validate({"kind": "b"}, TEST_PATH)
+    assert diagnostic.expected == "kind: one of a, c"
+
+
+def test_a_property_two_branches_allow_one_value_of_is_no_discriminator() -> None:
+    schema: JsonObject = {"anyOf": [shape("a"), shape("a", b={"type": "string"})]}
+    (diagnostic,) = with_schema(schema).validate({"kind": "z"}, TEST_PATH)
+    assert diagnostic.expected is ABSENT
+    assert checker(schema)({"kind": "a", "b": 1}) == [("PGS019", "")]
+
+
+def test_a_union_without_a_discriminator_is_reported_at_the_value() -> None:
+    schema: JsonObject = {
+        "anyOf": [
+            {"type": "object", "required": ["a"]},
+            {"type": "object", "required": ["b"]},
+        ]
+    }
+    (diagnostic,) = with_schema(schema).validate({}, TEST_PATH)
+    assert (diagnostic.code, diagnostic.pointer) == ("PGS019", "")
+    assert diagnostic.expected is ABSENT
+
+
+def test_a_discriminator_is_named_only_among_the_branches_that_admit_objects() -> None:
+    schema: JsonObject = {"anyOf": [shape("a"), {"type": "string"}]}
+    (diagnostic,) = with_schema(schema).validate({"kind": "b"}, TEST_PATH)
+    assert diagnostic.code == "PGS004"
+    assert diagnostic.pointer == "/kind"
+
+
+def test_one_of_is_reduced_like_any_of_but_names_no_discriminator() -> None:
+    schema: JsonObject = {"oneOf": [shape("a"), shape("b")]}
+    check = checker(schema)
+    (diagnostic,) = with_schema(schema).validate({"kind": "c"}, TEST_PATH)
+    assert (diagnostic.code, diagnostic.pointer) == ("PGS018", "")
+    assert diagnostic.expected is ABSENT
+    assert check({"kind": "a", "x": 1}) == [("PGS005", "/x")]
+    assert check("text") == [("PGS018", "")]
+
+
+def test_a_one_of_with_two_matching_branches_is_reported_at_the_value() -> None:
+    check = checker({"oneOf": [{"type": "integer"}, {"minimum": 0}]})
+    assert check(1) == [("PGS018", "")]
+    assert check(-1) == []
+
+
+def test_a_union_in_a_nested_value_is_reported_there() -> None:
+    check = checker({"type": "object", "properties": {"s": UNION}, "$defs": UNION["$defs"]})
+    assert check({"s": {"kind": "circle", "radius": True}}) == [("PGS002", "/s/radius")]
+    assert check({"s": {}}) == [("PGS019", "/s")]
+
+
+# --- Manifests ----------------------------------------------------------------------------------
+
+
+SKILL: JsonObject = {
+    "apiVersion": "processgrid/v1alpha1",
+    "kind": "Skill",
+    "metadata": {"name": "measure-ph", "version": "1.0.0"},
+    "spec": {
+        "description": "Asks the laboratory model to measure ph.",
+        "input": {"type": "object", "additionalProperties": False},
+        "output": {"type": "object", "additionalProperties": False},
+        "effects": ["model.invoke"],
+        "connections": {"analyser": "model-provider"},
+        "implementation": {
+            "kind": "prompt",
+            "model": {"connection": "analyser"},
+            "template": "Measure ph.",
+        },
+    },
+}
+
+
+def with_spec(name: str, value: JsonValue) -> JsonObject:
+    """Return the skill with the member ``name`` of its spec set to ``value``."""
+    spec = SKILL["spec"]
+    assert isinstance(spec, dict)
+    return {**SKILL, "spec": {**spec, name: value}}
+
+
+def test_a_manifest_is_validated_against_the_schema_of_its_kind() -> None:
+    assert validate_manifest(SKILL, schemas=SPEC) == ()
+    assert SPEC.schema_of(SKILL) == "schemas/skill.schema.json"
+    wrong = with_spec("unknown", 1)
+    diagnostics = validate_manifest(wrong, schemas=SPEC, source="skills/measure-ph.yaml")
+    assert pairs(diagnostics) == [("PGS005", "/spec/unknown")]
+    assert diagnostics[0].source == "skills/measure-ph.yaml"
+
+
+def test_every_kind_of_the_envelope_has_its_schema() -> None:
+    assert SPEC.kinds["EvalSuite"] == "schemas/eval-suite.schema.json"
+    assert SPEC.kinds["Process"] == "schemas/process.schema.json"
+    assert len(SPEC.kinds) == 9
+
+
+@pytest.mark.parametrize(
+    "document",
+    [[], "Skill", None, {"kind": "Robot"}, {"kind": 7}, {}],
+)
+def test_a_document_of_no_kind_is_validated_against_the_envelope(document: JsonValue) -> None:
+    assert SPEC.schema_of(document) == ENVELOPE
+    assert validate_manifest(document, schemas=SPEC)
+
+
+def test_a_document_nested_too_deeply_is_reported_not_raised() -> None:
+    deep: JsonValue = {"type": "string"}
+    for _ in range(400):
+        deep = {"type": "array", "items": deep}
+    manifest = with_spec("input", deep)
+    diagnostics = validate_manifest(manifest, schemas=SPEC)
+    assert pairs(diagnostics) == [("PGS099", "")]
+    assert TOO_DEEP in diagnostics[0].message
+
+
+# --- The data the schemas come from -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("missing", [TABLE, INDEX, ENVELOPE])
+def test_a_missing_file_is_refused(missing: str) -> None:
+    with pytest.raises(ValueError, match=missing):
+        SchemaSet({path: value for path, value in FILES.items() if path != missing})
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        ("t/x.schema.json", [], "not an object with an \\$id"),
+        ("t/x.schema.json", {"type": "string"}, "not an object with an \\$id"),
+        (INDEX, [], "malformed"),
+        (INDEX, {"skill": "nowhere.json"}, "no schema of the kind Skill"),
+        (ENVELOPE, {"$id": "https://example.test/e"}, "malformed"),
+    ],
+)
+def test_malformed_schemas_are_refused(path: str, value: JsonValue, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        SchemaSet({**FILES, path: value})
+
+
+def test_the_message_of_a_malformed_index_is_whole() -> None:
+    with pytest.raises(ValueError, match=r"^the index or the kinds of the envelope are malformed$"):
+        SchemaSet({**FILES, INDEX: []})
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ([], "not an object"),
+        ({"keywords": {}}, "no keywords or no codes"),
+        ({"keywords": [], "codes": {}}, "no keywords or no codes"),
+        ({"keywords": {}, "codes": {"PGS001": {}}}, "PGS001 of the table has no title"),
+        ({"keywords": {}, "codes": {"PGS001": 1}}, "PGS001 of the table has no title"),
+        ({"keywords": {"type": 1}, "codes": {}}, "names a code"),
+        ({"keywords": {"type": "PGS002"}, "codes": {}}, "names a code"),
+        ({"keywords": {}, "codes": {"PGS001": {"title": "t"}}}, "fallback"),
+        ({"keywords": {}, "codes": {}, "fallback": "PGS099"}, "fallback"),
+    ],
+)
+def test_a_malformed_table_is_refused(table: JsonValue, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        DiagnosticTable.of(table)
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ([], "the table of schema diagnostics is not an object"),
+        ({"keywords": {}}, "the table of schema diagnostics has no keywords or no codes"),
+        (
+            {"keywords": {"type": 1}, "codes": {}},
+            "a keyword of the table names a code that it does not define",
+        ),
+        (
+            {"keywords": {}, "codes": {}, "fallback": "PGS099"},
+            "the fallback of the table is not a code that it defines",
+        ),
+    ],
+)
+def test_the_message_of_a_malformed_table_is_whole(table: JsonValue, message: str) -> None:
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        DiagnosticTable.of(table)
+
+
+def test_the_table_gives_the_code_of_a_keyword_and_the_fallback() -> None:
+    table = DiagnosticTable.of(FILES[TABLE])
+    assert table.code_for("required") == "PGS001"
+    assert table.code_for("unknownKeyword") == "PGS099"
+    assert table.fallback == "PGS099"
+    assert table.titles["PGS019"] == "Value does not match any of the alternatives"
+
+
+def test_an_object_the_validator_reports_is_an_object() -> None:
+    assert as_object({"a": 1}) == {"a": 1}
+    with pytest.raises(TypeError, match=r"^the validator reported an object where it had none$"):
+        as_object([])
+    assert as_array([1]) == [1]
+    with pytest.raises(TypeError, match=r"^the validator reported an array where it had none$"):
+        as_array({})
+
+
+def test_data_inside_a_schema_is_not_read_as_schemas() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {
+                "e": {"enum": [False, {"a": False}]},
+                "c": {"const": {"properties": False, "items": [False]}},
+            },
+        }
+    )
+    assert check({"e": False, "c": {"properties": False, "items": [False]}}) == []
+    assert check({"e": {"a": False}}) == []
+    assert check({"e": True}) == [("PGS003", "/e")]
+
+
+def test_a_manifest_whose_kind_is_not_a_name_has_the_envelope_as_its_schema() -> None:
+    assert SPEC.schema_of({"kind": ["Skill"]}) == ENVELOPE
+    assert SPEC.schema_of({"kind": 1}) == ENVELOPE
+    assert SPEC.schema_of([]) == ENVELOPE
+
+
+def detail(schema: JsonObject, value: JsonValue) -> list[str]:
+    """Return the messages of the diagnostics of ``value``, each without the title of its code."""
+    return [d.message.split(": ", 1)[1] for d in with_schema(schema).validate(value, TEST_PATH)]
+
+
+def test_each_message_tells_what_is_wrong() -> None:
+    assert detail({"multipleOf": Decimal("0.5")}, Decimal("0.7")) == [
+        "0.7 is not a multiple of 0.5"
+    ]
+    assert detail({"pattern": "^a"}, "b") == ["'b' does not match '^a'"]
+    assert detail({"properties": {"a": False}}, {"a": 1}) == ["no value is allowed here"]
+    assert detail({"additionalProperties": False}, {"b": 1, "a": 2}) == ["'a'", "'b'"]
+    assert detail({"type": "string"}, 1) == ["1 is not of type 'string'"]
+
+
+def test_a_false_schema_in_a_list_or_a_map_of_schemas_is_marked() -> None:
+    check = checker({"allOf": [{"properties": {"a": False}}], "$defs": {"F": False}})
+    assert check({"a": 1}) == [("PGS099", "/a")]
+    assert checker({"allOf": [False]})(1) == [("PGS099", "")]
+
+
+def test_a_failure_under_property_names_inside_items_is_reported_at_the_object() -> None:
+    check = checker(
+        {"type": "array", "items": {"type": "object", "propertyNames": {"maxLength": 1}}}
+    )
+    assert check([{"ab": 1}]) == [("PGS006", "/0")]
+    assert checker({"propertyNames": {"maxLength": 1}})({"ab": 1}) == [("PGS006", "")]
+
+
+def test_a_union_whose_admitting_branches_are_ruled_out_names_no_discriminator() -> None:
+    schema: JsonObject = {
+        "anyOf": [
+            shape("a"),
+            {"type": "array", "properties": {"kind": {"const": "b"}}, "required": ["kind"]},
+        ]
+    }
+    (diagnostic,) = with_schema(schema).validate({"kind": "c"}, TEST_PATH)
+    assert diagnostic.expected is ABSENT
+    none_admit = with_schema({"anyOf": [{"type": "string"}, {"type": "number"}]})
+    (diagnostic,) = none_admit.validate({}, TEST_PATH)
+    assert diagnostic.expected is ABSENT
+
+
+def test_an_array_or_object_is_never_taken_for_a_misnamed_discriminator() -> None:
+    schema: JsonObject = {
+        "anyOf": [
+            {**shape("x"), "properties": {"kind": {"const": [1]}}},
+            {**shape("y"), "properties": {"kind": {"const": [2]}}},
+        ]
+    }
+    (diagnostic,) = with_schema(schema).validate({"tag": [1]}, TEST_PATH)
+    assert diagnostic.fix is None
+
+
+def test_additional_properties_without_declared_properties() -> None:
+    check = checker({"additionalProperties": False})
+    assert check({"a": 1}) == [("PGS005", "/a")]
+
+
+def test_the_values_left_to_a_property_are_narrowed_by_each_part() -> None:
+    def nowhere(_schema: JsonObject) -> JsonValue | None:
+        return None
+
+    assert _fixed_values({"enum": ["a", "b"], "const": "a"}, nowhere) == ["a"]
+    assert _fixed_values({"const": "a", "enum": ["a", "b"]}, nowhere) == ["a"]
+    assert _fixed_values({"enum": ["a"], "allOf": [{"const": "x"}]}, nowhere) == []
+    assert _fixed_values({"type": "string"}, nowhere) is None
+
+
+def test_a_cycle_of_inclusions_ends() -> None:
+    cycle: JsonObject = {"$ref": "#"}
+    member: JsonObject = {"allOf": [cycle]}
+    assert list(_included(cycle, lambda _schema: cycle)) == [cycle]
+    assert list(_included(member, lambda _schema: None)) == [member, cycle]
+    assert list(_included(member, lambda _schema: member)) == [member, cycle]

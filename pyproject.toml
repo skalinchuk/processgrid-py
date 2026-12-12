@@ -7,8 +7,10 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
+    "jsonschema>=4.26",
     "pydantic>=2.11",
     "pyyaml>=6.0.2",
+    "referencing>=0.37",
 ]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -27,7 +29,6 @@ dev = [
     "griffe>=2.4",
     "hypothesis>=6.170",
     "import-linter>=2.17",
-    "jsonschema>=4.26",
     "mutmut>=3.9",
     "mypy>=2.4",
     "pyright>=1.1.414",

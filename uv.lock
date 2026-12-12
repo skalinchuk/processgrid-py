@@ -804,8 +804,10 @@ name = "processgrid"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "jsonschema" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "referencing" },
 ]
 
 [package.dev-dependencies]
@@ -813,7 +815,6 @@ dev = [
     { name = "griffe" },
     { name = "hypothesis" },
     { name = "import-linter" },
-    { name = "jsonschema" },
     { name = "mutmut" },
     { name = "mypy" },
     { name = "pyright" },
@@ -827,8 +828,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = ">=4.26" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pyyaml", specifier = ">=6.0.2" },
+    { name = "referencing", specifier = ">=0.37" },
 ]
 
 [package.metadata.requires-dev]
@@ -836,7 +839,6 @@ dev = [
     { name = "griffe", specifier = ">=2.4" },
     { name = "hypothesis", specifier = ">=6.170" },
     { name = "import-linter", specifier = ">=2.17" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mutmut", specifier = ">=3.9" },
     { name = "mypy", specifier = ">=2.4" },
     { name = "pyright", specifier = ">=1.1.414" },
