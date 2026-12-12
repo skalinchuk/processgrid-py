@@ -339,3 +339,43 @@ def test_canonical_json_does_not_depend_on_the_decimal_context(context: decimal.
         form = canonical({"a": 9007199254740993, "b": Decimal("1e400")})
         assert isinstance(form, NotCanonical)
         assert [d.pointer for d in form.diagnostics] == ["/a", "/b"]
+
+
+def not_exact_message(data: bytes) -> str:
+    reading = read_json(data)
+    assert isinstance(reading, Parsed), reading
+    form = canonical(reading.value)
+    assert isinstance(form, NotCanonical), form
+    [diagnostic] = form.diagnostics
+    assert (diagnostic.code, diagnostic.pointer) == (NUMBER_NOT_EXACT, "")
+    return diagnostic.message
+
+
+# The interpreter writes an int of at most 4300 digits by default and raises beyond.
+@pytest.mark.parametrize(
+    ("data", "number"),
+    [
+        (b"1" + b"0" * 4299, "1" + "0" * 4299),
+        (b"-1" + b"0" * 4299, "-1" + "0" * 4299),
+        (b"1" + b"0" * 4300, "1.0000000000000000…e+4300"),
+        (b"-1" + b"0" * 4300, "-1.0000000000000000…e+4300"),
+        (b"123456789012345678" + b"9" * 5000, "1.2345678901234567…e+5017"),
+        (b"0." + b"0" * 10 + b"1" * 4301, "1.1111111111111111…e-11"),
+        (b"1" * 4299 + b".5", "1" * 4299 + ".5"),
+        (b"1" * 4300 + b".5", "1.1111111111111111\u2026e+4299"),
+    ],
+    ids=[
+        "4300-digits",
+        "4300-digits-negative",
+        "4301-digits",
+        "4301-digits-negative",
+        "5018-digits",
+        "long-fraction",
+        "4300-digit-decimal",
+        "4301-digit-decimal",
+    ],
+)
+def test_a_number_of_any_length_is_described(data: bytes, number: str) -> None:
+    assert not_exact_message(data) == (
+        f"The number {number} cannot be written exactly in canonical JSON."
+    )

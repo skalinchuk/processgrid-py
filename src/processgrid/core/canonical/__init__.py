@@ -204,13 +204,35 @@ def _open(
     work.extend(reversed(ordered))
 
 
+# The most digits a number is written with in full: the interpreter's default limit on writing an
+# int, beyond which str() raises. Beyond it, its first _LEADING digits and its exponent are given.
+_LONGEST = 4300
+_LEADING = 17
+
+
+def _number_words(number: int | Decimal) -> str:
+    """Return the text of ``number`` for a message, shortened when it has too many digits.
+
+    The digits come from the exact decimal of the number, never from writing an int, which the
+    interpreter refuses beyond its limit.
+    """
+    exact = Decimal(number)
+    sign, digits, exponent = exact.as_tuple()
+    if len(digits) <= _LONGEST:
+        return str(exact)
+    # A number of so many digits is finite: its exponent is an int.
+    point = len(digits) - 1 + int(exponent)
+    leading = "".join(map(str, digits[:_LEADING]))
+    return f"{'-' if sign else ''}{leading[0]}.{leading[1:]}\u2026e{point:+d}"
+
+
 def _not_exact(number: int | Decimal, pointer: str, source: str | None) -> Diagnostic:
     return Diagnostic(
         code=NUMBER_NOT_EXACT,
         severity="error",
         pointer=pointer,
         source=source,
-        message=f"The number {number} cannot be written exactly in canonical JSON.",
+        message=f"The number {_number_words(number)} cannot be written exactly in canonical JSON.",
         fix=Fix(
             "Write the number so that it is an IEEE 754 double exactly, "
             "or as an integer of minor units."
