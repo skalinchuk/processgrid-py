@@ -1,0 +1,795 @@
+# Invalid manifests with the diagnostic that their schema gives: steps and their members.
+entries:
+
+- id: schema-step-kind-unknown
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: finish
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/steps/done, expected: 'kind: one of agent, branch, end, human, map, parallel, set, skill, subprocess, wait'}]
+  section: {file: docs/diagnostics.md, heading: The diagnostic of an unmatched union}
+  reason: A kind that no branch of the step union allows is reported at the step, with the kinds in code point order.
+
+- id: schema-step-kind-missing
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/steps/done, expected: 'kind: one of agent, branch, end, human, map, parallel, set, skill, subprocess, wait'}]
+  section: {file: docs/diagnostics.md, heading: The diagnostic of an unmatched union}
+  reason: A step without its discriminator matches no branch of the step union.
+
+- id: schema-step-kind-under-type
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          type: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/steps/done, expected: 'kind: one of agent, branch, end, human, map, parallel, set, skill, subprocess, wait'}]
+  section: {file: docs/diagnostics.md, heading: The diagnostic of an unmatched union}
+  reason: The discriminator written under another name leaves it missing, and the expected kinds are listed all the same.
+
+- id: schema-end-fail-without-error
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          fail:
+            message: Out of stock.
+  diagnostics: [{code: PGS001, pointer: /spec/steps/done/fail}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The kind selects the end branch, whose failure requires error, reported at the failure object.
+
+- id: schema-end-fail-error-with-spaces
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          fail:
+            error: Out Of Stock
+  diagnostics: [{code: PGS014, pointer: /spec/steps/done/fail/error}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: An error type is kebab-case, optionally with a namespace.
+
+- id: schema-end-fail-message-empty
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          fail:
+            error: out-of-stock
+            message: ""
+  diagnostics: [{code: PGS013, pointer: /spec/steps/done/fail/message}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A failure message has at least one character.
+
+- id: schema-retry-attempts-zero
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 0
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS016, pointer: /spec/steps/call/retry/maxAttempts}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: maxAttempts is at least 1.
+
+- id: schema-retry-attempts-over-maximum
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 101
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS016, pointer: /spec/steps/call/retry/maxAttempts}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: maxAttempts is at most 100.
+
+- id: schema-retry-attempts-fraction
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 2.5
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS002, pointer: /spec/steps/call/retry/maxAttempts}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: 2.5 lies within the bounds but is not an integer, so only the type fails.
+
+- id: schema-retry-without-attempts
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            retryOn:
+            - timeout
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS001, pointer: /spec/steps/call/retry}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A retry requires maxAttempts, reported at the retry object.
+
+- id: schema-backoff-multiplier-below-one
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 3
+            backoff:
+              delay: 1s
+              multiplier: 0.5
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS016, pointer: /spec/steps/call/retry/backoff/multiplier}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A backoff multiplier is at least 1.
+
+- id: schema-backoff-without-delay
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 3
+            backoff:
+              multiplier: 2
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS001, pointer: /spec/steps/call/retry/backoff}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A backoff requires its delay.
+
+- id: schema-retry-on-empty
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 3
+            retryOn: []
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS010, pointer: /spec/steps/call/retry/retryOn}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: retryOn, when present, has at least one item.
+
+- id: schema-retry-on-repeated
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 3
+            retryOn:
+            - timeout
+            - timeout
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS011, pointer: /spec/steps/call/retry/retryOn}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The error types of retryOn are unique.
+
+- id: schema-retry-on-item-upper-case
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          retry:
+            maxAttempts: 3
+            retryOn:
+            - Timeout
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/call/retry/retryOn/0}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: An item of retryOn that is not an error type is reported at the item.
+
+- id: schema-timeout-in-words
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          timeout: 5 minutes
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/call/timeout}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A duration is written with the units d, h, m, s and ms and without spaces.
+
+- id: schema-timeout-number-without-unit
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing@^1.0.0
+          next: done
+          timeout: 1h30
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/call/timeout}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: Every number of a duration carries its unit.
+
+- id: schema-skill-uses-without-range
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: call
+      steps:
+        call:
+          kind: skill
+          uses: pricing
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/call/uses}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A reference to a manifest is a name, an at sign and a range.
+
+- id: schema-branch-without-cases
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: route
+      steps:
+        route:
+          kind: branch
+          cases: []
+          default: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS010, pointer: /spec/steps/route/cases}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A branch has at least one case.
+
+- id: schema-branch-condition-not-expression
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: route
+      steps:
+        route:
+          kind: branch
+          cases:
+          - when: "true"
+            next: done
+          default: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/route/cases/0/when}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A condition is an expression between ${ and }, not a literal string.
+
+- id: schema-branch-case-without-next
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: route
+      steps:
+        route:
+          kind: branch
+          cases:
+          - when: ${ true }
+          default: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS001, pointer: /spec/steps/route/cases/0}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A case requires next, reported at the case.
+
+- id: schema-wait-until-unknown-type
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: pause
+      steps:
+        pause:
+          kind: wait
+          until:
+            type: time
+            duration: 1h
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/steps/pause/until, expected: 'type: one of condition, duration, signal, timestamp'}]
+  section: {file: docs/diagnostics.md, heading: The diagnostic of an unmatched union}
+  reason: A type that no branch of the until union allows is reported at until, with the types in code point order.
+
+- id: schema-wait-duration-in-weeks
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: pause
+      steps:
+        pause:
+          kind: wait
+          until:
+            type: duration
+            duration: 2w
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/pause/until/duration}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: w is not a unit of a duration.
+
+- id: schema-wait-timestamp-not-leap-century
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: pause
+      steps:
+        pause:
+          kind: wait
+          until:
+            type: timestamp
+            timestamp: '2100-02-29T00:00:00Z'
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/pause/until/timestamp}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: 2100 is not a leap year, so its February has no 29th day.
+
+- id: schema-wait-timestamp-month-thirteen
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: pause
+      steps:
+        pause:
+          kind: wait
+          until:
+            type: timestamp
+            timestamp: '2026-13-01T00:00:00Z'
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/pause/until/timestamp}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A month is at most 12.
+
+- id: schema-wait-signal-upper-case
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: pause
+      steps:
+        pause:
+          kind: wait
+          until:
+            type: signal
+            signal: Approved
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/pause/until/signal}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A signal name is kebab-case in lower case.
+
+- id: schema-map-as-upper-case
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: each
+      steps:
+        each:
+          kind: map
+          items: ${ [1, 2] }
+          as: Item
+          concurrency: 2
+          body:
+            start: last
+            steps:
+              last:
+                kind: end
+                output: {}
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/each/as}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The name of the item begins with a lower-case letter.
+
+- id: schema-map-items-not-expression
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: each
+      steps:
+        each:
+          kind: map
+          items: input.items
+          concurrency: 2
+          body:
+            start: last
+            steps:
+              last:
+                kind: end
+                output: {}
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/steps/each/items}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The items of a map are an expression between ${ and }.
+
+- id: schema-set-assign-not-object
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: update
+      steps:
+        update:
+          kind: set
+          assign: 3
+          next: done
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS002, pointer: /spec/steps/update/assign}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The assignments of a set step are an object.

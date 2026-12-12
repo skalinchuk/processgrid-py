@@ -40,3 +40,11 @@ A disagreement between an entry and the engine is triaged in one of three ways:
 3. **A corpus error.** The entry misreads the specification. The entry is corrected, and its `reason` says what was wrong and why the new verdict is the right one.
 
 An entry is never removed or changed to make the engine pass.
+
+## The assignability corpus
+
+[`assignability/`](assignability) holds pairs of profile types, a source and a target, each with the verdict of the assignability algorithm of the specification and, for a pair that is not assignable, a value of the source that the target rejects or the conservative case that makes the answer "not assignable" although no such value exists. Its format, its provenance and the triage of a disagreement are in [its README](assignability/README.md).
+
+## The schema diagnostics corpus
+
+[`schema/`](schema) holds invalid manifests, each wrong in one way, with the code and the pointer of every diagnostic that the specification fixes for them: violations of the schema of their kind, of the meta-schema of the type profile at a type position, and of the rules of the type profile beyond its meta-schema. Its format, its provenance and the triage of a disagreement are in [its README](schema/README.md).

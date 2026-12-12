@@ -1,0 +1,630 @@
+# Invalid manifests with the diagnostic that the rules of the type profile beyond its meta-schema give.
+entries:
+
+- id: schema-pattern-open-group
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: ^(ab$
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A group that is opened and never closed does not parse under the grammar.
+
+- id: schema-pattern-close-without-open
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: ab)
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A closing parenthesis without an open group does not parse.
+
+- id: schema-pattern-count-reversed
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: a{3,2}
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: In a repetition count the lower bound must not exceed the upper.
+
+- id: schema-pattern-quantifier-after-anchor
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: ^*a
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A quantifier must not follow ^.
+
+- id: schema-pattern-quantifier-after-quantifier
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: a**
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A quantifier must not follow another quantifier.
+
+- id: schema-pattern-range-reversed
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: '[z-a]'
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A range of a class must not have its start after its end.
+
+- id: schema-pattern-range-non-ascii
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: '[a-é]'
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A range of a class must have ASCII ends.
+
+- id: schema-pattern-set-operation
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: '[a&&b]'
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A class must not contain &&, which is reserved for set operations.
+
+- id: schema-pattern-surrogate-escape
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: \uD800
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A \u escape must not denote a surrogate code point.
+
+- id: schema-key-pattern-open-group
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        additionalProperties:
+          type: string
+        propertyNames:
+          type: string
+          pattern: ^(k
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV004, pointer: /spec/input/propertyNames/pattern}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A pattern of propertyNames is checked by the same grammar.
+
+- id: schema-union-number-and-integer
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        anyOf:
+        - type: number
+        - type: integer
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV005, pointer: /spec/input/anyOf}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: The integers are in the type sets of both branches.
+
+- id: schema-union-number-and-fraction-literal
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        anyOf:
+        - type: number
+        - const: 1.5
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV005, pointer: /spec/input/anyOf}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A literal of 1.5 has a type set within that of the number branch.
+
+- id: schema-union-nullable-and-null
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        oneOf:
+        - type:
+          - string
+          - "null"
+        - type: "null"
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV005, pointer: /spec/input/oneOf}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: null is in the type sets of both branches.
+
+- id: schema-union-records-without-discriminator
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        anyOf:
+        - type: object
+          properties:
+            a:
+              type: string
+          required:
+          - a
+          additionalProperties: false
+        - type: object
+          properties:
+            b:
+              type: string
+          required:
+          - b
+          additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV005, pointer: /spec/input/anyOf}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: Two object branches without a required property fixed to distinct constants are not discriminated.
+
+- id: schema-union-records-same-tag
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        anyOf:
+        - type: object
+          properties:
+            kind:
+              const: a
+          required:
+          - kind
+          additionalProperties: false
+        - type: object
+          properties:
+            kind:
+              const: a
+            x:
+              type: string
+          required:
+          - kind
+          additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV005, pointer: /spec/input/anyOf}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: The constants of the discriminator must be pairwise distinct.
+
+- id: schema-union-anything-beside-record
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        anyOf:
+        - {}
+        - type: object
+          properties:
+            kind:
+              const: a
+          required:
+          - kind
+          additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV005, pointer: /spec/input/anyOf}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: When two branches admit objects each must admit only objects, and the branch of the kind anything admits every type.
+
+- id: schema-required-not-declared
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties:
+          a:
+            type: string
+        required:
+        - a
+        - b
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV008, pointer: /spec/input/required/1}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: b is required but not declared, reported at its item of required.
+
+- id: schema-const-null-without-nullable
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        const: null
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV009, pointer: /spec/input/const}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: null is a value of a schema only with a nullable type.
+
+- id: schema-const-fraction-for-integer
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: integer
+        const: 1.5
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV009, pointer: /spec/input/const}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A number with a fractional part is not an integer.
+
+- id: schema-enum-fraction-for-integer
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: integer
+        enum:
+        - 1
+        - 2.5
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV009, pointer: /spec/input/enum/1}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: The second value of the enum is not of the declared type integer, reported at that value.
+
+- id: schema-enum-null-for-boolean
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: boolean
+        enum:
+        - true
+        - null
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV009, pointer: /spec/input/enum/1}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: null is a value of a schema only with a nullable type.
+
+- id: schema-const-outside-enum
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        const: a
+        enum:
+        - b
+        - c
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV009, pointer: /spec/input/const}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: A const beside an enum must be one of its values.
+
+- id: schema-bounds-reversed
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: integer
+        minimum: 5
+        maximum: 4
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV010, pointer: /spec/input}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: No number lies between a minimum of 5 and a maximum of 4.
+
+- id: schema-bounds-open-at-one-point
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: number
+        exclusiveMinimum: 1
+        maximum: 1
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV010, pointer: /spec/input}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: An open lower bound equal to a closed upper bound admits no number.
+
+- id: schema-lengths-reversed
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        minLength: 3
+        maxLength: 2
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV010, pointer: /spec/input}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: No string is at least 3 and at most 2 code points long.
+
+- id: schema-items-count-reversed
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: array
+        minItems: 2
+        maxItems: 1
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV010, pointer: /spec/input}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: No array has at least 2 and at most 1 item.
+
+- id: schema-items-false-without-prefix
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: array
+        items: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGV011, pointer: /spec/input/items}]
+  section: {file: docs/validation.md, heading: Reading and schema validity}
+  reason: 'items: false is allowed only beside prefixItems.'

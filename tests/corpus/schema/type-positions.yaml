@@ -1,0 +1,110 @@
+# Invalid manifests with the diagnostic that the meta-schema of the type profile gives at a type position.
+entries:
+
+- id: schema-type-record-without-additional-properties
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/input}]
+  section: {file: profiles/README.md, heading: Profiles}
+  reason: An object schema without additionalProperties is of no kind of the profile, reported at the outermost such schema.
+
+- id: schema-type-string-with-number-keyword
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        maximum: 3
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/input}]
+  section: {file: profiles/README.md, heading: Profiles}
+  reason: A string schema with maximum is of no kind of the profile.
+
+- id: schema-type-all-of
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output:
+        allOf:
+        - type: string
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/output}]
+  section: {file: profiles/README.md, heading: Profiles}
+  reason: allOf is outside the profile, so the schema is of no kind.
+
+- id: schema-type-pattern-word-boundary
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        pattern: \bword
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/input}]
+  section: {file: profiles/README.md, heading: Profiles}
+  reason: The token \b is outside the portable subset, so the meta-schema finds the string schema of no kind.
+
+- id: schema-type-unknown-format
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: string
+        format: date-only
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS019, pointer: /spec/input}]
+  section: {file: profiles/README.md, heading: Profiles}
+  reason: A format the profile does not recognise leaves the string schema of no kind.

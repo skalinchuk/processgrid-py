@@ -1,0 +1,357 @@
+# Invalid manifests with the diagnostic that their schema gives: the envelope, the metadata and the spec.
+entries:
+
+- id: schema-api-version-missing
+  manifest:
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS001, pointer: ""}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A missing required property is reported at the object that lacks it, here the root.
+
+- id: schema-api-version-other
+  manifest:
+    apiVersion: processgrid/v1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS004, pointer: /apiVersion}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The string fails only the const of the envelope's apiVersion, reported at that value.
+
+- id: schema-version-missing
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS001, pointer: /metadata}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: Versioned metadata requires version, reported at the metadata object that lacks it.
+
+- id: schema-version-two-parts
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: "1.0"
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /metadata/version}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A version of two parts does not match the pattern of a semantic version.
+
+- id: schema-version-leading-zero
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 01.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /metadata/version}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A semantic version has no leading zero in its major part.
+
+- id: schema-name-upper-case
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: Intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /metadata/name}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A name is kebab-case in lower case, so an upper-case letter fails its pattern and nothing else.
+
+- id: schema-name-trailing-hyphen
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake-
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /metadata/name}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A hyphen must be followed by a letter or a digit.
+
+- id: schema-name-64-characters
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS013, pointer: /metadata/name}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A name of 64 characters matches the pattern but exceeds maxLength 63.
+
+- id: schema-description-empty
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+      description: ""
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS013, pointer: /metadata/description}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A description has at least one character.
+
+- id: schema-label-value-leading-hyphen
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+      labels:
+        team: -ops
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /metadata/labels/team}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A label value begins with a letter or a digit.
+
+- id: schema-label-value-64-characters
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+      labels:
+        team: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS013, pointer: /metadata/labels/team}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A label value of 64 characters matches the pattern but exceeds maxLength 63.
+
+- id: schema-spec-start-missing
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS001, pointer: /spec}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The spec of a process requires start, reported at the spec object.
+
+- id: schema-spec-start-number
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: 5
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS002, pointer: /spec/start}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A step identifier is a string; its pattern and length do not apply to a number, so only the type fails.
+
+- id: schema-spec-start-upper-case
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: Done
+      steps:
+        done:
+          kind: end
+          output: {}
+  diagnostics: [{code: PGS014, pointer: /spec/start}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: A step identifier begins with a lower-case letter.
+
+- id: schema-spec-steps-list
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+      - kind: end
+        output: {}
+  diagnostics: [{code: PGS002, pointer: /spec/steps}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: The steps are a map from identifiers to steps, not a list.
+
+- id: schema-error-declaration-without-description
+  manifest:
+    apiVersion: processgrid/v1alpha1
+    kind: Process
+    metadata:
+      name: intake
+      version: 1.0.0
+    spec:
+      input:
+        type: object
+        properties: {}
+        additionalProperties: false
+      output: {}
+      start: done
+      steps:
+        done:
+          kind: end
+          output: {}
+      errors:
+        out-of-stock: {}
+  diagnostics: [{code: PGS001, pointer: /spec/errors/out-of-stock}]
+  section: {file: docs/conventions.md, heading: Fields}
+  reason: An error declaration requires a description, reported at the declaration that lacks it.

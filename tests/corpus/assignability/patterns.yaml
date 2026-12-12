@@ -1,0 +1,101 @@
+# Pairs of profile types with the verdict of the assignability algorithm: patterns.
+entries:
+
+- id: assign-anchored-digits-into-digit-search
+  source: {type: string, pattern: '^[0-9]{3}$'}
+  target: {type: string, pattern: '[0-9]'}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Patterns}
+  reason: Every string of exactly three digits contains a digit, which the unanchored target pattern searches for.
+
+- id: assign-prefix-with-length
+  source: {type: string, pattern: ^ab+$}
+  target: {type: string, pattern: ^a, minLength: 2}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Patterns}
+  reason: Every string of the source begins with a and is at least two code points long.
+
+- id: assign-pattern-fixes-length
+  source: {$ref: '#/$defs/Code', $defs: {Code: {type: string, pattern: '^[A-Z]{2}[0-9]{2}$'}}}
+  target: {type: string, minLength: 4, maxLength: 4}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Patterns}
+  reason: The referenced pattern admits only strings of four code points, and the languages are compared exactly, lengths included.
+
+- id: assign-repetition-at-limit
+  source: {type: string, pattern: '^b{200}$'}
+  target: {type: string, pattern: ^b+$}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: Limits}
+  reason: A repetition count of 200 is within the limit, so the inclusion is decided and holds.
+
+- id: assign-class-too-wide
+  source: {type: string, pattern: '^[a-z]+$'}
+  target: {type: string, pattern: '^[a-y]+$'}
+  verdict: not-assignable
+  counterexample: z
+  section: {file: profiles/assignability.md, heading: Patterns}
+  reason: The source admits the letter z, which the target's class leaves out.
+
+- id: assign-prefix-not-whole
+  source: {type: string, pattern: ^x}
+  target: {type: string, pattern: ^x$}
+  verdict: not-assignable
+  counterexample: xx
+  section: {file: profiles/assignability.md, heading: Patterns}
+  reason: The source's pattern is unanchored at the end and admits strings longer than x.
+
+- id: assign-hex-into-digits
+  source: {type: string, pattern: '^[a-f0-9]{4}$'}
+  target: {type: string, pattern: '^[0-9]+$'}
+  verdict: not-assignable
+  counterexample: aaaa
+  section: {file: profiles/assignability.md, heading: Patterns}
+  reason: The source admits hexadecimal letters that the target's digits reject.
+
+- id: assign-dot-rejects-line-feed
+  source: {type: string, minLength: 1}
+  target: {type: string, pattern: ^.+$}
+  verdict: not-assignable
+  counterexample: "\n"
+  section: {file: profiles/json-schema-profile.md, heading: Meaning}
+  reason: The dot does not match a line terminator, so a string of one line feed is outside the target.
+
+- id: assign-dot-rejects-line-separator
+  source: {type: string, pattern: '^[^x]+$'}
+  target: {type: string, pattern: ^.+$}
+  verdict: not-assignable
+  counterexample: "\L"
+  section: {file: profiles/json-schema-profile.md, heading: Meaning}
+  reason: A negated class matches U+2028 and the dot does not, since U+2028 is one of its line terminators.
+
+- id: assign-dollar-only-at-end
+  source: {const: "a\n"}
+  target: {type: string, pattern: ^a$}
+  verdict: not-assignable
+  counterexample: "a\n"
+  section: {file: profiles/json-schema-profile.md, heading: Meaning}
+  reason: The anchor $ matches only at the end of the input, not before a final line feed.
+
+- id: assign-digit-escape-is-ascii
+  source: {const: ٣}
+  target: {type: string, pattern: ^\d$}
+  verdict: not-assignable
+  counterexample: ٣
+  section: {file: profiles/json-schema-profile.md, heading: Meaning}
+  reason: The escape \d means [0-9] only, so ARABIC-INDIC DIGIT THREE does not match it.
+
+- id: assign-space-escape-is-ascii
+  source: {const: " "}
+  target: {type: string, pattern: ^\s$}
+  verdict: not-assignable
+  counterexample: " "
+  section: {file: profiles/json-schema-profile.md, heading: Meaning}
+  reason: The escape \s is the six ASCII white-space characters, which do not include NO-BREAK SPACE.
+
+- id: assign-pattern-into-union-branch
+  source: {type: string, pattern: ^ok$}
+  target: {anyOf: [{type: string, pattern: o}, {type: "null"}]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: A string selects the one string branch of the target union, and the string ok contains o.

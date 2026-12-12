@@ -1,0 +1,85 @@
+# Pairs of profile types with the verdict of the assignability algorithm: unions and references.
+entries:
+
+- id: assign-enum-of-mixed-types-into-union
+  source: {enum: [1, a, null]}
+  target: {anyOf: [{type: integer}, {type: string}, {type: "null"}]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The source lists its values, and each of 1, a and null is valid against one branch of the target.
+
+- id: assign-nullable-string-into-union
+  source: {type: [string, "null"], maxLength: 3}
+  target: {anyOf: [{type: string}, {type: "null"}]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The string part selects the string branch and the null part the null branch.
+
+- id: assign-tagged-union-into-wider-union
+  source: {anyOf: [{type: object, properties: {kind: {const: card}, last4: {type: string, maxLength: 4}}, required: [kind, last4], additionalProperties: false}, {type: object, properties: {kind: {const: bank}, iban: {type: string}}, required: [kind, iban], additionalProperties: false}]}
+  target: {anyOf: [{type: object, properties: {kind: {const: card}, last4: {type: string}}, required: [kind, last4], additionalProperties: false}, {type: object, properties: {kind: {const: bank}, iban: {type: string}}, required: [kind, iban], additionalProperties: false}, {type: "null"}]}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: Each branch of the source is narrowed by its kind to the target branch of the same tag, and each fits it.
+
+- id: assign-recursive-list-into-wider
+  source: {$ref: '#/$defs/Node', $defs: {Node: {type: object, properties: {v: {type: integer}, next: {anyOf: [{$ref: '#/$defs/Node'}, {type: "null"}]}}, required: [v, next], additionalProperties: false}}}
+  target: {$ref: '#/$defs/List', $defs: {List: {type: object, properties: {v: {type: number}, next: {anyOf: [{$ref: '#/$defs/List'}, {type: "null"}]}}, required: [v, next], additionalProperties: false}}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The pair of the two recursive definitions is assumed when it recurs, and each comparison of its properties holds.
+
+- id: assign-recursive-tree-into-wider
+  source: {$ref: '#/$defs/Tree', $defs: {Tree: {type: object, properties: {v: {type: integer}, kids: {type: array, items: {$ref: '#/$defs/Tree'}}}, required: [v, kids], additionalProperties: false}}}
+  target: {$ref: '#/$defs/Forest', $defs: {Forest: {type: object, properties: {v: {type: number}, kids: {type: array, items: {$ref: '#/$defs/Forest'}}}, required: [v, kids], additionalProperties: false}}}
+  verdict: assignable
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The recursion through items is compared as the greatest fixed point, and integer values fit number values.
+
+- id: assign-recursive-tree-into-narrower
+  source: {$ref: '#/$defs/Tree', $defs: {Tree: {type: object, properties: {v: {type: number}, kids: {type: array, items: {$ref: '#/$defs/Tree'}}}, required: [v, kids], additionalProperties: false}}}
+  target: {$ref: '#/$defs/Forest', $defs: {Forest: {type: object, properties: {v: {type: integer}, kids: {type: array, items: {$ref: '#/$defs/Forest'}}}, required: [v, kids], additionalProperties: false}}}
+  verdict: not-assignable
+  counterexample: {v: 0.5, kids: []}
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The value of a node is a number in the source and must be an integer in the target.
+
+- id: assign-reference-chain-into-bounded
+  source: {type: integer}
+  target: {$ref: '#/$defs/A', $defs: {A: {$ref: '#/$defs/B'}, B: {type: integer, minimum: 0}}}
+  verdict: not-assignable
+  counterexample: -1
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The chain of references is followed to its last definition, whose lower bound the source does not have.
+
+- id: assign-union-source-one-branch-fails
+  source: {anyOf: [{type: string}, {type: integer}]}
+  target: {type: string}
+  verdict: not-assignable
+  counterexample: 0
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: Every branch of a source union must be assignable, and the integer branch is not.
+
+- id: assign-no-candidate-branch
+  source: {type: integer}
+  target: {anyOf: [{type: string}, {type: "null"}]}
+  verdict: not-assignable
+  counterexample: 0
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: No branch of the target union admits integers.
+
+- id: assign-discriminator-not-fixed-in-source
+  source: {type: object, properties: {kind: {type: string}}, required: [kind], additionalProperties: false}
+  target: {anyOf: [{type: object, properties: {kind: {const: a}}, required: [kind], additionalProperties: false}, {type: object, properties: {kind: {const: b}}, required: [kind], additionalProperties: false}]}
+  verdict: not-assignable
+  counterexample: {kind: c}
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The source requires the discriminator but does not list its values by const or enum.
+
+- id: assign-discriminator-value-without-branch
+  source: {type: object, properties: {kind: {enum: [a, c]}}, required: [kind], additionalProperties: false}
+  target: {anyOf: [{type: object, properties: {kind: {const: a}}, required: [kind], additionalProperties: false}, {type: object, properties: {kind: {const: b}}, required: [kind], additionalProperties: false}]}
+  verdict: not-assignable
+  counterexample: {kind: c}
+  section: {file: profiles/assignability.md, heading: The algorithm}
+  reason: The source lists the value c for the discriminator and no branch of the target has it.
