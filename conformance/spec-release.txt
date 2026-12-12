@@ -5,8 +5,8 @@
 # url      the release archive (.tar.gz) of processgrid-spec at that version
 # sha256   the SHA-256 of that archive, computed once by a maintainer and reviewed
 #
-# The values stay empty until the engine activates the conformance check
-# (scripts/verify.sh conformance); the conformance job fails if they are empty then.
-version=
-url=
-sha256=
+# Every check that fetches the specification (conformance/check.sh fetch) fails while a value is
+# empty. PROCESSGRID_SPEC_ARCHIVE=<file> makes it use a local copy of the archive instead of `url`.
+version=0.2.0
+url=https://github.com/skalinchuk/processgrid-spec/releases/download/v0.2.0/processgrid-spec-0.2.0.tar.gz
+sha256=e55b063623acb06545534f87b943fc66565120566e64e60e221d23839ee6b1b9

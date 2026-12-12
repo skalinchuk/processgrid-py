@@ -4,6 +4,8 @@
 #   conformance/check.sh slots                     say which slots the engine has activated
 #   conformance/check.sh fetch <dir>               download the pinned specification release,
 #                                                  verify its SHA-256, unpack it into <dir>
+#                                                  (PROCESSGRID_SPEC_ARCHIVE=<file>: use that local
+#                                                  copy of the archive instead of downloading it)
 #   conformance/check.sh conformance [<result>]    fetch, run the engine's conformance runner,
 #                                                  require 100 % (default result:
 #                                                  dist/conformance-result.json)
@@ -96,30 +98,57 @@ do_slots() {
   done
 }
 
+# Put the pinned archive at $1: the local copy that PROCESSGRID_SPEC_ARCHIVE names, or the
+# download of the pinned url. Prints where it came from.
+obtain() {
+  local archive=$1 url=$2 version=$3 local_copy=${PROCESSGRID_SPEC_ARCHIVE:-} code
+  if [[ -n $local_copy ]]; then
+    [[ -f $local_copy ]] ||
+      die "conformance: FAIL (PROCESSGRID_SPEC_ARCHIVE names $local_copy, which is not a file)"
+    cp "$local_copy" "$archive" || die "conformance: FAIL (cannot read $local_copy)"
+    echo "$local_copy"
+    return 0
+  fi
+  code=$(curl -sSL --retry 3 -o "$archive" -w '%{http_code}' "$url") || code=${code:-000}
+  if [[ $code == 404 ]]; then
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+      echo "::error title=specification not yet published::$url answers 404" >&2
+    fi
+    die "conformance: FAIL (specification $version not yet published: $url answers 404; set PROCESSGRID_SPEC_ARCHIVE to a local copy of the archive)"
+  fi
+  if [[ ! -s $archive || ( $code != 200 && $code != 000 ) ]]; then
+    die "conformance: FAIL (cannot download $url: status $code)"
+  fi
+  echo "$url"
+}
+
 do_fetch() {
-  local dir=${1:?usage: conformance/check.sh fetch <dir>} url want got version root archive=$work/spec.tar.gz tops
+  local dir=${1:?usage: conformance/check.sh fetch <dir>} url want got version root from
+  local archive=$work/spec.tar.gz unpacked=$work/unpacked tops
   version=$(pin version)
   url=$(pin url)
   want=$(pin sha256)
   root=processgrid-spec-$version
-  curl -sSfL --retry 3 -o "$archive" "$url" || die "conformance: FAIL (cannot download $url)"
+  from=$(obtain "$archive" "$url" "$version")
   got=$(sha256 "$archive")
   if [[ $got != "$want" ]]; then
-    die "conformance: FAIL (digest mismatch for $url: pinned $want, fetched $got)"
+    die "conformance: FAIL (digest mismatch for $from: pinned $want, fetched $got)"
   fi
   # A release archive holds exactly one top-level directory, processgrid-spec-<version>/; its name
   # is the only place the archive states its version, so it must be the pinned one.
   tops=$(tar -tzf "$archive" | sed -e 's#^\./##' -e 's#/.*##' | grep -v '^$' | sort -u) ||
-    die "conformance: FAIL (cannot list $url)"
+    die "conformance: FAIL (cannot list $from)"
   if [[ $tops != "$root" ]]; then
     die "conformance: FAIL (the archive is not the pinned version $version: expected the single top-level directory $root/, found: $(tr '\n' ' ' <<<"$tops"))"
   fi
-  rm -rf "$dir" && mkdir -p "$dir"
-  tar -xzf "$archive" -C "$dir" --strip-components=1
-  [[ -d $dir/conformance/cases ]] || die "conformance: FAIL (the archive has no conformance/cases directory)"
-  [[ -f $dir/conformance/result.schema.json ]] ||
+  # Unpacked and checked aside, and moved to <dir> only when complete: a failure leaves nothing.
+  mkdir -p "$unpacked"
+  tar -xzf "$archive" -C "$unpacked" --strip-components=1 || die "conformance: FAIL (cannot unpack $from)"
+  [[ -d $unpacked/conformance/cases ]] || die "conformance: FAIL (the archive has no conformance/cases directory)"
+  [[ -f $unpacked/conformance/result.schema.json ]] ||
     die "conformance: FAIL (the archive has no conformance/result.schema.json)"
-  echo "fetch: OK (specification $version, sha256 $got, in $dir)"
+  rm -rf "$dir" && mkdir -p "$(dirname "$dir")" && mv "$unpacked" "$dir"
+  echo "fetch: OK (specification $version, sha256 $got, from $from, in $dir)"
 }
 
 do_conformance() {

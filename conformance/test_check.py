@@ -5,13 +5,16 @@ Run: ``python3 -m unittest discover -s conformance``.
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import http.server
 import json
 import os
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -39,10 +42,19 @@ class Repository(unittest.TestCase):
         verify.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
         verify.chmod(0o755)
 
-    def run_check(self, *args: str) -> tuple[int, str]:
-        """Run ``conformance/check.sh`` and return its status and output."""
+    def run_check(
+        self, *args: str, local_archive: str | None = None
+    ) -> tuple[int, str]:
+        """Run ``conformance/check.sh`` and return its status and output.
+
+        ``local_archive`` is the value of ``PROCESSGRID_SPEC_ARCHIVE``, unset by
+        default.
+        """
         env = {**os.environ, "GITHUB_OUTPUT": str(self.output)}
         env.pop("GITHUB_ACTIONS", None)
+        env.pop("PROCESSGRID_SPEC_ARCHIVE", None)
+        if local_archive is not None:
+            env["PROCESSGRID_SPEC_ARCHIVE"] = local_archive
         done = subprocess.run(
             [str(self.root / "conformance" / "check.sh"), *args],
             cwd=self.root,
@@ -132,11 +144,19 @@ def release_archive(
 
 
 def pin_archive(
-    root: Path, archive: Path, version: str, digest: str | None = None
+    root: Path,
+    archive: Path,
+    version: str,
+    digest: str | None = None,
+    url: str | None = None,
 ) -> None:
-    """Pin ``archive`` as ``version`` in ``conformance/spec-release.txt``."""
+    """Pin ``archive`` as ``version`` in ``conformance/spec-release.txt``.
+
+    The pinned ``url`` is the archive's own unless ``url`` names another.
+    """
     digest = digest or hashlib.sha256(archive.read_bytes()).hexdigest()
-    pin = f"version={version}\nurl=file://{archive}\nsha256={digest}\n"
+    url = url or f"file://{archive}"
+    pin = f"version={version}\nurl={url}\nsha256={digest}\n"
     (root / "conformance" / "spec-release.txt").write_text(pin, "utf-8")
 
 
@@ -189,6 +209,101 @@ class Fetch(Repository):
         self.assertEqual(status, 1, out)
         self.assertIn("no conformance/result.schema.json", out)
         self.assertNotIn("fetch: OK", out)
+        self.assertFalse((self.root / "spec").exists())
+
+    def test_a_failure_leaves_an_earlier_unpacked_copy_alone(self) -> None:
+        (self.root / "spec").mkdir()
+        (self.root / "spec" / "earlier").write_text("kept\n", encoding="utf-8")
+        pin_archive(self.root, release_archive(self.root), "0.1.0", "0" * 64)
+        status, out = self.fetch()
+        self.assertEqual(status, 1, out)
+        self.assertEqual([p.name for p in (self.root / "spec").iterdir()], ["earlier"])
+
+    def test_an_unpublished_release_is_named_as_such(self) -> None:
+        empty = self.root / "published"
+        empty.mkdir()
+        handler = functools.partial(Quiet, directory=str(empty))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(server.shutdown)
+            host, port = server.server_address[0], server.server_address[1]
+            url = f"http://{host!s}:{port}/processgrid-spec-0.1.0.tar.gz"
+            pin_archive(self.root, release_archive(self.root), "0.1.0", url=url)
+            status, out = self.fetch()
+        self.assertEqual(status, 1, out)
+        self.assertIn("specification 0.1.0 not yet published", out)
+        self.assertIn("answers 404", out)
+        self.assertFalse((self.root / "spec").exists())
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    """A file server that does not log every request."""
+
+    def log_message(self, *_: object) -> None:
+        """Log nothing."""
+
+
+class LocalArchive(Repository):
+    """``PROCESSGRID_SPEC_ARCHIVE`` names a local copy, checked like a download."""
+
+    def setUp(self) -> None:
+        """Pin a release whose url cannot be downloaded: only a local copy works."""
+        super().setUp()
+        self.archive = release_archive(self.root)
+        self.nowhere = f"file://{self.root / 'nowhere.tar.gz'}"
+
+    def fetch(self, local_archive: str | None) -> tuple[int, str]:
+        """Fetch into ``spec`` with ``local_archive`` as the local copy."""
+        return self.run_check(
+            "fetch", str(self.root / "spec"), local_archive=local_archive
+        )
+
+    def test_the_local_archive_is_used_instead_of_the_url(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        status, out = self.fetch(str(self.archive))
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"from {self.archive}", out)
+        self.assertTrue((self.root / "spec" / "conformance" / "cases").is_dir())
+
+    def test_a_local_archive_with_one_byte_changed_fails(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        data = bytearray(self.archive.read_bytes())
+        data[len(data) // 2] ^= 0x01
+        changed = self.root / "changed.tar.gz"
+        changed.write_bytes(bytes(data))
+        status, out = self.fetch(str(changed))
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"digest mismatch for {changed}", out)
+        self.assertFalse((self.root / "spec").exists())
+
+    def test_a_local_archive_of_another_version_fails(self) -> None:
+        pin_archive(self.root, self.archive, "9.9.9", url=self.nowhere)
+        status, out = self.fetch(str(self.archive))
+        self.assertEqual(status, 1, out)
+        self.assertIn("not the pinned version 9.9.9", out)
+        self.assertFalse((self.root / "spec").exists())
+
+    def test_a_missing_local_archive_fails(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0")
+        missing = self.root / "missing.tar.gz"
+        status, out = self.fetch(str(missing))
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"PROCESSGRID_SPEC_ARCHIVE names {missing}, which is not", out)
+        self.assertFalse((self.root / "spec").exists())
+
+    def test_an_unset_or_empty_variable_downloads_the_url(self) -> None:
+        for value in (None, ""):
+            pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+            status, out = self.fetch(value)
+            self.assertEqual(status, 1, out)
+            self.assertIn(f"cannot download {self.nowhere}", out)
+            self.assertFalse((self.root / "spec").exists())
+            pin_archive(self.root, self.archive, "0.1.0")
+            status, out = self.fetch(value)
+            self.assertEqual(status, 0, out)
+            self.assertIn(f"from file://{self.archive}", out)
+            shutil.rmtree(self.root / "spec")
 
 
 class ConformanceSlot(Repository):

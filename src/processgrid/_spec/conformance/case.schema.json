@@ -224,7 +224,7 @@
       "additionalProperties": false
     },
     "expectedDiagnostic": {
-      "description": "One diagnostic that must be reported. It is matched by `code`, `pointer` and `source`, and by `severity` when that is given; the other fields of a diagnostic are never compared.",
+      "description": "One diagnostic that must be reported. It is matched by `code`, `pointer` and `source`, by `severity` when that is given and by `expected` when that is given; the other fields of a diagnostic are never compared.",
       "type": "object",
       "properties": {
         "code": {
@@ -240,6 +240,9 @@
         "severity": {
           "description": "The severity the diagnostic must have. Left out, the severity is not compared.",
           "$ref": "../schemas/common/diagnostic.schema.json#/$defs/severity"
+        },
+        "expected": {
+          "$ref": "#/$defs/diagnosticExpected"
         }
       },
       "required": [
@@ -266,6 +269,9 @@
           "description": "The severity `error`, when a severity is given. Left out, the severity is not compared.",
           "type": "string",
           "const": "error"
+        },
+        "expected": {
+          "$ref": "#/$defs/diagnosticExpected"
         }
       },
       "required": [
@@ -295,6 +301,9 @@
             "warning",
             "info"
           ]
+        },
+        "expected": {
+          "$ref": "#/$defs/diagnosticExpected"
         }
       },
       "required": [
@@ -366,10 +375,11 @@
           "minLength": 1
         },
         "form": {
-          "description": "What `expression` holds. `expression`, the default when the member is left out: one expression on its own, without `${` and `}`. `manifest-string`: a string as it is written in a manifest, which the expression language divides into a whole value, a template or a literal with its embedded expressions delimited by `${` and `}`, so that a case can test the embedding itself.",
+          "description": "What `expression` holds. `expression`, the default when the member is left out: one expression on its own, without `${` and `}`. `manifest-string`: a string as it is written in a manifest, which the expression language divides into a whole value, a template or a literal with its embedded expressions delimited by `${` and `}`, so that a case can test the embedding itself. `member`: such a string written as the value of a member of an object in a manifest, the one position in which a whole value can be absent.",
           "enum": [
             "expression",
-            "manifest-string"
+            "manifest-string",
+            "member"
           ],
           "default": "expression"
         },
@@ -415,10 +425,13 @@
       "additionalProperties": true
     },
     "expressionExpect": {
-      "description": "The expected result of an expression case: a value, or an error identified by its diagnostic code.",
+      "description": "The expected result of an expression case: a value, an absent value, or an error identified by its diagnostic code.",
       "anyOf": [
         {
           "$ref": "#/$defs/valueExpect"
+        },
+        {
+          "$ref": "#/$defs/absentExpect"
         },
         {
           "$ref": "#/$defs/typeErrorExpect"
@@ -447,6 +460,25 @@
       "required": [
         "outcome",
         "value",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "absentExpect": {
+      "description": "The expression is well-typed and its value is absent: the member that holds it is left out of its object. Only a string of the form `member` can have this outcome.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "description": "`absent`: type checking succeeds and evaluation yields no value, because a field on the plain path that is the whole value is absent. Absent is not `null`.",
+          "const": "absent"
+        },
+        "type": {
+          "description": "The type that type checking assigns to the expression, which an absent value does not change.",
+          "$ref": "#/$defs/dataType"
+        }
+      },
+      "required": [
+        "outcome",
         "type"
       ],
       "additionalProperties": false
@@ -839,6 +871,9 @@
       "description": "The instant at which the manifests are checked, as an RFC 3339 date and time with an offset. Only a rule that says it reads the time of the check reads it; left out, such a rule is not checked.",
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "diagnosticExpected": {
+      "description": "The `expected` member the reported diagnostic must have, compared with it by the equality of JSON data. Left out, `expected` is not compared. A case states it only for a code whose definition fixes the shape of `expected`."
     }
   }
 }

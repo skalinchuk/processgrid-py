@@ -1,14 +1,14 @@
 {
-  "archiveSha256": "6ab2e87dcfa12d167d44e68d1148247cd904fc23c356fbe4867b302b5b7a9c10",
+  "archiveSha256": "e55b063623acb06545534f87b943fc66565120566e64e60e221d23839ee6b1b9",
   "files": {
-    "conformance/case.schema.json": "0e15cf27879cb66efd703af494b8ccf6bd8d929f658a9fe443b72263a164add4",
+    "conformance/case.schema.json": "b2d3423fb9ecf7ee5465eccfb5e777288357a8da1b3794a225d39d6d1f439dda",
     "conformance/result.schema.json": "f37724014d89ebfc5d569c24ddf8cb6b7703ac747e191a8d5cf55acee2e7bc8d",
     "profiles/json-schema-profile.schema.json": "f32d502414670959ad78770abc13e9af83f5ee54bb81c678b961603cdcb5b3fc",
     "schemas/agent.schema.json": "7d57f776793697b4013ffd217be060f20f960ce9f2d6e7718953cea9d38238c9",
     "schemas/common/connection-type-declarations.schema.json": "1f4ba83f20e18be07762697f01c6d272d0df9aeeb924f8c84d092a34a98cc91a",
     "schemas/common/connection-type.schema.json": "4952e3b79bddbcc6a8c4fed59441fcc96117e1ccefe458b45b83eddb254baee6",
     "schemas/common/connection-types.json": "b5b51f2c93ed5f58e9276a757d366e757306f8840d90f2ebbde520c2a90fae90",
-    "schemas/common/diagnostic-codes.json": "882f62acf37c27851ece5bd9ee0ec313ccd124e23fe3787d8c1b1c9b75078691",
+    "schemas/common/diagnostic-codes.json": "74f900eccfdb7187c60b5673de7a402e5505b8ffb0ecd5afad92d36f80e7acec",
     "schemas/common/diagnostic-codes.schema.json": "b5e89c4ab490b4d0fb830b412e574544bc88a9d1e4ad300b56d9f86c3fc2473b",
     "schemas/common/diagnostic.schema.json": "1f5c131d3782ce4b50adc9908c06524288d08ccb67750d02576d8e3ccd424c24",
     "schemas/common/duration.schema.json": "0440c2d30f1877055c734ebfaf8e3f5519ce8ba84b5b4626535b9cae40695572",
@@ -27,7 +27,7 @@
     "schemas/common/name.schema.json": "a3f570f4ba1902451a225d61f98043e6a728e71a482ee80adc159a61f543ce6b",
     "schemas/common/plain-path.schema.json": "4a09eedbd2c5c227d460fdb9dc94a61182e0e5a81c5951f37e0191be81d880e7",
     "schemas/common/run.schema.json": "aa768e98e8d1438cf424345c0ee73c019c20a61989cc6efdec0670df99974aa0",
-    "schemas/common/schema-diagnostics.json": "5229888852c8f76f5ff599407c349b4695b2c4a5281d4f55db9f1787564ed6c3",
+    "schemas/common/schema-diagnostics.json": "250ec9ca1fc926dd785f7132948c5af6684bd9a328e745063a4863e3abdb7fe9",
     "schemas/common/secret-reference.schema.json": "5ac6bc2289caff67ca34bd7933e2429bc14ecd30459f56bb37cf24f383c19940",
     "schemas/common/template.schema.json": "e760acf0c1ae9d67f687ec221e69010132ba699b5e06ddec92af51f8056a7a3a",
     "schemas/common/trigger-type-declarations.schema.json": "28eec5d46fbdb798df2234033ee7fef1d74cc74fe2e276c374c3216b29ce96d2",
@@ -67,7 +67,7 @@
     "schemas/triggers/manual.schema.json": "cb2c06175e747aef77c9b18210a6ed7e509227ddcb5657705229190e6fc4e673",
     "schemas/triggers/schedule.schema.json": "656061a67c0114d3804f1cdfb9723a9cc3797fc488310cf805b4fd1e8ca9725e",
     "schemas/triggers/state.schema.json": "ba4ff1083438817a8d8a440bdcd8045f6296034758f2cf8a4076158afb941a92",
-    "schemas/triggers/webhook.schema.json": "acc70f8fcdb3369408996b829e701773aaf75ced53f9f427896965f41b53a1f6"
+    "schemas/triggers/webhook.schema.json": "ad74aea64cabcd02f5917b3a141b3191053eb3d036f99dc67c6b523a65b8c3e3"
   },
-  "specVersion": "0.1.0"
+  "specVersion": "0.2.0"
 }
