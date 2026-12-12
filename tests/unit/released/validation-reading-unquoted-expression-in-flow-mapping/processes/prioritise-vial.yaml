@@ -1,0 +1,27 @@
+apiVersion: processgrid/v1alpha1
+kind: Process
+metadata:
+  name: prioritise-vial
+  version: "1.0.0"
+spec:
+  input:
+    type: object
+    properties:
+      urgent:
+        type: boolean
+    required:
+      - urgent
+    additionalProperties: false
+  output:
+    type: object
+    properties:
+      priority:
+        type: string
+    required:
+      - priority
+    additionalProperties: false
+  start: done
+  steps:
+    done:
+      kind: end
+      output: {priority: ${ input.urgent ? 'high' : 'normal' }}

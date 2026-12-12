@@ -33,7 +33,7 @@ from yaml.scanner import Scanner, ScannerError
 from yaml.tokens import ScalarToken, Token
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics import Diagnostic, child, error
+from processgrid.core.diagnostics import Diagnostic, Fix, child, error
 from processgrid.core.documents import scalars
 from processgrid.core.documents.result import (
     DUPLICATE_KEY,
@@ -130,6 +130,21 @@ class _PureParser(Reader, Scanner, Parser):
         """Skip the rest of a block scalar header: separation, a comment and the line break."""
         _block_header_end(self)
 
+    def scan_flow_scalar_non_spaces(self, double: bool, start_mark: Mark) -> list[str]:
+        """Scan text of a quoted scalar, refusing an escape beyond U+10FFFF as libyaml does."""
+        try:
+            # The stubs of PyYAML leave the method untyped; it returns the chunks of the text.
+            chunks: list[str] = Scanner.scan_flow_scalar_non_spaces(  # pyright: ignore[reportUnknownMemberType]
+                self,
+                double,
+                # The mark only gives the context of the scanner's own errors, never in a message.
+                start_mark,  # pragma: no mutate
+            )
+        except ValueError:
+            # chr() of the code of an escape beyond U+10FFFF; the scanner stands at its digits.
+            raise _error(_INVALID_ESCAPE, self) from None
+        return chunks
+
     def add_indent(self, column: int) -> bool:
         """Open a block level at ``column``, refusing one beyond the nesting libyaml allows."""
         # The stubs of PyYAML leave the parameter of add_indent untyped; it is the column, an int.
@@ -148,6 +163,7 @@ class _PureParser(Reader, Scanner, Parser):
 
 
 _TOO_DEEP = "exceeded maximum nesting depth"
+_INVALID_ESCAPE = "found invalid Unicode character escape code"
 _BREAKS = "\r\n\x85\u2028\u2029"
 _LINE_END = "\0" + _BREAKS
 _BLANK_OR_END = " \t" + _LINE_END
@@ -294,10 +310,11 @@ def _events(text: str, *, pure: bool) -> list[Event]:
     try:
         events = _drain(c_parser)
     except yaml.MarkedYAMLError as problem:
-        if problem.problem != _TAB_IN_BLOCK_INDENTATION:
+        if problem.problem not in _READ_BY_THE_PURE_PARSER:
             raise
         # libyaml refuses a tab that follows the detected indentation of a block scalar, which
-        # YAML 1.2 reads as content; the pure parser reads it as YAML 1.2 does.
+        # YAML 1.2 reads as content, and the escape of a surrogate, which is half of a pair in
+        # JSON; the pure parser reads the first as YAML 1.2 does and yields the surrogates.
         return _drain(_PureParser(text))
     finally:
         c_parser.dispose()
@@ -306,7 +323,10 @@ def _events(text: str, *, pure: bool) -> list[Event]:
     return events
 
 
-_TAB_IN_BLOCK_INDENTATION = "found a tab character where an indentation space is expected"
+_READ_BY_THE_PURE_PARSER = (
+    "found a tab character where an indentation space is expected",
+    _INVALID_ESCAPE,
+)
 
 
 _HEADER_WITH_COMMENT = re.compile("[|>][-+1-9]*#")
@@ -340,11 +360,34 @@ def _drain(parser: _Events) -> list[Event]:
     return events
 
 
-def _where(problem: yaml.YAMLError) -> str:
-    if isinstance(problem, yaml.MarkedYAMLError) and problem.problem_mark is not None:
-        mark = problem.problem_mark
-        return f"{problem.problem} (line {mark.line + 1}, column {mark.column + 1})"
-    return str(problem)
+# A problem that libyaml words differently from the pure parser, in the words of the latter.
+_SAME_PROBLEM = {
+    "mapping values are not allowed in this context": "mapping values are not allowed here",
+}
+_LINE_BREAK = re.compile("\r\n|\r|\n")
+
+
+def _not_well_formed(problem: yaml.YAMLError, text: str, source: str | None) -> Unreadable:
+    """Return the diagnostic of ``text``, which is not well-formed YAML.
+
+    When the line on which the parser reports the error holds ``${``, the diagnostic carries the
+    fix the specification gives such a line: quote the string that holds the expression.
+    """
+    if not isinstance(problem, yaml.MarkedYAMLError) or problem.problem_mark is None:
+        return _not_one_document(f"it is not well-formed YAML: {problem}", source)
+    mark = problem.problem_mark
+    words = _SAME_PROBLEM.get(str(problem.problem), problem.problem)
+    where = f"(line {mark.line + 1}, column {mark.column + 1})"
+    fix = None
+    # The parsers count the line breaks of YAML 1.2 only: the others are hidden (_hide_breaks).
+    # libyaml may report an error at the end of the text, on a line after the last.
+    lines = _LINE_BREAK.split(text)
+    if mark.line < len(lines) and "${" in lines[mark.line]:
+        fix = Fix(
+            f"Quote the string that holds the expression on line {mark.line + 1}: "
+            "write it between double quotes."
+        )
+    return _not_one_document(f"it is not well-formed YAML: {words} {where}", source, fix)
 
 
 @dataclass
@@ -386,13 +429,6 @@ class _Mapping:
         return self.pointer if self.detached or self.key is None else child(self.pointer, self.key)
 
 
-class _InProgress:
-    """The value of an anchor whose node is still being composed: an alias to it is a cycle."""
-
-
-_IN_PROGRESS = _InProgress()
-
-
 class _Composer:
     """Composes the events of one document into JSON data, collecting diagnostics."""
 
@@ -401,7 +437,8 @@ class _Composer:
         self.restore = restore
         """The translation from the stand-ins of ``_hide_breaks`` back to the characters."""
         self.diagnostics: list[Diagnostic] = []
-        self.anchors: dict[str, JsonValue | _InProgress] = {}
+        self.anchors: dict[str, JsonValue | _Sequence | _Mapping] = {}
+        """The node each anchor names now: a collection still being composed, or its value."""
         self.stack: list[_Sequence | _Mapping] = []
         self.result: JsonValue = None  # pragma: no mutate - every document has a root node
 
@@ -455,7 +492,7 @@ class _Composer:
     def alias(self, event: AliasEvent) -> None:
         name = str(event.anchor)
         value = self.anchors[name]
-        if isinstance(value, _InProgress):
+        if isinstance(value, _Sequence | _Mapping):
             self.not_json(self.pointer(), f"the alias '*{name}' makes the data recursive")
             value = None
         self.add(None, value)
@@ -470,13 +507,18 @@ class _Composer:
         if refused is not None:
             self.not_json(collection.pointer, refused.reason)
         if event.anchor is not None:
-            self.anchors[event.anchor] = _IN_PROGRESS
+            # An alias to the collection while it is being composed makes the data recursive.
+            self.anchors[event.anchor] = collection
         self.stack.append(collection)
 
     def end(self) -> None:
         collection = self.stack.pop()
         value = collection.items if isinstance(collection, _Sequence) else collection.members
-        self.add(collection.anchor, value)
+        anchor = collection.anchor
+        # The anchor names the value now, unless a node inside was given the same anchor since.
+        if anchor is not None and self.anchors[anchor] is collection:
+            self.anchors[anchor] = value
+        self.add(None, value)
 
     def add(self, anchor: str | None, value: JsonValue) -> None:
         if anchor is not None:
@@ -522,15 +564,34 @@ def _undefined_alias(events: list[Event]) -> str | None:
     return None
 
 
+def _paired(value: str) -> str | None:
+    r"""Return ``value`` with each pair of surrogates as the character it stands for, if any.
+
+    Only an escape writes a surrogate. A high surrogate followed by a low one, as JSON writes a
+    character beyond the basic plane (``"\ud83d\ude00"``), is that character; ``None`` when a
+    surrogate is not part of such a pair.
+    """
+    codec = "utf-16-le"  # pragma: no mutate - codec names are case-insensitive
+    try:
+        return value.encode(codec, "surrogatepass").decode(codec)
+    except UnicodeDecodeError:
+        return None
+
+
 def _refusal(events: list[Event]) -> str | None:
-    """Return why the events are not one YAML document of JSON strings, or None when they are."""
+    """Return why the events are not one YAML document of JSON strings, or None when they are.
+
+    A pair of surrogates in a scalar is replaced by the character it stands for.
+    """
     documents = sum(isinstance(event, DocumentStartEvent) for event in events)
     if documents != 1:
         return f"it holds {documents} documents"
     for event in events:
         if isinstance(event, ScalarEvent) and lone_surrogate(event.value) is not None:
-            # libyaml refuses an escaped surrogate as a parse error; the pure parser yields it.
-            return "a string holds a lone surrogate"
+            paired = _paired(event.value)
+            if paired is None:
+                return "a string holds a lone surrogate"
+            event.value = paired
     undefined = _undefined_alias(events)
     if undefined is not None:
         return f"the alias '*{undefined}' names no anchor before it"
@@ -539,17 +600,24 @@ def _refusal(events: list[Event]) -> str | None:
 
 _YAML_1_1_BREAKS = "\x85\u2028\u2029"
 _PRIVATE_USE = range(0xE000, 0xF900)  # pragma: no mutate - any private-use characters serve
+# Every escape of a double-quoted scalar that can write a character of _PRIVATE_USE; "\x" writes
+# none, and a pair of surrogate escapes writes a character beyond the basic plane.
+_WIDE_ESCAPE = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
 
 
 def _hide_breaks(text: str) -> tuple[str, dict[int, str]]:
-    """Return ``text`` with stand-ins for the line breaks of YAML 1.1, and how to restore them.
+    r"""Return ``text`` with stand-ins for the line breaks of YAML 1.1, and how to restore them.
 
     YAML 1.2 reads U+0085, U+2028 and U+2029 as ordinary characters; both parsers read them as
-    line breaks, as YAML 1.1 does. Each is replaced by a private-use character that ``text`` does
-    not hold, which both parsers read as an ordinary character, and restored in every scalar.
+    line breaks, as YAML 1.1 does. Each is replaced by a private-use character, which both parsers
+    read as an ordinary character, and restored in every scalar. A stand-in is a character that
+    nothing in ``text`` can write: ``text`` does not hold it, and no escape in it names it (read
+    as if every ``\u`` were an escape, which only leaves out more characters), so that every
+    stand-in in a scalar comes from a line break and is restored to it.
     """
-    # Any private-use character absent from the text serves: where the search starts is free.
-    free = (chr(code) for code in _PRIVATE_USE if chr(code) not in text)
+    named = {int(match.group(1) or match.group(2), 16) for match in _WIDE_ESCAPE.finditer(text)}
+    # Any private-use character that nothing writes serves: where the search starts is free.
+    free = (chr(code) for code in _PRIVATE_USE if code not in named and chr(code) not in text)
     stand_ins = {character: next(free) for character in _YAML_1_1_BREAKS if character in text}
     restore = {ord(stand_in): character for character, stand_in in stand_ins.items()}
     hide = {ord(character): stand_in for character, stand_in in stand_ins.items()}
@@ -570,11 +638,12 @@ def read_yaml(
     """
     try:
         text, restore = _hide_breaks(decode(data))
-        events = _events(text, pure=pure)
     except UnicodeDecodeError as problem:
         return _not_one_document(f"the bytes are not text: {problem.reason}", source)
+    try:
+        events = _events(text, pure=pure)
     except yaml.YAMLError as problem:
-        return _not_one_document(f"it is not well-formed YAML: {_where(problem)}", source)
+        return _not_well_formed(problem, text, source)
     refusal = _refusal(events)
     if refusal is not None:
         return _not_one_document(refusal, source)
@@ -585,6 +654,17 @@ def read_yaml(
     return Parsed(value)
 
 
-def _not_one_document(reason: str, source: str | None) -> Unreadable:
+def _not_one_document(reason: str, source: str | None, fix: Fix | None = None) -> Unreadable:
     message = f"The file is not one YAML document: {reason}."
-    return Unreadable((error(NOT_ONE_DOCUMENT, "", message, source=source),))
+    return Unreadable(
+        (
+            Diagnostic(
+                code=NOT_ONE_DOCUMENT,
+                severity="error",
+                pointer="",
+                message=message,
+                source=source,
+                fix=fix,
+            ),
+        )
+    )

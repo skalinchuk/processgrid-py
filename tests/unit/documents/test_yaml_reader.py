@@ -4,10 +4,13 @@ Every test that takes ``pure`` runs with the parser of libyaml and with the pure
 """
 
 import codecs
+import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from processgrid.core.diagnostics import Fix
 from processgrid.core.documents import (
     C_LOADER_AVAILABLE,
     DUPLICATE_KEY,
@@ -261,6 +264,43 @@ def test_an_anchor_can_be_named_again(pure: bool) -> None:
 
 
 @both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("a: &k [ &k inner ]\nb: *k\n", {"a": ["inner"], "b": "inner"}),
+        ("a: &k {x: &k inner}\nb: *k\n", {"a": {"x": "inner"}, "b": "inner"}),
+        ("a: &k [&k [&k deep]]\nb: *k\n", {"a": [["deep"]], "b": "deep"}),
+        ("a: &k [&k [1], 2]\nb: *k\n", {"a": [[1], 2], "b": [1]}),
+        ("a: &k {&k key: 1}\nb: *k\n", {"a": {"key": 1}, "b": "key"}),
+        ("a: &k [&k inner, *k]\nb: *k\n", {"a": ["inner", "inner"], "b": "inner"}),
+        ("a: &j [&k inner]\nb: *j\nc: *k\n", {"a": ["inner"], "b": ["inner"], "c": "inner"}),
+        ("a: &k [1, [&x 2]]\nb: *k\n", {"a": [1, [2]], "b": [1, [2]]}),
+    ],
+    ids=[
+        "sequence",
+        "mapping",
+        "deeper",
+        "inner-collection",
+        "key",
+        "alias-inside",
+        "other-name",
+        "ordinary",
+    ],
+)
+def test_an_alias_names_the_node_its_anchor_was_last_given_to(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    # YAML 1.2.2, 3.2.2.2: an alias refers to the most recent node with its anchor, even when
+    # that node is inside the collection that was given the anchor first.
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+def test_an_alias_to_the_inner_node_of_a_rebound_anchor_is_recursive(pure: bool) -> None:
+    assert refusal("a: &k [&k [*k]]\n", pure=pure) == [(NOT_JSON_DATA, "/a/0/0")]
+
+
+@both_parsers
 def test_an_alias_as_a_key(pure: bool) -> None:
     assert value_of("- &k name\n- {*k : v}\n", pure=pure) == ["name", {"name": "v"}]
 
@@ -407,6 +447,56 @@ def test_the_line_breaks_of_yaml_1_1_are_ordinary_characters(pure: bool) -> None
     assert value_of("\u2029: |\n  a\x85\u2028\n", pure=pure) == {"\u2029": "a\x85\u2028\n"}
     assert value_of("[\ue000\x85\ue001\u2028]", pure=pure) == ["\ue000\x85\ue001\u2028"]
     assert value_of("k: \x85\x85\n", pure=pure) == {"k": "\x85\x85"}
+
+
+# Escapes of the first private-use characters, which the reader would otherwise take as stand-ins
+# for the line breaks of YAML 1.1, each spelt in a form a double-quoted scalar accepts.
+PRIVATE_ESCAPES = "\\ue000\\uE001\\U0000e002"
+PRIVATE_DECODED = "\ue000\ue001\ue002"
+BREAKS = "\x85\u2028\u2029"
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        (
+            f'["{BREAKS}", "{PRIVATE_ESCAPES}"]',
+            [BREAKS, PRIVATE_DECODED],
+        ),
+        (
+            f'"{PRIVATE_ESCAPES}{BREAKS}": "{BREAKS}{PRIVATE_ESCAPES}"',
+            {PRIVATE_DECODED + BREAKS: BREAKS + PRIVATE_DECODED},
+        ),
+        (
+            f"'{PRIVATE_ESCAPES}{BREAKS}': '{BREAKS}{PRIVATE_ESCAPES}'",
+            {PRIVATE_ESCAPES + BREAKS: BREAKS + PRIVATE_ESCAPES},
+        ),
+        (
+            f"{PRIVATE_ESCAPES}{BREAKS}: {BREAKS}{PRIVATE_ESCAPES}\n",
+            {PRIVATE_ESCAPES + BREAKS: BREAKS + PRIVATE_ESCAPES},
+        ),
+        (
+            f'k: |\n  {PRIVATE_ESCAPES}{BREAKS}\nl: >-\n  {BREAKS}\nm: "{PRIVATE_ESCAPES}"\n',
+            {"k": PRIVATE_ESCAPES + BREAKS + "\n", "l": BREAKS, "m": PRIVATE_DECODED},
+        ),
+        (
+            f'? |\n  {BREAKS}\n: "{PRIVATE_ESCAPES}"\n',
+            {BREAKS + "\n": PRIVATE_DECODED},
+        ),
+    ],
+    ids=["flow-sequence", "double-quoted", "single-quoted", "plain", "block", "block-key"],
+)
+def test_an_escaped_private_use_character_is_not_taken_for_a_line_break(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+def test_a_literal_private_use_character_beside_a_line_break_stays_itself(pure: bool) -> None:
+    text = f'"\ue000{BREAKS}\\ue001": "\\U0000E002{BREAKS}\ue003"'
+    assert value_of(text, pure=pure) == {"\ue000" + BREAKS + "\ue001": "\ue002" + BREAKS + "\ue003"}
 
 
 @both_parsers
@@ -901,10 +991,71 @@ def test_the_reason_a_text_is_not_one_document(data: bytes, reason: str, pure: b
     ]
 
 
-def test_a_lone_surrogate_the_pure_parser_reads_is_refused() -> None:
+LONE_SURROGATE = "The file is not one YAML document: a string holds a lone surrogate."
+
+
+@both_parsers
+def test_a_lone_surrogate_is_refused_alike(pure: bool) -> None:
     # libyaml refuses the escape itself; the pure parser reads it and the reader refuses it.
-    assert message('["\\ud800"]', pure=True) == (
-        "The file is not one YAML document: a string holds a lone surrogate."
+    assert message('["\\ud800"]', pure=pure) == LONE_SURROGATE
+
+
+def test_the_bytes_of_a_standard_json_writer_are_read_by_default() -> None:
+    data = json.dumps({"label": "\U0001f600"}).encode()
+    assert b"\\ud83d\\ude00" in data
+    assert read_document(data) == Parsed({"label": "\U0001f600"})
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ('{"label": "\\ud83d\\ude00"}', {"label": "\U0001f600"}),
+        ('{"\\uD83D\\uDE00": "x"}', {"\U0001f600": "x"}),
+        ('"a\\udbff\\udfffb\\ud800\\udc00"', "a\U0010ffffb\U00010000"),
+        (
+            '["\\ud83d\\ude00\\ud83d\\ude01", "\\ud83d\\ude02"]',
+            ["\U0001f600\U0001f601", "\U0001f602"],
+        ),
+    ],
+    ids=["value", "key", "limits", "several"],
+)
+def test_a_pair_of_surrogate_escapes_is_one_character(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"label": "\\ud83d"}',
+        '{"label": "\\ude00"}',
+        '{"label": "\\ude00\\ud83d"}',
+        '{"label": "\\ud83d \\ude00"}',
+        '{"label": "\\ud83d\\ud83d\\ude00"}',
+        '{"\\ud83d": "x"}',
+    ],
+    ids=["high", "low", "reversed", "apart", "high-then-pair", "key"],
+)
+def test_a_surrogate_outside_a_pair_is_refused(text: str, pure: bool) -> None:
+    assert message(text, pure=pure) == LONE_SURROGATE
+
+
+def test_a_surrogate_pair_in_the_default_entry_point_and_a_lone_one() -> None:
+    assert read_document(b'"\\ud83d\\ude00"') == Parsed("\U0001f600")
+    reading = read_document(b'"\\ud83d"', source="x.yaml")
+    assert isinstance(reading, Unreadable)
+    assert [(d.code, d.pointer, d.message) for d in reading.diagnostics] == [
+        (NOT_ONE_DOCUMENT, "", LONE_SURROGATE)
+    ]
+
+
+@both_parsers
+def test_an_escape_beyond_the_last_code_point_is_refused_alike(pure: bool) -> None:
+    assert message('a: "\\U00110000"\n', pure=pure) == (
+        NOT_WELL_FORMED + "found invalid Unicode character escape code (line 1, column 7)."
     )
 
 
@@ -913,3 +1064,128 @@ def test_a_character_yaml_does_not_allow_is_named(pure: bool) -> None:
     assert message(b"a: \x01", pure=pure).startswith(
         NOT_WELL_FORMED + "unacceptable character #x0001: "
     )
+
+
+@both_parsers
+def test_an_error_without_a_line_names_its_source_and_gets_no_fix(pure: bool) -> None:
+    reading = read_yaml(b"a: ${ \x01 }", source="x.yaml", pure=pure)
+    assert isinstance(reading, Unreadable)
+    assert [(d.code, d.source, d.fix) for d in reading.diagnostics] == [
+        (NOT_ONE_DOCUMENT, "x.yaml", None)
+    ]
+
+
+# --- The fix of an unquoted expression ----------------------------------------------------------
+
+RELEASED = Path(__file__).parent.parent / "released"
+
+
+def released(case: str, path: str) -> bytes:
+    """Return the bytes of a file given by a released case of the specification's suite."""
+    return (RELEASED / case / path).read_bytes()
+
+
+QUOTING_FIX = (
+    "Quote the string that holds the expression on line {line}: write it between double quotes."
+)
+
+
+def quoting_fix(line: int) -> Fix:
+    return Fix(QUOTING_FIX.format(line=line))
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("case", "line", "column"),
+    [
+        ("validation-reading-unquoted-conditional", 28, 44),
+        ("validation-reading-unquoted-object-literal", 27, 29),
+        ("validation-reading-unquoted-expression-in-flow-mapping", 27, 27),
+    ],
+)
+def test_an_unquoted_expression_gets_a_fix_that_names_its_line(
+    case: str, line: int, column: int, pure: bool
+) -> None:
+    source = "processes/prioritise-vial.yaml"
+    reading = read_yaml(released(case, source), source=source, pure=pure)
+    assert isinstance(reading, Unreadable)
+    [diagnostic] = reading.diagnostics
+    assert (diagnostic.code, diagnostic.pointer, diagnostic.source) == (
+        NOT_ONE_DOCUMENT,
+        "",
+        source,
+    )
+    assert diagnostic.message.endswith(f" (line {line}, column {column}).")
+    assert diagnostic.fix == quoting_fix(line)
+    # A description, and no replacement: the document has no data a pointer could address.
+    assert diagnostic.to_json()["fix"] == {"description": QUOTING_FIX.format(line=line)}
+
+
+@both_parsers
+def test_an_error_on_a_line_without_an_expression_gets_no_fix(pure: bool) -> None:
+    source = "processes/prioritise-vial.yaml"
+    data = released("validation-reading-colon-outside-expression", source)
+    reading = read_yaml(data, source=source, pure=pure)
+    assert isinstance(reading, Unreadable)
+    [diagnostic] = reading.diagnostics
+    assert (diagnostic.code, diagnostic.pointer, diagnostic.source) == (
+        NOT_ONE_DOCUMENT,
+        "",
+        source,
+    )
+    assert diagnostic.message.endswith(" (line 6, column 33).")
+    # The file holds an expression, on another line than the error.
+    assert b"${" in data
+    assert diagnostic.fix is None
+
+
+@both_parsers
+def test_an_unquoted_expression_cut_by_a_comment_is_read(pure: bool) -> None:
+    source = "processes/label-vial.yaml"
+    data = released("validation-reading-unquoted-comment-in-expression", source)
+    value = value_of(data, pure=pure)
+    assert isinstance(value, dict)
+    spec = value["spec"]
+    assert isinstance(spec, dict)
+    assert spec["steps"] == {"done": {"kind": "end", "output": {"label": "${ 'vial"}}}
+
+
+@pytest.mark.skipif(not C_LOADER_AVAILABLE, reason="libyaml is not available")
+@pytest.mark.parametrize(
+    "case",
+    ["validation-reading-unquoted-conditional", "validation-reading-unquoted-object-literal"],
+)
+def test_both_parsers_give_the_same_diagnostic_of_an_unquoted_expression(case: str) -> None:
+    source = "processes/prioritise-vial.yaml"
+    data = released(case, source)
+    assert read_yaml(data, source=source) == read_yaml(data, source=source, pure=True)
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("a: ${ x ? 1 : 2 }\n", 1),
+        ("a: 1\nb: [${ x }]\n", 2),
+        ("a: 1\r\nb: 2\r\nc: ${ x ? 1 : 2 }\r\n", 3),
+        ("a: 1\rb: 2\rc: ${ x ? 1 : 2 }\r", 3),
+        ("a: 1\u2028\nb: ${ x ? 1 : 2 }\n", 2),
+        ("a: '${ x }'\nb: c: d\n", None),
+        ("a: [\n${ x }\n", 2),
+        ("a: ${ x }\n- b\n", None),
+        ("- ${ x }\nb", None),
+        ("a: 1\n  b: ${ x }\nc: $ {x ? 1 : 2}\n", 2),
+    ],
+)
+def test_the_fix_is_given_by_the_line_of_the_error(text: str, line: int | None, pure: bool) -> None:
+    reading = read_yaml(text.encode(), pure=pure)
+    assert isinstance(reading, Unreadable)
+    [diagnostic] = reading.diagnostics
+    assert diagnostic.fix == (None if line is None else quoting_fix(line))
+
+
+@both_parsers
+def test_a_refusal_after_parsing_gets_no_fix(pure: bool) -> None:
+    reading = read_yaml(b"a: ${ x }\n---\nb: ${ y }\n", pure=pure)
+    assert isinstance(reading, Unreadable)
+    assert [d.fix for d in reading.diagnostics] == [None]

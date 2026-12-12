@@ -12,6 +12,7 @@ The core reads no files: the bytes of every file are passed in.
 
 import hashlib
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.canonical import Canonical, NotCanonical, canonical
@@ -24,6 +25,10 @@ DESCRIPTOR = "processgrid.yaml"
 
 LOCKFILE = "processgrid.lock"
 """The lockfile of a package, at its root: not one of the files of the package."""
+
+
+_MANIFEST = "/manifest"
+"""The pointer of the manifest in its digest document."""
 
 
 def _hash(data: bytes) -> str:
@@ -60,9 +65,19 @@ def manifest_digest(
 
     ``files`` maps the path of each file the manifest refers to, by a file reference or by a
     reference to a schema file, directly or through another schema file, to its bytes. A manifest
-    whose data has a number that does not survive canonical JSON has no digest.
+    whose data has a number that does not survive canonical JSON has no digest; its diagnostics
+    point into ``manifest``, the document that ``source`` names, not into the digest document.
     """
-    return value_digest(digest_document(manifest, files or {}), source=source)
+    digest = value_digest(digest_document(manifest, files or {}), source=source)
+    if isinstance(digest, str):
+        return digest
+    # Every number of the digest document is in its manifest: the files have digests, strings.
+    return NotCanonical(
+        tuple(
+            replace(diagnostic, pointer=diagnostic.pointer.removeprefix(_MANIFEST))
+            for diagnostic in digest.diagnostics
+        )
+    )
 
 
 def _check_path(path: str) -> None:
@@ -95,7 +110,8 @@ def package_digest(
     """Return the digest of a package from the data of its descriptor and its files.
 
     ``files`` maps the path of every regular file under the root of the package to its bytes; the
-    files that are not files of the package (``package_files``) are left out here.
+    files that are not files of the package (``package_files``) are left out here. Diagnostics
+    point into ``descriptor``, the document that ``source`` names.
     """
     kept = package_files(files)
     return manifest_digest(descriptor, {path: files[path] for path in kept}, source=source)

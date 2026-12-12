@@ -1,5 +1,6 @@
 """Canonical JSON by RFC 8785, with the specification's rule for numbers that do not survive it."""
 
+import decimal
 import struct
 from decimal import Decimal
 
@@ -74,38 +75,38 @@ def test_nan_and_infinity_have_no_text(hexadecimal: str) -> None:
         number_text(double(hexadecimal))
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        (1, "1"),
-        (-1, "-1"),
-        (0, "0"),
-        (Decimal("1.0"), "1"),
-        (Decimal("0.50"), "0.5"),
-        (Decimal("5e-1"), "0.5"),
-        (Decimal("1e2"), "100"),
-        (Decimal("1e-7"), "1e-7"),
-        (Decimal("1e-6"), "0.000001"),
-        (Decimal("1.5e-6"), "0.0000015"),
-        (Decimal("1e20"), "100000000000000000000"),
-        (Decimal("1e21"), "1e+21"),
-        (Decimal("1.5e21"), "1.5e+21"),
-        (Decimal("123.456"), "123.456"),
-        (Decimal("-0.0"), "0"),
-        (Decimal("-0"), "0"),
-        (Decimal("0.1"), "0.1"),
-        (Decimal("2.5"), "2.5"),
-        (9007199254740992, "9007199254740992"),
-        (2**53 + 2, "9007199254740994"),
-        (1152921504606847000, "1152921504606847000"),
-        (10**21, "1e+21"),
-        (Decimal("1E30"), "1e+30"),
-        (Decimal("4.50"), "4.5"),
-        (Decimal("2e-3"), "0.002"),
-        (Decimal("1e-27"), "1e-27"),
-        (Decimal("12.5e1"), "125"),
-    ],
-)
+NUMBERS: list[tuple[int | Decimal, str]] = [
+    (1, "1"),
+    (-1, "-1"),
+    (0, "0"),
+    (Decimal("1.0"), "1"),
+    (Decimal("0.50"), "0.5"),
+    (Decimal("5e-1"), "0.5"),
+    (Decimal("1e2"), "100"),
+    (Decimal("1e-7"), "1e-7"),
+    (Decimal("1e-6"), "0.000001"),
+    (Decimal("1.5e-6"), "0.0000015"),
+    (Decimal("1e20"), "100000000000000000000"),
+    (Decimal("1e21"), "1e+21"),
+    (Decimal("1.5e21"), "1.5e+21"),
+    (Decimal("123.456"), "123.456"),
+    (Decimal("-0.0"), "0"),
+    (Decimal("-0"), "0"),
+    (Decimal("0.1"), "0.1"),
+    (Decimal("2.5"), "2.5"),
+    (9007199254740992, "9007199254740992"),
+    (2**53 + 2, "9007199254740994"),
+    (1152921504606847000, "1152921504606847000"),
+    (10**21, "1e+21"),
+    (Decimal("1E30"), "1e+30"),
+    (Decimal("4.50"), "4.5"),
+    (Decimal("2e-3"), "0.002"),
+    (Decimal("1e-27"), "1e-27"),
+    (Decimal("12.5e1"), "125"),
+]
+
+
+@pytest.mark.parametrize(("value", "expected"), NUMBERS)
 def test_a_number_is_written_as_rfc_8785_writes_its_double(
     value: int | Decimal, expected: str
 ) -> None:
@@ -304,4 +305,77 @@ def test_the_fix_of_a_number_that_does_not_survive() -> None:
     assert fix.description == (
         "Write the number so that it is an IEEE 754 double exactly, "
         "or as an integer of minor units."
+    )
+
+
+# Decimal contexts unlike the default: canonical JSON is the same under each.
+CONTEXTS = [
+    decimal.Context(prec=1),
+    decimal.Context(prec=3, rounding=decimal.ROUND_DOWN),
+    decimal.Context(prec=5, rounding=decimal.ROUND_CEILING, Emin=-9, Emax=9),
+    decimal.Context(
+        traps=[
+            decimal.Inexact,
+            decimal.Rounded,
+            decimal.Subnormal,
+            decimal.Clamped,
+            decimal.Overflow,
+            decimal.Underflow,
+        ]
+    ),
+]
+
+
+@pytest.mark.parametrize("context", CONTEXTS, ids=["prec-1", "prec-3-down", "narrow", "traps"])
+def test_canonical_json_does_not_depend_on_the_decimal_context(context: decimal.Context) -> None:
+    with decimal.localcontext(context):
+        assert canonical(Decimal("12.34")) == Canonical(b"12.34")
+        for value, expected in NUMBERS:
+            assert exact_number_text(value) == expected
+            assert text_of([value]) == f"[{expected}]"
+        for hexadecimal, expected in APPENDIX_B:
+            assert number_text(double(hexadecimal)) == expected
+            assert text_of(Decimal(repr(double(hexadecimal)))) == expected
+        form = canonical({"a": 9007199254740993, "b": Decimal("1e400")})
+        assert isinstance(form, NotCanonical)
+        assert [d.pointer for d in form.diagnostics] == ["/a", "/b"]
+
+
+def not_exact_message(data: bytes) -> str:
+    reading = read_json(data)
+    assert isinstance(reading, Parsed), reading
+    form = canonical(reading.value)
+    assert isinstance(form, NotCanonical), form
+    [diagnostic] = form.diagnostics
+    assert (diagnostic.code, diagnostic.pointer) == (NUMBER_NOT_EXACT, "")
+    return diagnostic.message
+
+
+# The interpreter writes an int of at most 4300 digits by default and raises beyond.
+@pytest.mark.parametrize(
+    ("data", "number"),
+    [
+        (b"1" + b"0" * 4299, "1" + "0" * 4299),
+        (b"-1" + b"0" * 4299, "-1" + "0" * 4299),
+        (b"1" + b"0" * 4300, "1.0000000000000000…e+4300"),
+        (b"-1" + b"0" * 4300, "-1.0000000000000000…e+4300"),
+        (b"123456789012345678" + b"9" * 5000, "1.2345678901234567…e+5017"),
+        (b"0." + b"0" * 10 + b"1" * 4301, "1.1111111111111111…e-11"),
+        (b"1" * 4299 + b".5", "1" * 4299 + ".5"),
+        (b"1" * 4300 + b".5", "1.1111111111111111\u2026e+4299"),
+    ],
+    ids=[
+        "4300-digits",
+        "4300-digits-negative",
+        "4301-digits",
+        "4301-digits-negative",
+        "5018-digits",
+        "long-fraction",
+        "4300-digit-decimal",
+        "4301-digit-decimal",
+    ],
+)
+def test_a_number_of_any_length_is_described(data: bytes, number: str) -> None:
+    assert not_exact_message(data) == (
+        f"The number {number} cannot be written exactly in canonical JSON."
     )

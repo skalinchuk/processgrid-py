@@ -62,12 +62,15 @@ def number_text(value: float) -> str:
         return "0"
     if value < 0:  # pragma: no mutate - zero has returned already, so "<=" is the same
         return "-" + number_text(-value)
-    # The shortest digits that read back as the value, without leading or trailing zeros.
-    _, digit_tuple, exponent = Decimal(repr(value)).normalize().as_tuple()
-    digits = "".join(map(str, digit_tuple))
+    # The shortest digits that read back as the value (repr writes them without leading zeros),
+    # taken from the digits and exponent of the exact decimal, not by arithmetic, which would
+    # round under the caller's decimal context.
+    _, digit_tuple, exponent = Decimal(repr(value)).as_tuple()
+    written = "".join(map(str, digit_tuple))
+    digits = written.rstrip("0")  # pragma: no mutate - "XX0XX" strips the same from digits
     count = len(digits)
     # value = 0.<digits> * 10**point; the exponent of a finite value is an int.
-    point = count + int(exponent)
+    point = len(written) + int(exponent)
     if point > _PLAIN_LIMIT or point <= _SMALL_LIMIT:
         head = digits[0] + ("." + digits[1:] if count > 1 else "")
         return f"{head}e{point - 1:+d}"
@@ -201,13 +204,35 @@ def _open(
     work.extend(reversed(ordered))
 
 
+# The most digits a number is written with in full: the interpreter's default limit on writing an
+# int, beyond which str() raises. Beyond it, its first _LEADING digits and its exponent are given.
+_LONGEST = 4300
+_LEADING = 17
+
+
+def _number_words(number: int | Decimal) -> str:
+    """Return the text of ``number`` for a message, shortened when it has too many digits.
+
+    The digits come from the exact decimal of the number, never from writing an int, which the
+    interpreter refuses beyond its limit.
+    """
+    exact = Decimal(number)
+    sign, digits, exponent = exact.as_tuple()
+    if len(digits) <= _LONGEST:
+        return str(exact)
+    # A number of so many digits is finite: its exponent is an int.
+    point = len(digits) - 1 + int(exponent)
+    leading = "".join(map(str, digits[:_LEADING]))
+    return f"{'-' if sign else ''}{leading[0]}.{leading[1:]}\u2026e{point:+d}"
+
+
 def _not_exact(number: int | Decimal, pointer: str, source: str | None) -> Diagnostic:
     return Diagnostic(
         code=NUMBER_NOT_EXACT,
         severity="error",
         pointer=pointer,
         source=source,
-        message=f"The number {number} cannot be written exactly in canonical JSON.",
+        message=f"The number {_number_words(number)} cannot be written exactly in canonical JSON.",
         fix=Fix(
             "Write the number so that it is an IEEE 754 double exactly, "
             "or as an integer of minor units."

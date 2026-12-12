@@ -4,7 +4,10 @@ The manifests and files of the chapter's worked examples are copied here as they
 there, and their digests recomputed.
 """
 
+import decimal
 import hashlib
+from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +24,8 @@ from processgrid.core.digests import (
     value_digest,
 )
 from processgrid.core.documents import JsonValue, Parsed, read_yaml
+
+RELEASED = Path(__file__).parent / "released"
 
 EXAMPLE_1 = """\
 apiVersion: processgrid/v1alpha1
@@ -224,6 +229,32 @@ def test_worked_example_3_a_code_skill_with_files() -> None:
     assert manifest_digest(manifest, files) == EXAMPLE_3_DIGEST
 
 
+@pytest.mark.parametrize(
+    "context",
+    [
+        decimal.Context(prec=1),
+        decimal.Context(prec=2, rounding=decimal.ROUND_UP),
+        decimal.Context(traps=[decimal.Inexact, decimal.Rounded]),
+    ],
+    ids=["prec-1", "prec-2-up", "traps"],
+)
+def test_the_worked_examples_do_not_depend_on_the_decimal_context(
+    context: decimal.Context,
+) -> None:
+    examples: list[tuple[JsonValue, dict[str, bytes], str]] = [
+        (read(EXAMPLE_1), {}, EXAMPLE_1_DIGEST),
+        (read(EXAMPLE_2), {"types/verdict.schema.json": VERDICT_SCHEMA}, EXAMPLE_2_DIGEST),
+        (
+            read(EXAMPLE_3),
+            {"../src/bench/tare.py": TARE_PY, "../src/bench/units.py": UNITS_PY},
+            EXAMPLE_3_DIGEST,
+        ),
+    ]
+    with decimal.localcontext(context):
+        for manifest, files, digest in examples:
+            assert manifest_digest(manifest, files) == digest
+
+
 def test_worked_example_3_changing_the_code_changes_the_digest() -> None:
     manifest = read(EXAMPLE_3)
     files = {"../src/bench/tare.py": TARE_PY, "../src/bench/units.py": b'GRAM = "kg"\n'}
@@ -253,9 +284,39 @@ def test_a_manifest_with_a_number_that_does_not_survive_has_no_digest() -> None:
     assert isinstance(digest, NotCanonical)
     # The pointer is into the manifest, not into the digest document around it.
     assert [(d.code, d.pointer, d.source) for d in digest.diagnostics] == [
-        ("PGV058", "/manifest/spec/input/maximum", "skills/measure-ph.yaml")
+        ("PGV058", "/spec/input/maximum", "skills/measure-ph.yaml")
     ]
     assert isinstance(value_digest(9007199254740993), NotCanonical)
+
+
+def test_the_released_case_of_a_number_not_exact_points_into_its_manifest() -> None:
+    source = "skills/measure-ph.yaml"
+    case = "validation-version-number-not-exact-in-canonical-json"
+    reading = read_yaml((RELEASED / case / source).read_bytes(), source=source)
+    assert isinstance(reading, Parsed)
+    digest = manifest_digest(reading.value, source=source)
+    assert isinstance(digest, NotCanonical)
+    assert [(d.code, d.source, d.pointer) for d in digest.diagnostics] == [
+        ("PGV058", source, "/spec/input/properties/count/maximum")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "pointers"),
+    [
+        (9007199254740993, [""]),
+        ([9007199254740993, 1, Decimal("1e400")], ["/0", "/2"]),
+        ({"manifest": {"files": 9007199254740993}}, ["/manifest/files"]),
+    ],
+    ids=["root", "items", "envelope-names"],
+)
+def test_a_diagnostic_of_a_manifest_digest_points_into_the_manifest(
+    manifest: JsonValue, pointers: list[str]
+) -> None:
+    files = {"a.txt": b"a"}
+    for digest in (manifest_digest(manifest, files), package_digest(manifest, files)):
+        assert isinstance(digest, NotCanonical)
+        assert [d.pointer for d in digest.diagnostics] == pointers
 
 
 @pytest.mark.parametrize(
@@ -295,7 +356,7 @@ def test_a_package_digest_names_its_source_in_its_diagnostics() -> None:
     digest = package_digest(descriptor, {"a.txt": b"a"}, source="processgrid.yaml")
     assert isinstance(digest, NotCanonical)
     assert [(d.pointer, d.source) for d in digest.diagnostics] == [
-        ("/manifest/spec/limit", "processgrid.yaml")
+        ("/spec/limit", "processgrid.yaml")
     ]
     unnamed = package_digest(descriptor, {})
     assert isinstance(unnamed, NotCanonical)
