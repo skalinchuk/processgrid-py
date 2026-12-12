@@ -33,7 +33,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
 pin_file="$here/spec-release.txt"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# A directory of work beside a destination, removed on any exit; empty when there is none.
+staged=""
+trap 'rm -rf "$work"; [[ -z $staged ]] || rm -rf "$staged"' EXIT
 cd "$root"
 
 die() { echo "$*" >&2; exit 1; }
@@ -152,10 +154,27 @@ verified_archive() {
   fi
 }
 
+# Make the directory that will hold the destination $1 and a directory of work in it, in
+# `staged`, so that the destination is replaced by a rename within one directory. Every step
+# fails the command.
+stage_beside() {
+  local parent
+  parent=$(dirname "$1")
+  mkdir -p "$parent" 2>/dev/null || die "conformance: FAIL (cannot create the directory $parent for $1)"
+  staged=$(mktemp -d "$parent/.conformance-staged.XXXXXX" 2>/dev/null) ||
+    die "conformance: FAIL (cannot write in $parent, so $1 cannot be replaced)"
+}
+
 do_archive() {
   local file=${1:?usage: conformance/check.sh archive <file>} from got
   verified_archive
-  mkdir -p "$(dirname "$file")" && cp "$work/spec.tar.gz" "$file"
+  [[ ! -d $file || -L $file ]] || die "conformance: FAIL ($file is a directory; the archive is a file)"
+  stage_beside "$file"
+  cp "$work/spec.tar.gz" "$staged/spec.tar.gz" || die "conformance: FAIL (cannot write the archive beside $file)"
+  # A rename within one directory: the earlier file stays until the new one replaces it whole.
+  mv -f "$staged/spec.tar.gz" "$file" || die "conformance: FAIL (cannot put the archive at $file)"
+  rm -rf "$staged"
+  staged=""
   echo "archive: OK (specification $(pin version), sha256 $got, from $from, in $file)"
 }
 
@@ -169,7 +188,25 @@ do_fetch() {
   [[ -d $unpacked/conformance/cases ]] || die "conformance: FAIL (the archive has no conformance/cases directory)"
   [[ -f $unpacked/conformance/result.schema.json ]] ||
     die "conformance: FAIL (the archive has no conformance/result.schema.json)"
-  rm -rf "$dir" && mkdir -p "$(dirname "$dir")" && mv "$unpacked" "$dir"
+  # Moved beside <dir> first, then swapped in by renames within one directory: a failure at any
+  # step leaves the earlier <dir>, if there was one, as it was.
+  stage_beside "$dir"
+  mv "$unpacked" "$staged/new" || die "conformance: FAIL (cannot move the unpacked specification beside $dir)"
+  if [[ -e $dir || -L $dir ]]; then
+    mv "$dir" "$staged/old" || die "conformance: FAIL (cannot move the earlier $dir aside)"
+  fi
+  if ! mv "$staged/new" "$dir"; then
+    if [[ -e $staged/old || -L $staged/old ]]; then
+      if ! mv "$staged/old" "$dir"; then
+        local kept=$staged/old
+        staged=""  # kept, not removed on exit: it holds the earlier specification
+        die "conformance: FAIL (cannot put the specification at $dir, nor the earlier one back, which is in $kept)"
+      fi
+    fi
+    die "conformance: FAIL (cannot put the specification at $dir; the earlier one is kept)"
+  fi
+  rm -rf "$staged"
+  staged=""
   echo "fetch: OK (specification $(pin version), sha256 $got, from $from, in $dir)"
 }
 
