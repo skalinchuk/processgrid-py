@@ -262,6 +262,43 @@ def test_an_anchor_can_be_named_again(pure: bool) -> None:
 
 
 @both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("a: &k [ &k inner ]\nb: *k\n", {"a": ["inner"], "b": "inner"}),
+        ("a: &k {x: &k inner}\nb: *k\n", {"a": {"x": "inner"}, "b": "inner"}),
+        ("a: &k [&k [&k deep]]\nb: *k\n", {"a": [["deep"]], "b": "deep"}),
+        ("a: &k [&k [1], 2]\nb: *k\n", {"a": [[1], 2], "b": [1]}),
+        ("a: &k {&k key: 1}\nb: *k\n", {"a": {"key": 1}, "b": "key"}),
+        ("a: &k [&k inner, *k]\nb: *k\n", {"a": ["inner", "inner"], "b": "inner"}),
+        ("a: &j [&k inner]\nb: *j\nc: *k\n", {"a": ["inner"], "b": ["inner"], "c": "inner"}),
+        ("a: &k [1, [&x 2]]\nb: *k\n", {"a": [1, [2]], "b": [1, [2]]}),
+    ],
+    ids=[
+        "sequence",
+        "mapping",
+        "deeper",
+        "inner-collection",
+        "key",
+        "alias-inside",
+        "other-name",
+        "ordinary",
+    ],
+)
+def test_an_alias_names_the_node_its_anchor_was_last_given_to(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    # YAML 1.2.2, 3.2.2.2: an alias refers to the most recent node with its anchor, even when
+    # that node is inside the collection that was given the anchor first.
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+def test_an_alias_to_the_inner_node_of_a_rebound_anchor_is_recursive(pure: bool) -> None:
+    assert refusal("a: &k [&k [*k]]\n", pure=pure) == [(NOT_JSON_DATA, "/a/0/0")]
+
+
+@both_parsers
 def test_an_alias_as_a_key(pure: bool) -> None:
     assert value_of("- &k name\n- {*k : v}\n", pure=pure) == ["name", {"name": "v"}]
 

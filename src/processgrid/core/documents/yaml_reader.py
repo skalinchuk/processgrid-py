@@ -406,13 +406,6 @@ class _Mapping:
         return self.pointer if self.detached or self.key is None else child(self.pointer, self.key)
 
 
-class _InProgress:
-    """The value of an anchor whose node is still being composed: an alias to it is a cycle."""
-
-
-_IN_PROGRESS = _InProgress()
-
-
 class _Composer:
     """Composes the events of one document into JSON data, collecting diagnostics."""
 
@@ -421,7 +414,8 @@ class _Composer:
         self.restore = restore
         """The translation from the stand-ins of ``_hide_breaks`` back to the characters."""
         self.diagnostics: list[Diagnostic] = []
-        self.anchors: dict[str, JsonValue | _InProgress] = {}
+        self.anchors: dict[str, JsonValue | _Sequence | _Mapping] = {}
+        """The node each anchor names now: a collection still being composed, or its value."""
         self.stack: list[_Sequence | _Mapping] = []
         self.result: JsonValue = None  # pragma: no mutate - every document has a root node
 
@@ -475,7 +469,7 @@ class _Composer:
     def alias(self, event: AliasEvent) -> None:
         name = str(event.anchor)
         value = self.anchors[name]
-        if isinstance(value, _InProgress):
+        if isinstance(value, _Sequence | _Mapping):
             self.not_json(self.pointer(), f"the alias '*{name}' makes the data recursive")
             value = None
         self.add(None, value)
@@ -490,13 +484,18 @@ class _Composer:
         if refused is not None:
             self.not_json(collection.pointer, refused.reason)
         if event.anchor is not None:
-            self.anchors[event.anchor] = _IN_PROGRESS
+            # An alias to the collection while it is being composed makes the data recursive.
+            self.anchors[event.anchor] = collection
         self.stack.append(collection)
 
     def end(self) -> None:
         collection = self.stack.pop()
         value = collection.items if isinstance(collection, _Sequence) else collection.members
-        self.add(collection.anchor, value)
+        anchor = collection.anchor
+        # The anchor names the value now, unless a node inside was given the same anchor since.
+        if anchor is not None and self.anchors[anchor] is collection:
+            self.anchors[anchor] = value
+        self.add(None, value)
 
     def add(self, anchor: str | None, value: JsonValue) -> None:
         if anchor is not None:
