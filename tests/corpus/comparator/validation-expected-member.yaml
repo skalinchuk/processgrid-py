@@ -184,3 +184,349 @@ entries:
     verdict: pass
     section: "`validation`"
     reason: The `expected` member of a reported diagnostic is compared only where the case states it, and this case does not.
+
+  - id: validation-expected-member-null-equal
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected: null
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected: null
+    verdict: pass
+    section: The `expected` member of a diagnostic
+    reason: The case states `expected` as null and the reported diagnostic has an `expected` member that is null, and null equals null.
+
+  - id: validation-expected-member-null-not-equal-to-string-null
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected: null
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected: "null"
+    verdict: fail
+    section: Comparing JSON values
+    reason: The stated null and the reported string "null" are values of different kinds, so they are not equal and the diagnostic does not match.
+
+  - id: validation-expected-member-null-not-equal-to-false
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected: null
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected: false
+    verdict: fail
+    section: Comparing JSON values
+    reason: Null is equal only to null, so a reported `expected` of false does not match a stated null.
+
+  - id: validation-expected-member-null-stated-absent-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected: null
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: The `expected` member of a diagnostic
+    reason: A stated null is a stated `expected`, and a reported diagnostic without an `expected` member does not match it.
+
+  - id: validation-expected-member-absent-stated-null-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected: null
+    verdict: pass
+    section: "`validation`"
+    reason: The case states no `expected`, so the reported `expected` member, null here, is not compared.
+
+  - id: validation-expected-member-array-equal
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            - first
+            - 2
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            - first
+            - 2.0e+0
+    verdict: pass
+    section: Comparing JSON values
+    reason: Arrays of the same length with equal items at each position are equal, and 2.0e+0 equals 2.
+
+  - id: validation-expected-member-array-shorter-in-report
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            - first
+            - second
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            - first
+    verdict: fail
+    section: Comparing JSON values
+    reason: Arrays are equal only when they have the same length, so a reported array that lacks the last item does not match.
+
+  - id: validation-expected-member-empty-array-not-equal-to-empty-object
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected: []
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected: {}
+    verdict: fail
+    section: Comparing JSON values
+    reason: An empty array and an empty object are values of different kinds, so they are not equal.
+
+  - id: validation-expected-member-nested-object-member-order-ignored
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            type: object
+            properties:
+              name:
+                type: string
+              size:
+                type: integer
+            required:
+              - name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            required:
+              - name
+            properties:
+              size:
+                type: integer
+              name:
+                type: string
+            type: object
+    verdict: pass
+    section: Comparing JSON values
+    reason: Objects are equal whatever the order of their members, at every depth, so the reported object with its members reordered matches.
+
+  - id: validation-expected-member-object-reordered-with-a-different-value
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            minimum: 1
+            maximum: 10
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            maximum: 10
+            minimum: 2
+    verdict: fail
+    section: Comparing JSON values
+    reason: The order of members does not matter, but the values of `minimum` differ, so the objects are not equal.
+
+  - id: validation-expected-member-object-member-missing-in-report
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            type: integer
+            minimum: 1
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            type: integer
+    verdict: fail
+    section: Comparing JSON values
+    reason: Objects are equal only with the same member names, so a reported object that lacks `minimum` does not match.
+
+  - id: validation-expected-member-object-null-member-not-absent-member
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            type: string
+            default: null
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            type: string
+    verdict: fail
+    section: Comparing JSON values
+    reason: A member whose value is null is still a member, so an object without `default` does not have the same member names as one whose `default` is null.
+
+  - id: validation-expected-member-object-absent-member-not-null-member
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          expected:
+            type: string
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ042
+          pointer: /spec/default
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            default: null
+            type: string
+    verdict: fail
+    section: Comparing JSON values
+    reason: A reported member whose value is null is a member the stated object does not have, so the two objects are not equal.

@@ -1,0 +1,181 @@
+# Where the diagnostic format requires an integer, a reported number is one exactly when it is mathematically an integer, whatever its written form.
+entries:
+  - id: validation-integers-span-start-just-above-one
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 1.00000000000000001
+            end: 3
+    verdict: fail
+    section: "`validation`"
+    reason: The diagnostic format requires an integer `start`, and 1.00000000000000001 is mathematically not an integer even though a binary floating-point reader rounds it to 1, so the output is not a diagnostic and never passes.
+
+  - id: validation-integers-span-end-just-below-three
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 1
+            end: 2.99999999999999999
+    verdict: fail
+    section: "`validation`"
+    reason: The diagnostic format requires an integer `end`, and 2.99999999999999999 is mathematically not an integer even though a binary floating-point reader rounds it to 3, so the output is not a diagnostic and never passes.
+
+  - id: validation-integers-span-start-half
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 0.5
+            end: 3
+    verdict: fail
+    section: "`validation`"
+    reason: The diagnostic format requires an integer `start`, and 0.5 is not one, so the output is not a diagnostic and never passes.
+
+  - id: validation-integers-span-decimal-form-is-an-integer
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 1.0
+            end: 3.000
+    verdict: pass
+    section: "`validation`"
+    reason: The numbers 1.0 and 3.000 are mathematically the integers 1 and 3, so the output is a diagnostic and matches by code, pointer and the only manifest.
+
+  - id: validation-integers-span-exponent-form-is-an-integer
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 1.0e+0
+            end: 3.0e+1
+    verdict: pass
+    section: "`validation`"
+    reason: The numbers 1.0e+0 and 3.0e+1 are mathematically the integers 1 and 30, so the output is a diagnostic and matches by code, pointer and the only manifest.
+
+  - id: validation-integers-span-negative-exponent-form-is-an-integer
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 10.0e-1
+            end: 300.0e-2
+    verdict: pass
+    section: "`validation`"
+    reason: The numbers 10.0e-1 and 300.0e-2 are mathematically the integers 1 and 3, so the output is a diagnostic and matches by code, pointer and the only manifest.
+
+  - id: validation-integers-non-integer-in-an-unlisted-info
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ030
+          pointer: /spec/name
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+          span:
+            start: 0
+            end: 2.5
+    verdict: fail
+    section: "`validation`"
+    reason: Rule 3 does not count a diagnostic of severity info, but an output whose `end` is 2.5 where the format requires an integer is not a diagnostic at all, and output that is not a diagnostic never passes.
