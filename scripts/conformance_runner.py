@@ -63,6 +63,7 @@ CASE_TYPES = ("validation", "expression", "decide")
 READING_CODES = frozenset({"PGV001", "PGV002", "PGV003"})
 MANIFEST_SUFFIXES = (".yaml", ".yml")
 DESCRIPTOR = "processgrid.yaml"
+CASE_SUFFIX = ".yaml"
 STUB_MESSAGE = "Reported by the stub engine."
 
 
@@ -367,9 +368,18 @@ def run_directory(
     handlers: Mapping[str, Handler],
     diagnostic: DiagnosticCheck | None = None,
 ) -> list[Entry]:
-    """Run every case under ``directory/<type>/``; a file under any other directory is an error."""
+    """Run every case under ``directory/<type>/``; a file under any other directory is an error.
+
+    Raise RunnerError, before any case runs, when a file lies anywhere but at ``<type>/<id>.yaml``:
+    directly in ``directory``, deeper than a directory of a type, or with another extension.
+    """
     if not directory.is_dir():
         raise RunnerError(f"there is no directory {directory}")
+    misplaced = misplaced_files(directory)
+    if misplaced:
+        raise RunnerError(
+            f"files under {directory} that are not <type>/<id>.yaml: " + ", ".join(misplaced)
+        )
     entries: list[Entry] = []
     for folder in sorted(p for p in directory.iterdir() if p.is_dir()):
         handler = handlers.get(folder.name)
@@ -381,6 +391,16 @@ def run_directory(
             else:
                 entries.append(run_case(path, folder.name, validator, handler, diagnostic))
     return entries
+
+
+def misplaced_files(directory: Path) -> list[str]:
+    """Return every file under ``directory`` that does not lie at ``<type>/<id>.yaml``."""
+    return sorted(
+        relative.as_posix()
+        for relative in (path.relative_to(directory) for path in directory.rglob("*"))
+        if (directory / relative).is_file()
+        and (len(relative.parts) != 2 or relative.suffix != CASE_SUFFIX)
+    )
 
 
 def run_selftests(

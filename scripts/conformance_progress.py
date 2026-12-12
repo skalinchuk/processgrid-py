@@ -7,8 +7,12 @@ Usage::
 ``RESULT_FILE`` is what ``conformance_runner.py`` wrote for the specification unpacked in
 ``SPEC_DIR``; ``PASSING_FILE`` (``conformance/passing.txt``) lists the ids of the cases that pass,
 one per line, sorted; a line beginning with ``#`` is a comment. The gate fails when the list is
-empty, when a listed case does not pass, and when a case of the suite has no entry in the result
-(or more than one). It prints the counts of the result and of the list.
+empty, when a listed case does not pass, when any entry has the outcome ``error``, when a case of
+the suite has no entry in the result (or more than one), and when the result has an entry for
+anything else. The suite is cross-checked against an independent list of every case, the entries
+of the release's ``conformance/results/schema-level.json``: the gate fails when the two differ, so
+that a case that is missing from ``cases/`` is noticed. It prints the counts of the result and of
+the list.
 
 ``--update`` adds every newly passing case to the list and never removes one: it refuses, and
 writes nothing, when a listed case no longer passes.
@@ -23,6 +27,8 @@ from pathlib import Path
 from processgrid.core.documents import Parsed, read_json
 
 OUTCOMES = ("pass", "fail", "skip", "error")
+INDEPENDENT_LIST = Path("conformance") / "results" / "schema-level.json"
+"""The release's result of its own checker on the suite: one entry for every case."""
 
 
 class GateError(Exception):
@@ -68,6 +74,18 @@ def suite_ids(spec: Path) -> list[str]:
     return sorted(path.stem for path in cases.glob("*/*") if path.is_file())
 
 
+def independent_ids(spec: Path) -> list[str]:
+    """Return the id of every entry of the release's ``conformance/results/schema-level.json``."""
+    path = spec / INDEPENDENT_LIST
+    try:
+        outcomes = read_result(path)
+    except GateError as error:
+        raise GateError(f"cannot cross-check the suite: {error}") from error
+    if not outcomes:
+        raise GateError(f"cannot cross-check the suite: {path} lists no case")
+    return sorted(outcomes)
+
+
 def read_passing(path: Path) -> list[str]:
     """Return the ids the list names; a missing file is an empty list."""
     if not path.is_file():
@@ -76,8 +94,14 @@ def read_passing(path: Path) -> list[str]:
     return [line for line in lines if line and not line.startswith("#")]
 
 
-def judge(outcomes: dict[str, str], suite: list[str], passing: list[str]) -> Gate:
-    """Return the problems of a result against the suite and the list of passing cases."""
+def judge(
+    outcomes: dict[str, str], suite: list[str], passing: list[str], *, independent: list[str]
+) -> Gate:
+    """Return the problems of a result against the suite and the list of passing cases.
+
+    ``independent`` is an independent list of the cases of the suite, which must name the same
+    cases as ``suite``.
+    """
     problems: list[str] = []
     if not suite:
         problems.append("the suite has no case")
@@ -89,6 +113,26 @@ def judge(outcomes: dict[str, str], suite: list[str], passing: list[str]) -> Gat
         f"case {case} of the suite has no entry in the result"
         for case in suite
         if case not in outcomes
+    ]
+    problems += [
+        f"the result has an entry for {case}, which is not a case of the suite"
+        for case in sorted(outcomes)
+        if "#" not in case and case not in suite
+    ]
+    problems += [
+        f"case {case} of the suite is not in {INDEPENDENT_LIST.as_posix()}"
+        for case in suite
+        if case not in independent
+    ]
+    problems += [
+        f"case {case} of {INDEPENDENT_LIST.as_posix()} is not in the suite"
+        for case in independent
+        if case not in suite
+    ]
+    problems += [
+        f"case {case} has the outcome error"
+        for case, outcome in outcomes.items()
+        if outcome == "error"
     ]
     problems += [
         f"case {case} is listed as passing and is {outcomes.get(case, 'missing from the result')}"
@@ -141,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         outcomes = read_result(arguments.result)
         suite = suite_ids(arguments.spec)
+        independent = independent_ids(arguments.spec)
         passing = read_passing(arguments.passing)
         if arguments.update:
             passing, added = update(outcomes, passing)
@@ -149,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     except GateError as error:
         print(f"conformance-progress: {error}")
         return 1
-    gate = judge(outcomes, suite, passing)
+    gate = judge(outcomes, suite, passing, independent=independent)
     print(f"conformance-progress: {gate.summary}")
     for problem in gate.problems:
         print(f"  {problem}")

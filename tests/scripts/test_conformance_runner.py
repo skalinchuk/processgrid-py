@@ -580,6 +580,14 @@ def test_the_command_line(spec: Path, tmp_path: Path, capsys: pytest.CaptureFixt
 # --- the gate --------------------------------------------------------------------------------
 
 
+def write_independent_list(spec: Path, ids: list[str]) -> None:
+    """Write the release's ``results/schema-level.json``, an entry for each of ``ids``."""
+    entries: list[JsonValue] = [{"id": i, "outcome": "skip", "reason": "x"} for i in ids]
+    path = spec / gate.INDEPENDENT_LIST
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(runner.dump_json({"cases": entries}), encoding="utf-8")
+
+
 @pytest.fixture
 def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
     """A suite of one passing and one skipped case, run; the result, the spec and the list."""
@@ -588,6 +596,7 @@ def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
         spec,
         case("validation-other", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"}),
     )
+    write_independent_list(spec, ["validation-other", "validation-reading-two"])
     result = tmp_path / "result.json"
     runner.run(spec, result, "0.2.0")
     passing = tmp_path / "passing.txt"
@@ -702,7 +711,7 @@ def test_the_gate_fails_without_a_suite(
     shutil.rmtree(gated[1] / "conformance" / "cases")
     assert check(gated) == 1
     assert "there is no directory" in capsys.readouterr().out
-    assert gate.judge({}, [], ["a"]).problems[0] == "the suite has no case"
+    assert gate.judge({}, [], ["a"], independent=[]).problems[0] == "the suite has no case"
 
 
 def test_update_adds_newly_passing_cases(
@@ -725,3 +734,125 @@ def test_update_refuses_when_a_listed_case_no_longer_passes(
     assert check(gated, "--update") == 1
     assert "refusing to update" in capsys.readouterr().out
     assert gated[2].read_text(encoding="utf-8") == text
+
+
+# --- misplaced and broken cases --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("place", "named"),
+    [
+        ("notes.txt", "notes.txt"),
+        ("validation/deeper/validation-nested.yaml", "validation/deeper/validation-nested.yaml"),
+        ("validation/validation-other.json", "validation/validation-other.json"),
+        ("validation/validation-other.yml", "validation/validation-other.yml"),
+        ("eval/deeper/eval-one.yaml", "eval/deeper/eval-one.yaml"),
+    ],
+)
+def test_a_misplaced_file_stops_the_run_and_fails_the_gate(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str], place: str, named: str
+) -> None:
+    result, spec, _ = gated
+    path = spec / "conformance" / "cases" / place
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = runner.dump_json(
+        case("validation-nested", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"})
+    )
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(runner.RunnerError, match=f"that are not <type>/<id>.yaml: {named}$"):
+        runner.run(spec, result, "0.2.0")
+    assert runner.main([str(spec), str(result), "--spec-version", "0.2.0"]) == 1
+    assert "that are not <type>/<id>.yaml" in capsys.readouterr().out
+
+
+def test_a_misplaced_self_test_stops_the_run(spec: Path, tmp_path: Path) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    (spec / "conformance" / "selftest" / "README.md").write_text("x", encoding="utf-8")
+    with pytest.raises(runner.RunnerError, match=r"not <type>/<id>.yaml: README\.md"):
+        run(spec, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("text", "cause"),
+    [
+        ("formatVersion: [", "cannot read"),
+        ('{"formatVersion": 1, "id": "validation-broken"}', "the case format rejects the case"),
+    ],
+)
+def test_an_unreadable_or_invalid_case_fails_the_gate(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str], text: str, cause: str
+) -> None:
+    result, spec, _ = gated
+    write_independent_list(
+        spec, ["validation-broken", "validation-other", "validation-reading-two"]
+    )
+    path = spec / "conformance" / "cases" / "validation" / "validation-broken.yaml"
+    path.write_text(text, encoding="utf-8")
+    entries = runner.run(spec, result, "0.2.0")
+    assert cause in str(next(e for e in entries if e.id == "validation-broken").detail)
+    assert check(gated) == 1
+    out = capsys.readouterr().out
+    assert "pass 1, fail 0, skip 1, error 1; listed 1" in out
+    assert out.endswith("\n  case validation-broken has the outcome error\n")
+
+
+def test_the_gate_fails_on_an_error_entry_of_an_unlisted_case(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    edit_cases(
+        gated[0],
+        lambda cases: [
+            {"id": "validation-other", "outcome": "error", "message": "x"}
+            if at(c, "id") == "validation-other"
+            else c
+            for c in cases
+        ],
+    )
+    assert check(gated) == 1
+    assert capsys.readouterr().out.endswith("\n  case validation-other has the outcome error\n")
+
+
+def test_the_gate_cross_checks_the_suite_with_the_independent_list(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, _ = gated
+    write_independent_list(spec, ["validation-gone", "validation-reading-two"])
+    assert check(gated) == 1
+    out = capsys.readouterr().out
+    assert (
+        "case validation-other of the suite is not in conformance/results/schema-level.json" in out
+    )
+    assert (
+        "case validation-gone of conformance/results/schema-level.json is not in the suite" in out
+    )
+    # A case removed from cases/ and from the result is noticed only by the independent list.
+    write_independent_list(spec, ["validation-other", "validation-reading-two"])
+    (spec / "conformance" / "cases" / "validation" / "validation-other.yaml").unlink()
+    edit_cases(result, lambda cases: [c for c in cases if at(c, "id") != "validation-other"])
+    assert check(gated) == 1
+    assert capsys.readouterr().out.endswith(
+        "\n  case validation-other of conformance/results/schema-level.json is not in the suite\n"
+    )
+
+
+def test_the_gate_fails_on_an_entry_for_no_case_of_the_suite(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    edit_cases(gated[0], lambda cases: [*cases, {"id": "validation-x", "outcome": "pass"}])
+    assert check(gated) == 1
+    assert "the result has an entry for validation-x, which is not a case of the suite" in (
+        capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("text", [None, "{", '{"cases": []}'])
+def test_the_gate_fails_without_an_independent_list(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str], text: str | None
+) -> None:
+    path = gated[1] / gate.INDEPENDENT_LIST
+    if text is None:
+        path.unlink()
+    else:
+        path.write_text(text, encoding="utf-8")
+    assert check(gated) == 1
+    assert "conformance-progress: cannot cross-check the suite: " in capsys.readouterr().out
