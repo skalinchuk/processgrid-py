@@ -1,6 +1,6 @@
 # Corpus
 
-Data that tests check the engine against. It holds no code.
+Data that tests check the engine against, and the tests that check the engine against it.
 
 ## The comparator corpus
 
@@ -24,6 +24,8 @@ Each file is a YAML document with one member, `entries`, a list of entries. The 
 The diagnostic codes are codes of the area `Z`, and the command types begin with `corpus.`: they are synthetic, because the comparison never depends on what a code or a command means. The files use only the part of YAML on which YAML 1.1 and YAML 1.2 read the same data: numbers in exponent form are written with a decimal point and a signed exponent (`1.0e+2`), and the string `null` as a type name is quoted.
 
 [`tests/unit/test_comparator_corpus.py`](../unit/test_comparator_corpus.py) checks the corpus itself: that every file is readable and every entry has the members above in the right shape, that ids are unique, that every `section` is one of the headings it lists, and that the totals reach their minimums. It does not compare anything.
+
+[`test_comparator_corpus.py`](test_comparator_corpus.py) in this directory compares: it reads every entry with the engine's own reader, so that numbers keep their exact value, hands `expected` and `actual` to the comparator of the conformance runner ([`scripts/conformance_compare.py`](../../scripts/conformance_compare.py)) and requires the entry's `verdict`. An entry whose disagreement is a specification defect is listed there, with the defect, as an expected failure; there is none.
 
 ### Provenance
 

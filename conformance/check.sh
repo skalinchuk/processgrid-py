@@ -6,6 +6,7 @@
 #                                                  verify its SHA-256, unpack it into <dir>
 #                                                  (PROCESSGRID_SPEC_ARCHIVE=<file>: use that local
 #                                                  copy of the archive instead of downloading it)
+#   conformance/check.sh archive <file>            the same checks; write the archive itself to <file>
 #   conformance/check.sh conformance [<result>]    fetch, run the engine's conformance runner,
 #                                                  require 100 % (default result:
 #                                                  dist/conformance-result.json)
@@ -122,9 +123,11 @@ obtain() {
   echo "$url"
 }
 
-do_fetch() {
-  local dir=${1:?usage: conformance/check.sh fetch <dir>} url want got version root from
-  local archive=$work/spec.tar.gz unpacked=$work/unpacked tops
+# Put the pinned archive at $work/spec.tar.gz and check that it is the pinned release: its digest,
+# and its single top-level directory processgrid-spec-<version>/. Sets `from` (where it came from)
+# and `got` (its digest).
+verified_archive() {
+  local archive=$work/spec.tar.gz url want version root tops
   version=$(pin version)
   url=$(pin url)
   want=$(pin sha256)
@@ -141,14 +144,27 @@ do_fetch() {
   if [[ $tops != "$root" ]]; then
     die "conformance: FAIL (the archive is not the pinned version $version: expected the single top-level directory $root/, found: $(tr '\n' ' ' <<<"$tops"))"
   fi
+}
+
+do_archive() {
+  local file=${1:?usage: conformance/check.sh archive <file>} from got
+  verified_archive
+  mkdir -p "$(dirname "$file")" && cp "$work/spec.tar.gz" "$file"
+  echo "archive: OK (specification $(pin version), sha256 $got, from $from, in $file)"
+}
+
+do_fetch() {
+  local dir=${1:?usage: conformance/check.sh fetch <dir>} from got unpacked=$work/unpacked
+  verified_archive
   # Unpacked and checked aside, and moved to <dir> only when complete: a failure leaves nothing.
   mkdir -p "$unpacked"
-  tar -xzf "$archive" -C "$unpacked" --strip-components=1 || die "conformance: FAIL (cannot unpack $from)"
+  tar -xzf "$work/spec.tar.gz" -C "$unpacked" --strip-components=1 ||
+    die "conformance: FAIL (cannot unpack $from)"
   [[ -d $unpacked/conformance/cases ]] || die "conformance: FAIL (the archive has no conformance/cases directory)"
   [[ -f $unpacked/conformance/result.schema.json ]] ||
     die "conformance: FAIL (the archive has no conformance/result.schema.json)"
   rm -rf "$dir" && mkdir -p "$(dirname "$dir")" && mv "$unpacked" "$dir"
-  echo "fetch: OK (specification $version, sha256 $got, from $from, in $dir)"
+  echo "fetch: OK (specification $(pin version), sha256 $got, from $from, in $dir)"
 }
 
 do_conformance() {
@@ -174,11 +190,12 @@ do_slot() {
 }
 
 command=${1:-}
-[[ -n $command ]] || die "usage: conformance/check.sh slots|fetch|conformance|evals|authoring-evals [args]"
+[[ -n $command ]] || die "usage: conformance/check.sh slots|fetch|archive|conformance|evals|authoring-evals [args]"
 shift
 case $command in
   slots) do_slots ;;
   fetch) do_fetch "$@" ;;
+  archive) do_archive "$@" ;;
   conformance) do_conformance "$@" ;;
   evals | authoring-evals) do_slot "$command" ;;
   *) die "unknown command '$command'" ;;

@@ -292,6 +292,24 @@ class LocalArchive(Repository):
         self.assertIn(f"PROCESSGRID_SPEC_ARCHIVE names {missing}, which is not", out)
         self.assertFalse((self.root / "spec").exists())
 
+    def test_archive_writes_the_checked_archive_only(self) -> None:
+        pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)
+        out_file = self.root / "out" / "spec.tar.gz"
+        status, out = self.run_check(
+            "archive", str(out_file), local_archive=str(self.archive)
+        )
+        self.assertEqual(status, 0, out)
+        self.assertIn("archive: OK (specification 0.1.0", out)
+        self.assertEqual(out_file.read_bytes(), self.archive.read_bytes())
+        out_file.unlink()
+        pin_archive(self.root, self.archive, "9.9.9", url=self.nowhere)
+        status, out = self.run_check(
+            "archive", str(out_file), local_archive=str(self.archive)
+        )
+        self.assertEqual(status, 1, out)
+        self.assertIn("not the pinned version 9.9.9", out)
+        self.assertFalse(out_file.exists())
+
     def test_an_unset_or_empty_variable_downloads_the_url(self) -> None:
         for value in (None, ""):
             pin_archive(self.root, self.archive, "0.1.0", url=self.nowhere)

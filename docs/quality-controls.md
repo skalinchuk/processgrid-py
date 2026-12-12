@@ -47,8 +47,9 @@ A slot runs once `scripts/verify.sh --list` names it, and is skipped until then.
 
 | Slot | Command | The engine provides |
 | --- | --- | --- |
+| Progress: the cases listed in `conformance/passing.txt` keep passing | `scripts/verify.sh conformance-progress [--update]` | the check itself |
 | Conformance, 100 % of the pinned specification's suite | `conformance/check.sh conformance [<result-file>]` | `scripts/verify.sh conformance <spec-dir> <result-file>` |
 | Evals, per-suite thresholds | `conformance/check.sh evals` | `scripts/verify.sh evals` (`pg eval`) |
 | Authoring evals, no regression | `conformance/check.sh authoring-evals` | `scripts/verify.sh authoring-evals` |
 
-The pinned specification release (version, URL, SHA-256) is in [`conformance/spec-release.txt`](../conformance/spec-release.txt).
+The pinned specification release (version, URL, SHA-256) is in [`conformance/spec-release.txt`](../conformance/spec-release.txt). `conformance/check.sh fetch <dir>` unpacks it and `conformance/check.sh archive <file>` writes the checked archive; with `PROCESSGRID_SPEC_ARCHIVE=<file>` both use a local copy instead of downloading it.

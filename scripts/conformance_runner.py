@@ -1,0 +1,537 @@
+"""Run the conformance suite of an unpacked specification release and write the result.
+
+Usage::
+
+    conformance_runner.py SPEC_DIR RESULT_FILE [--spec-version VERSION]
+
+``SPEC_DIR`` is the release unpacked by ``conformance/check.sh fetch``. Every case under
+``conformance/cases/<type>/`` is read by the engine's YAML reader, validated against the
+specification's ``conformance/case.schema.json`` and handed to the handler of its type; the
+handler's output is compared with the case's expectation by ``conformance_compare``. A case that
+cannot be read or validated is an ``error`` entry, never dropped. The result, one entry for every
+case, is validated against ``conformance/result.schema.json`` before it is written to
+``RESULT_FILE``; ``--spec-version`` defaults to the version pinned in
+``conformance/spec-release.txt``.
+
+Before the suite, the self-tests of the case format (``conformance/selftest/``) check the runner's
+own reading of the format: each passes when a stub engine returns what it expects and fails when
+the stub returns a seeded wrong output. They are never counted in the result.
+
+The handlers are what the engine implements so far. Validation reads the files of a case that
+cites only the reading rules (``PGV001``-``PGV003``) and gives no context beyond its manifests and
+files, and reports what reading finds; every other case, and every expression and decide case, is
+skipped with the reason. The reading handler does not validate the case's embedded manifests: it
+claims a case only when every file of manifests the case gives is unreadable, so that those files
+take part in no other rule, and it reports nothing about the embedded manifests.
+"""
+
+import argparse
+import base64
+import json
+import sys
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
+from importlib import metadata
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012, Schema, SchemaRegistry
+
+from conformance_compare import compare, json_equal, manifest_names
+from processgrid.core.documents import JsonObject, JsonValue, Parsed, Syntax, read_document
+
+ROOT = Path(__file__).resolve().parent.parent
+PIN = ROOT / "conformance" / "spec-release.txt"
+ENGINE = "processgrid"
+CASE_TYPES = ("validation", "expression", "decide")
+READING_CODES = frozenset({"PGV001", "PGV002", "PGV003"})
+MANIFEST_SUFFIXES = (".yaml", ".yml")
+DESCRIPTOR = "processgrid.yaml"
+
+
+class CaseError(Exception):
+    """A case cannot be run: it cannot be read, or the case format rejects it."""
+
+
+class RunnerError(Exception):
+    """The run cannot produce a valid result; the message says why."""
+
+
+@dataclass(frozen=True)
+class Case:
+    """A case that the case format accepts."""
+
+    id: str
+    type: str
+    given: JsonObject
+    expect: JsonObject
+    rules: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Output:
+    """What the engine produced for a case, in the shape of the case's ``expect``."""
+
+    actual: JsonObject
+
+
+@dataclass(frozen=True)
+class Skip:
+    """The case was not run, and why."""
+
+    reason: str
+
+
+type Handled = Output | Skip
+type Handler = Callable[[Case], Handled]
+type Engine = Callable[[Case], JsonObject]
+
+
+@dataclass(frozen=True)
+class Entry:
+    """The entry of one case in the result."""
+
+    id: str
+    outcome: str
+    detail: JsonObject = field(default_factory=dict[str, JsonValue])
+
+    def to_json(self) -> JsonObject:
+        """Return the entry in the result format."""
+        return {"id": self.id, "outcome": self.outcome, **self.detail}
+
+
+# --- JSON data -------------------------------------------------------------------------------
+
+
+def as_object(value: JsonValue, what: str) -> JsonObject:
+    """Return ``value`` as an object; raise CaseError naming ``what`` otherwise."""
+    if not isinstance(value, dict):
+        raise CaseError(f"{what} is not an object")
+    return value
+
+
+def dump_json(value: JsonValue) -> str:
+    """Write JSON data as JSON text; a number keeps its exact value."""
+    if isinstance(value, dict):
+        members = (f"{dump_json(name)}: {dump_json(item)}" for name, item in value.items())
+        return "{" + ", ".join(members) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(dump_json(item) for item in value) + "]"
+    if isinstance(value, Decimal):
+        return str(value)
+    # null, booleans, integers and strings, as JSON writes them.
+    return json.dumps(value, ensure_ascii=False)
+
+
+# --- the case format -------------------------------------------------------------------------
+
+
+type Plain = bool | int | float | str | list[Plain] | dict[str, Plain] | None
+"""JSON data as the schema validator takes it: a number that is not an integer is a float."""
+
+DATA_KEYWORDS = frozenset({"const", "enum", "default", "examples"})
+"""The keywords whose value is data, not a schema: a ``pattern`` member in it is not a keyword."""
+
+
+def ecma_pattern(pattern: str) -> str:
+    r"""Return a schema pattern for Python's ``re``: ``$`` outside a class becomes ``\Z``.
+
+    In ECMA 262, which JSON Schema patterns follow, ``$`` matches only at the very end of the
+    string; in Python it matches before a final line break too.
+    """
+    out: list[str] = []
+    in_class = escaped = False
+    for char in pattern:
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char in "[]":
+            in_class = char == "["
+        elif char == "$" and not in_class:
+            out.append(r"\Z")
+            continue
+        out.append(char)
+    return "".join(out)
+
+
+def plain(value: JsonValue, *, schema: bool = False) -> Plain:
+    """Return ``value`` as the validator takes it; in a schema, patterns as ECMA 262 reads them."""
+    if isinstance(value, dict):
+        return {
+            name: (
+                ecma_pattern(item)
+                if schema and name == "pattern" and isinstance(item, str)
+                else plain(item, schema=schema and name not in DATA_KEYWORDS)
+            )
+            for name, item in value.items()
+        }
+    if isinstance(value, list):
+        return [plain(item, schema=schema) for item in value]
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    return value
+
+
+def schema_registry(spec: Path) -> SchemaRegistry:
+    """Return every schema of the specification by its ``$id``; nothing is ever retrieved."""
+    resources: list[tuple[str, Resource[Schema]]] = []
+    for path in sorted(spec.rglob("*.schema.json")):
+        schema = plain(read_json_file(path), schema=True)
+        if isinstance(schema, dict) and isinstance(schema.get("$id"), str):
+            resource = DRAFT202012.create_resource(schema)
+            resources.append((str(schema["$id"]), resource))
+    return Registry[Schema]().with_resources(resources)
+
+
+def schema_validator(schema: JsonObject, registry: SchemaRegistry) -> Draft202012Validator:
+    """Return a JSON Schema 2020-12 validator of ``schema``, its patterns read as by ECMA 262.
+
+    A ``$ref`` resolves among the schemas of ``registry``.
+    """
+    rewritten = plain(schema, schema=True)
+    if not isinstance(rewritten, dict):  # pragma: no cover - an object stays an object
+        raise TypeError("a schema object is an object")
+    return Draft202012Validator(rewritten, registry=registry)
+
+
+def schema_errors(validator: Draft202012Validator, value: JsonValue) -> list[str]:
+    """Return every way ``value`` breaks the validator's schema, each with its place."""
+    # The stub's second overload of iter_errors, deprecated and untyped, makes the member partly
+    # unknown; the one-argument call used here is typed.
+    errors = validator.iter_errors(plain(value))  # pyright: ignore[reportUnknownMemberType]
+    return sorted(f"{error.json_path}: {error.message}" for error in errors)
+
+
+def read_json_file(path: Path) -> JsonValue:
+    """Read a JSON or YAML file by the engine's reader; raise CaseError when it cannot."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise CaseError(f"cannot read {path.name}: {error}") from error
+    syntax: Syntax = "json" if path.suffix == ".json" else "yaml"
+    reading = read_document(data, syntax, source=path.name)
+    if not isinstance(reading, Parsed):
+        causes = "; ".join(f"{d.code} at {d.pointer!r}: {d.message}" for d in reading.diagnostics)
+        raise CaseError(f"cannot read {path.name}: {causes}")
+    return reading.value
+
+
+def load_case(path: Path, case_type: str, validator: Draft202012Validator) -> Case:
+    """Read and validate the case at ``path``, which lies under ``cases/<case_type>/``."""
+    data = as_object(read_json_file(path), "the case")
+    problems = schema_errors(validator, data)
+    if problems:
+        raise CaseError("the case format rejects the case: " + "; ".join(problems[:5]))
+    case = Case(
+        id=str(data["id"]),
+        type=str(data["type"]),
+        given=as_object(data["given"], "given"),
+        expect=as_object(data["expect"], "expect"),
+        rules=tuple(str(rule) for rule in _list(data.get("rules"))),
+    )
+    if case.type != case_type or case.id != path.stem:
+        raise CaseError(f"the case {case.id} of type {case.type} lies at {case_type}/{path.name}")
+    return case
+
+
+def _list(value: JsonValue) -> list[JsonValue]:
+    return value if isinstance(value, list) else []
+
+
+# --- handlers --------------------------------------------------------------------------------
+
+
+def not_implemented(what: str) -> Handler:
+    """Return a handler that skips every case because the engine lacks ``what``."""
+
+    def handler(case: Case) -> Handled:
+        del case  # every case is skipped alike
+        return Skip(f"{what} is not implemented yet")
+
+    return handler
+
+
+def _is_descriptor(name: str) -> bool:
+    return name == DESCRIPTOR or name.endswith("/" + DESCRIPTOR)
+
+
+def reading_decides(case: Case) -> bool:
+    """Tell whether a validation case is one for reading alone, by what it gives and cites.
+
+    It cites only reading rules, gives files and no context beyond its manifests and files, and
+    has no package descriptor, so that every YAML file is a file of manifests.
+    """
+    return (
+        bool(case.rules)
+        and set(case.rules) <= READING_CODES
+        and set(case.given) <= {"manifests", "files"}
+        and isinstance(case.given.get("files"), dict)
+        and not any(_is_descriptor(name) for name in manifest_names(case.given))
+    )
+
+
+def _file_bytes(content: JsonValue) -> bytes | None:
+    if isinstance(content, str):
+        return content.encode()
+    if isinstance(content, dict) and content.get("type") == "bytes":
+        # The case format admits only well-formed base64 here.
+        return base64.b64decode(str(content.get("base64")), validate=True)
+    return None
+
+
+def read_files(case: Case) -> Handled:
+    """Read every file of manifests of the case and report what reading finds.
+
+    A case is run only when every such file is unreadable: a file that reads would take part in
+    rules the engine does not implement yet.
+    """
+    files = as_object(case.given.get("files"), "given.files")
+    diagnostics: list[JsonValue] = []
+    for name, content in files.items():
+        if not name.endswith(MANIFEST_SUFFIXES):
+            continue
+        data = _file_bytes(content)
+        if data is None:
+            return Skip(f"the file {name} is not text or bytes, which reading alone cannot read")
+        reading = read_document(data, source=name)
+        if isinstance(reading, Parsed):
+            return Skip(f"the file {name} reads, and validating it is not implemented yet")
+        diagnostics += [diagnostic.to_json() for diagnostic in reading.diagnostics]
+    if not diagnostics:
+        return Skip("the case gives no file of manifests")
+    errors = any(as_object(d, "a diagnostic").get("severity") == "error" for d in diagnostics)
+    return Output({"outcome": "invalid" if errors else "valid", "diagnostics": diagnostics})
+
+
+def validation(case: Case) -> Handled:
+    """Run a validation case that reading alone decides; skip every other one."""
+    if reading_decides(case):
+        return read_files(case)
+    return Skip("static validation beyond reading is not implemented yet")
+
+
+ENGINE_HANDLERS: dict[str, Handler] = {
+    "validation": validation,
+    "expression": not_implemented("the expression language"),
+    "decide": not_implemented("the interpreter"),
+}
+
+
+def case_format(engine: Engine) -> Handler:
+    """Return a handler that hands every case to ``engine`` and reports its output."""
+
+    def handler(case: Case) -> Handled:
+        return Output(engine(case))
+
+    return handler
+
+
+def stub_engine(case: Case) -> JsonObject:
+    """Return exactly what the case expects, in the shape of an engine's output.
+
+    An expected diagnostic without a severity is reported as an error when the case expects
+    invalidity and as a warning when it expects validity.
+    """
+    expect = case.expect
+    if case.type == "validation":
+        unstated = "error" if expect.get("outcome") == "invalid" else "warning"
+        diagnostics: list[JsonValue] = [
+            {"severity": unstated, **as_object(item, "an expected diagnostic")}
+            for item in _list(expect.get("diagnostics"))
+        ]
+        return {"outcome": expect.get("outcome"), "diagnostics": diagnostics}
+    if case.type == "decide":
+        return {"commands": expect.get("commands")}
+    return dict(expect)
+
+
+def seeded_wrong_engine(case: Case) -> JsonObject:
+    """Return the stub's output with one seeded fault that the case must catch."""
+    output = stub_engine(case)
+    if case.type == "validation":
+        diagnostics = _list(output.get("diagnostics"))
+        if diagnostics:
+            return {**output, "diagnostics": diagnostics[1:]}
+        names = manifest_names(case.given)
+        seeded: JsonObject = {"code": "PGZ999", "pointer": "", "severity": "error"}
+        return {**output, "diagnostics": [{**seeded, "source": names[0]}]}
+    if case.type == "decide":
+        return {"commands": [*_list(output.get("commands")), {"type": "seeded.extra"}]}
+    wrong = "type-error" if case.expect.get("outcome") == "evaluation-error" else "evaluation-error"
+    return {"outcome": wrong, "code": case.expect.get("code", "PGZ999")}
+
+
+# --- running ---------------------------------------------------------------------------------
+
+
+def run_case(
+    path: Path, case_type: str, validator: Draft202012Validator, handler: Handler
+) -> Entry:
+    """Run one case file and return its entry."""
+    try:
+        case = load_case(path, case_type, validator)
+    except CaseError as error:
+        return Entry(path.stem, "error", {"message": str(error)})
+    try:
+        handled = handler(case)
+    except Exception as error:  # any failure of the engine is the case's error entry
+        return Entry(case.id, "error", {"message": f"the engine failed: {error!r}"})
+    if isinstance(handled, Skip):
+        return Entry(case.id, "skip", {"reason": handled.reason})
+    verdict = compare(case.type, case.given, case.expect, handled.actual)
+    if verdict.passed:
+        return Entry(case.id, "pass")
+    return Entry(case.id, "fail", {"actual": handled.actual, "message": verdict.message})
+
+
+def run_directory(
+    directory: Path, validator: Draft202012Validator, handlers: Mapping[str, Handler]
+) -> list[Entry]:
+    """Run every case under ``directory/<type>/``; a file under any other directory is an error."""
+    if not directory.is_dir():
+        raise RunnerError(f"there is no directory {directory}")
+    entries: list[Entry] = []
+    for folder in sorted(p for p in directory.iterdir() if p.is_dir()):
+        handler = handlers.get(folder.name)
+        for path in sorted(p for p in folder.iterdir() if p.is_file()):
+            if handler is None:
+                entries.append(
+                    Entry(path.stem, "error", {"message": f"{folder.name} is not a case type"})
+                )
+            else:
+                entries.append(run_case(path, folder.name, validator, handler))
+    return entries
+
+
+def run_selftests(directory: Path, validator: Draft202012Validator) -> int:
+    """Check that every self-test passes with the stub engine and fails with a seeded fault.
+
+    Return how many self-tests there are; raise RunnerError naming every one that misbehaves.
+    """
+    stub = {name: case_format(stub_engine) for name in CASE_TYPES}
+    wrong = {name: case_format(seeded_wrong_engine) for name in CASE_TYPES}
+    problems = [
+        f"self-test {e.id} gives {e.outcome} with the stub engine: {e.detail}"
+        for e in run_directory(directory, validator, stub)
+        if e.outcome != "pass"
+    ]
+    seeded = run_directory(directory, validator, wrong)
+    problems += [
+        f"self-test {e.id} gives {e.outcome} with a seeded wrong output"
+        for e in seeded
+        if e.outcome != "fail"
+    ]
+    if not seeded:
+        problems.append(f"no self-test under {directory}")
+    if problems:
+        raise RunnerError("; ".join(problems))
+    return len(seeded)
+
+
+def totals(entries: list[Entry]) -> dict[str, int]:
+    """Return the totals of the result: the entries and the number with each outcome."""
+    counts = Counter(entry.outcome for entry in entries)
+    return {"cases": len(entries), **{o: counts[o] for o in ("pass", "fail", "skip", "error")}}
+
+
+def build_result(entries: list[Entry], spec_version: str, engine_version: str) -> JsonObject:
+    """Return the result file's data for ``entries``."""
+    counted: dict[str, JsonValue] = dict(totals(entries))
+    return {
+        "formatVersion": 1,
+        "engine": {"name": ENGINE, "version": engine_version},
+        "specVersion": spec_version,
+        "cases": [entry.to_json() for entry in entries],
+        "totals": counted,
+    }
+
+
+def result_problems(
+    result: JsonObject, entries: list[Entry], validator: Draft202012Validator
+) -> list[str]:
+    """Return why ``result`` is not a valid result with exactly one entry for every case."""
+    problems = schema_errors(validator, result)
+    written = result.get("totals")
+    want = totals(entries)
+    if not isinstance(written, dict) or any(
+        not json_equal(written.get(key), value) for key, value in want.items()
+    ):
+        problems.append(f"the totals {written!r} are not those of the entries, {want!r}")
+    cases = result.get("cases")
+    if not isinstance(cases, list) or len(cases) != len(entries):
+        problems.append("the result does not hold one entry for every case")
+    ids = Counter(entry.id for entry in entries)
+    problems += [f"case {i} has {n} entries" for i, n in sorted(ids.items()) if n > 1]
+    if not entries:
+        problems.append("the suite has no case")
+    return problems
+
+
+def pinned_version(pin: Path = PIN) -> str:
+    """Return the version of the specification pinned in ``conformance/spec-release.txt``."""
+    for line in pin.read_text(encoding="utf-8").splitlines():
+        if line.startswith("version=") and line.removeprefix("version="):
+            return line.removeprefix("version=")
+    raise RunnerError(f"{pin.name} pins no version")
+
+
+def describe(entries: list[Entry]) -> str:
+    """Return the counts of a run as one line."""
+    by_type = Counter(entry.id.split("-", 1)[0] for entry in entries)
+    kinds = ", ".join(f"{name} {by_type[name]}" for name in CASE_TYPES)
+    counts = totals(entries)
+    outcomes = ", ".join(f"{o} {counts[o]}" for o in ("pass", "fail", "skip", "error"))
+    return f"{counts['cases']} cases ({kinds}): {outcomes}"
+
+
+def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
+    """Run the self-tests and the suite of ``spec``; write the result to ``output``."""
+    conformance = spec / "conformance"
+    try:
+        case_schema = as_object(read_json_file(conformance / "case.schema.json"), "case schema")
+        result_schema = as_object(
+            read_json_file(conformance / "result.schema.json"), "result schema"
+        )
+    except CaseError as error:
+        raise RunnerError(str(error)) from error
+    registry = schema_registry(spec)
+    case_validator = schema_validator(case_schema, registry)
+    selftests = run_selftests(conformance / "selftest", case_validator)
+    print(f"self-tests: {selftests} pass with the stub engine and fail with a seeded wrong output")
+    entries = run_directory(conformance / "cases", case_validator, ENGINE_HANDLERS)
+    text = dump_json(build_result(entries, spec_version, metadata.version(ENGINE))) + "\n"
+    # What is validated is the text to be written, read back as a reader of the file reads it.
+    written = read_document(text.encode(), "json", source=output.name)
+    if not isinstance(written, Parsed) or not isinstance(written.value, dict):
+        raise RunnerError(f"the result is not JSON: {text[:200]}")
+    problems = result_problems(written.value, entries, schema_validator(result_schema, registry))
+    if problems:
+        raise RunnerError("the result is not valid: " + "; ".join(problems[:10]))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    return entries
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the command line; return the exit code."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("spec", type=Path, help="the unpacked specification release")
+    parser.add_argument("result", type=Path, help="the result file to write")
+    parser.add_argument("--spec-version", help="the version of the specification (default: pin)")
+    arguments = parser.parse_args(argv)
+    try:
+        version = arguments.spec_version or pinned_version()
+        entries = run(arguments.spec, arguments.result, version)
+    except RunnerError as error:
+        print(f"conformance-runner: {error}")
+        return 1
+    print(f"conformance-runner: {describe(entries)}; result in {arguments.result}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

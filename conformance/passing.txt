@@ -1,0 +1,11 @@
+# The conformance cases that pass, one id per line, sorted. scripts/verify.sh
+# conformance-progress fails when one of them does not pass; `--update` adds the cases that
+# newly pass and never removes one.
+validation-reading-colon-outside-expression
+validation-reading-custom-tag
+validation-reading-duplicate-key
+validation-reading-not-a-number
+validation-reading-two-documents
+validation-reading-unquoted-conditional
+validation-reading-unquoted-expression-in-flow-mapping
+validation-reading-unquoted-object-literal

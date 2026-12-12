@@ -1,0 +1,630 @@
+"""The conformance runner and its progress gate, on a specification laid out as a release.
+
+The schemas are the ones vendored from the pinned release (``src/processgrid/_spec/``); the cases
+and self-tests are written here, in the shapes of the specification's case format.
+"""
+
+import shutil
+from collections.abc import Callable
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+import conformance_progress as gate
+import conformance_runner as runner
+from processgrid.core.documents import JsonObject, JsonValue
+
+VENDORED = Path(__file__).resolve().parents[2] / "src" / "processgrid" / "_spec"
+
+ENVIRONMENT: JsonObject = {
+    "apiVersion": "processgrid/v1alpha1",
+    "kind": "Environment",
+    "metadata": {"name": "bench"},
+    "spec": {},
+}
+
+
+def make_spec(root: Path) -> Path:
+    """Return a directory laid out as an unpacked release, with no case yet."""
+    spec = root / "spec"
+    shutil.copytree(VENDORED, spec, ignore=shutil.ignore_patterns("*.py", "MANIFEST.json"))
+    (spec / "conformance" / "cases").mkdir()
+    (spec / "conformance" / "selftest").mkdir()
+    return spec
+
+
+def write_case(spec: Path, case: JsonObject, folder: str = "cases") -> Path:
+    """Write ``case`` at ``<folder>/<type>/<id>.yaml`` (JSON text is YAML text) and return it."""
+    path = spec / "conformance" / folder / str(case["type"]) / f"{case['id']}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(runner.dump_json(case), encoding="utf-8")
+    return path
+
+
+def case(
+    case_id: str, given: JsonObject, expect: JsonObject, rules: list[JsonValue] | None = None
+) -> JsonObject:
+    """Return a case in the envelope of the case format; its type is the prefix of its id."""
+    data: JsonObject = {
+        "formatVersion": 1,
+        "id": case_id,
+        "type": case_id.split("-", 1)[0],
+        "title": "A case written by a test",
+        "description": "Exercises the conformance runner.",
+        "given": given,
+        "expect": expect,
+    }
+    if rules is not None:
+        data["rules"] = rules
+    return data
+
+
+def reading_case(case_id: str, text: str, expect: JsonObject) -> JsonObject:
+    """Return a validation case that gives one file of manifests as text and cites PGV001."""
+    return case(
+        case_id,
+        {"manifests": {"environments/bench.yaml": ENVIRONMENT}, "files": {"bad.yaml": text}},
+        expect,
+        rules=["PGV001"],
+    )
+
+
+TWO_DOCUMENTS = "a: 1\n---\nb: 2\n"
+
+EXPECT_PGV001: JsonObject = {
+    "outcome": "invalid",
+    "diagnostics": [{"code": "PGV001", "pointer": "", "source": "bad.yaml", "severity": "error"}],
+}
+
+
+def selftests() -> list[JsonObject]:
+    """Return self-tests of every case type, in the shapes the case format describes."""
+    return [
+        case(
+            "validation-selftest-expects-diagnostics",
+            {
+                "manifests": {
+                    "selftest/first.yaml": {"selftestItems": [{"fictional": 1}]},
+                    "selftest/second.yaml": ["a document does not have to be an object"],
+                }
+            },
+            {
+                "outcome": "invalid",
+                "diagnostics": [
+                    {
+                        "code": "PGZ001",
+                        "pointer": "/selftestItems/0/fictional",
+                        "source": "selftest/first.yaml",
+                        "severity": "error",
+                    },
+                    {"code": "PGZ002", "pointer": "", "source": "selftest/second.yaml"},
+                ],
+                "additionalDiagnostics": "allowed",
+            },
+        ),
+        case(
+            "validation-selftest-expects-validity",
+            {"manifests": {"selftest/only.yaml": {"selftestDocument": True}}},
+            {"outcome": "valid"},
+        ),
+        case(
+            "expression-selftest-expects-value",
+            {"language": "selftest-language", "expression": "<<synthetic>>"},
+            {"outcome": "value", "value": {"selftest": True}, "type": {"type": "object"}},
+        ),
+        case(
+            "expression-selftest-expects-type-error",
+            {"language": "selftest-language", "expression": "<<synthetic>>"},
+            {"outcome": "type-error", "code": "PGZ101"},
+        ),
+        case(
+            "decide-selftest-unordered-subset",
+            {"manifests": {"selftest/only.yaml": {}}, "history": []},
+            {
+                "commands": [{"type": "selftest.do"}, {"type": "selftest.finish"}],
+                "order": "unordered",
+                "match": "subset",
+            },
+        ),
+    ]
+
+
+# --- helpers of the tests --------------------------------------------------------------------
+
+
+@pytest.fixture
+def spec(tmp_path: Path) -> Path:
+    """A release with the self-tests and no case of the suite yet."""
+    spec = make_spec(tmp_path)
+    for selftest in selftests():
+        write_case(spec, selftest, "selftest")
+    return spec
+
+
+def run(spec: Path, tmp_path: Path) -> tuple[list[runner.Entry], JsonObject]:
+    """Run the runner; return its entries and the result file it wrote."""
+    output = tmp_path / "out" / "result.json"
+    entries = runner.run(spec, output, "0.2.0")
+    return entries, runner.as_object(runner.read_json_file(output), "the result")
+
+
+def at(value: JsonValue, *path: str | int) -> JsonValue:
+    """Return the value at ``path`` in JSON data: a member name or an index at each step."""
+    for step in path:
+        if isinstance(step, int):
+            assert isinstance(value, list)
+            value = value[step]
+        else:
+            assert isinstance(value, dict)
+            value = value[step]
+    return value
+
+
+def edit_cases(result: Path, edit: Callable[[list[JsonValue]], list[JsonValue]]) -> None:
+    """Replace the entries of a written result by what ``edit`` makes of them."""
+    data = runner.as_object(runner.read_json_file(result), "the result")
+    cases = data["cases"]
+    assert isinstance(cases, list)
+    data["cases"] = edit(cases)
+    result.write_text(runner.dump_json(data), encoding="utf-8")
+
+
+def outcomes(entries: list[runner.Entry]) -> dict[str, str]:
+    return {entry.id: entry.outcome for entry in entries}
+
+
+# --- the runner ------------------------------------------------------------------------------
+
+
+def test_a_reading_case_passes_and_others_are_skipped(spec: Path, tmp_path: Path) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_case(
+        spec,
+        case("validation-other", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"}),
+    )
+    write_case(
+        spec,
+        case(
+            "expression-one",
+            {"language": "cel", "expression": "1"},
+            {"outcome": "value", "value": 1, "type": {"type": "integer"}},
+        ),
+    )
+    write_case(
+        spec,
+        case(
+            "decide-one",
+            {"manifests": {"a.yaml": {}}, "history": []},
+            {"commands": [], "order": "ordered"},
+        ),
+    )
+    entries, data = run(spec, tmp_path)
+    assert outcomes(entries) == {
+        "decide-one": "skip",
+        "expression-one": "skip",
+        "validation-other": "skip",
+        "validation-reading-two": "pass",
+    }
+    assert data["totals"] == {"cases": 4, "pass": 1, "fail": 0, "skip": 3, "error": 0}
+    assert data["specVersion"] == "0.2.0"
+    cases = data["cases"]
+    assert isinstance(cases, list)
+    reasons = [at(c, "reason") for c in cases if at(c, "outcome") == "skip"]
+    assert all(str(r).endswith("is not implemented yet") for r in reasons)
+
+
+def test_reading_that_gives_another_diagnostic_fails_with_its_output(
+    spec: Path, tmp_path: Path
+) -> None:
+    expect: JsonObject = {
+        "outcome": "invalid",
+        "diagnostics": [{"code": "PGV002", "pointer": "", "source": "bad.yaml"}],
+    }
+    write_case(spec, reading_case("validation-reading-other", TWO_DOCUMENTS, expect))
+    entries, data = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-other": "fail"}
+    assert at(data, "cases", 0, "actual", "diagnostics", 0, "code") == "PGV001"
+    assert "not reported: PGV002" in str(at(data, "cases", 0, "message"))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"files": {"good.yaml": "a: 1\n"}}, "the file good.yaml reads"),
+        ({"files": {"bad.yaml": {"type": "link", "target": "x"}}}, "not text or bytes"),
+        ({"files": {"notes.txt": "a"}}, "no file of manifests"),
+        ({"now": "2026-01-01T00:00:00Z"}, "beyond reading"),
+        ({"manifests": {"processgrid.yaml": ENVIRONMENT}}, "beyond reading"),
+    ],
+)
+def test_reading_claims_only_cases_it_decides(
+    spec: Path, tmp_path: Path, change: JsonObject, reason: str
+) -> None:
+    data = reading_case("validation-reading-x", TWO_DOCUMENTS, EXPECT_PGV001)
+    given = data["given"]
+    assert isinstance(given, dict)
+    given.update(change)
+    write_case(spec, data)
+    entries, _ = run(spec, tmp_path)
+    assert [(e.outcome, reason in str(e.detail.get("reason"))) for e in entries] == [("skip", True)]
+
+
+def test_a_case_citing_another_rule_is_not_claimed(spec: Path, tmp_path: Path) -> None:
+    data = reading_case("validation-reading-x", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["rules"] = ["PGV001", "PGV010"]
+    write_case(spec, data)
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-x": "skip"}
+
+
+def test_a_file_given_as_bytes_is_read(spec: Path, tmp_path: Path) -> None:
+    data = reading_case("validation-reading-bytes", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["given"] = {
+        "manifests": {"environments/bench.yaml": ENVIRONMENT},
+        "files": {"bad.yaml": {"type": "bytes", "base64": "YTogMQotLS0KYjogMgo="}},
+    }
+    write_case(spec, data)
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-bytes": "pass"}
+
+
+@pytest.mark.parametrize(
+    ("text", "cause"),
+    [
+        ("formatVersion: [", "cannot read"),
+        ("- a list\n", "the case is not an object"),
+        ('{"formatVersion": 2}', "the case format rejects the case"),
+    ],
+)
+def test_a_malformed_case_file_is_an_error_entry(
+    spec: Path, tmp_path: Path, text: str, cause: str
+) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    path = spec / "conformance" / "cases" / "validation" / "validation-broken.yaml"
+    path.write_text(text, encoding="utf-8")
+    entries, data = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-broken": "error", "validation-reading-two": "pass"}
+    broken = next(e for e in entries if e.id == "validation-broken")
+    assert cause in str(broken.detail["message"])
+    assert data["totals"] == {"cases": 2, "pass": 1, "fail": 0, "skip": 0, "error": 1}
+
+
+def test_an_unknown_format_version_is_an_error(spec: Path, tmp_path: Path) -> None:
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["formatVersion"] = 2
+    write_case(spec, data)
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-two": "error"}
+    assert "formatVersion" in str(entries[0].detail["message"])
+
+
+def test_a_case_at_the_wrong_place_is_an_error(spec: Path, tmp_path: Path) -> None:
+    path = write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    path.rename(path.with_name("validation-elsewhere.yaml"))
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-elsewhere": "error"}
+    assert "lies at validation/validation-elsewhere.yaml" in str(entries[0].detail["message"])
+
+
+def test_a_directory_that_is_no_case_type_is_an_error(spec: Path, tmp_path: Path) -> None:
+    (spec / "conformance" / "cases" / "eval").mkdir()
+    (spec / "conformance" / "cases" / "eval" / "eval-one.yaml").write_text("{}", "utf-8")
+    entries, _ = run(spec, tmp_path)
+    assert [(e.id, e.outcome, e.detail) for e in entries] == [
+        ("eval-one", "error", {"message": "eval is not a case type"})
+    ]
+
+
+def test_a_crash_of_the_engine_is_an_error_entry(spec: Path) -> None:
+    path = write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    registry = runner.schema_registry(spec)
+    schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
+    validator = runner.schema_validator(schema, registry)
+
+    def crash(case: runner.Case) -> runner.Handled:
+        raise RuntimeError(case.id)
+
+    entry = runner.run_case(path, "validation", validator, crash)
+    assert (entry.outcome, entry.detail) == (
+        "error",
+        {"message": "the engine failed: RuntimeError('validation-reading-two')"},
+    )
+
+
+def test_an_empty_suite_fails(spec: Path, tmp_path: Path) -> None:
+    with pytest.raises(runner.RunnerError, match="the suite has no case"):
+        run(spec, tmp_path)
+
+
+def test_a_missing_suite_fails(spec: Path, tmp_path: Path) -> None:
+    shutil.rmtree(spec / "conformance" / "cases")
+    with pytest.raises(runner.RunnerError, match="there is no directory"):
+        run(spec, tmp_path)
+
+
+def test_a_missing_schema_fails(spec: Path, tmp_path: Path) -> None:
+    (spec / "conformance" / "result.schema.json").unlink()
+    with pytest.raises(runner.RunnerError, match=r"cannot read result\.schema\.json"):
+        run(spec, tmp_path)
+
+
+def test_a_result_the_schema_rejects_is_not_written(spec: Path, tmp_path: Path) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    output = tmp_path / "result.json"
+    with pytest.raises(runner.RunnerError, match=r"\$\.specVersion"):
+        runner.run(spec, output, "1.2.3-01")
+    assert not output.exists()
+
+
+def test_result_problems_find_totals_and_repeated_entries() -> None:
+    entries = [runner.Entry("validation-a", "pass"), runner.Entry("validation-a", "pass")]
+    result = runner.build_result(entries, "0.2.0", "0.1.0")
+    result["totals"] = {"cases": 2, "pass": 1, "fail": 1, "skip": 0, "error": 0}
+    result["cases"] = []
+    validator = runner.schema_validator({}, runner.schema_registry(VENDORED / "schemas"))
+    assert runner.result_problems(result, entries, validator) == [
+        "the totals {'cases': 2, 'pass': 1, 'fail': 1, 'skip': 0, 'error': 0} are not those of"
+        " the entries, {'cases': 2, 'pass': 2, 'fail': 0, 'skip': 0, 'error': 0}",
+        "the result does not hold one entry for every case",
+        "case validation-a has 2 entries",
+    ]
+
+
+# --- the self-tests --------------------------------------------------------------------------
+
+
+def test_every_selftest_passes_with_the_stub_and_fails_with_a_seeded_fault(spec: Path) -> None:
+    registry = runner.schema_registry(spec)
+    schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
+    validator = runner.schema_validator(schema, registry)
+    directory = spec / "conformance" / "selftest"
+    stub = {t: runner.case_format(runner.stub_engine) for t in runner.CASE_TYPES}
+    wrong = {t: runner.case_format(runner.seeded_wrong_engine) for t in runner.CASE_TYPES}
+    passed = runner.run_directory(directory, validator, stub)
+    failed = runner.run_directory(directory, validator, wrong)
+    assert [e.outcome for e in passed] == ["pass"] * len(selftests())
+    assert [e.outcome for e in failed] == ["fail"] * len(selftests())
+    assert runner.run_selftests(directory, validator) == len(selftests())
+
+
+def test_a_selftest_the_stub_fails_stops_the_run(spec: Path, tmp_path: Path) -> None:
+    # A self-test that the case format rejects gives an error entry, never a pass.
+    write_case(spec, {"id": "validation-selftest-broken", "type": "validation"}, "selftest")
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    with pytest.raises(
+        runner.RunnerError, match="self-test validation-selftest-broken gives error"
+    ):
+        run(spec, tmp_path)
+
+
+def test_no_selftest_stops_the_run(spec: Path, tmp_path: Path) -> None:
+    shutil.rmtree(spec / "conformance" / "selftest")
+    (spec / "conformance" / "selftest").mkdir()
+    with pytest.raises(runner.RunnerError, match="no self-test under"):
+        run(spec, tmp_path)
+
+
+def test_seeded_faults_of_each_shape() -> None:
+    valid = runner.Case(
+        "validation-x", "validation", {"manifests": {"a.yaml": {}}}, {"outcome": "valid"}
+    )
+    assert runner.seeded_wrong_engine(valid) == {
+        "outcome": "valid",
+        "diagnostics": [{"code": "PGZ999", "pointer": "", "severity": "error", "source": "a.yaml"}],
+    }
+    error = runner.Case(
+        "expression-x", "expression", {}, {"outcome": "evaluation-error", "code": "PGZ201"}
+    )
+    assert runner.seeded_wrong_engine(error) == {"outcome": "type-error", "code": "PGZ201"}
+
+
+# --- writing and reading ---------------------------------------------------------------------
+
+
+def test_numbers_are_written_exactly() -> None:
+    value: JsonValue = {
+        "big": 10**22,
+        "fine": Decimal("0.30000000000000004"),
+        "text": 'a "quoted" é\n',
+        "flags": [True, False, None, 0],
+    }
+    assert runner.dump_json(value) == (
+        '{"big": 10000000000000000000000, "fine": 0.30000000000000004,'
+        ' "text": "a \\"quoted\\" é\\n", "flags": [true, false, null, 0]}'
+    )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text", "matches"),
+    [
+        ("^[a-z]+$", "abc", True),
+        ("^[a-z]+$", "abc\n", False),
+        ("^[$a]+$", "$a$", True),
+        (r"^\$$", "$", True),
+    ],
+)
+def test_patterns_end_only_at_the_end(pattern: str, text: str, matches: bool) -> None:
+    validator = runner.schema_validator(
+        {"type": "string", "pattern": pattern}, runner.schema_registry(VENDORED / "schemas")
+    )
+    assert (not runner.schema_errors(validator, text)) is matches
+
+
+def test_a_pattern_in_data_is_not_rewritten() -> None:
+    assert runner.plain({"const": {"pattern": "a$"}, "pattern": "a$"}, schema=True) == {
+        "const": {"pattern": "a$"},
+        "pattern": r"a\Z",
+    }
+    assert runner.plain([Decimal("1.0"), Decimal("0.5")]) == [1, 0.5]
+
+
+def test_the_pinned_version_is_read(tmp_path: Path) -> None:
+    pin = tmp_path / "spec-release.txt"
+    pin.write_text("# a comment\nversion=0.2.0\nurl=\n", encoding="utf-8")
+    assert runner.pinned_version(pin) == "0.2.0"
+    pin.write_text("version=\n", encoding="utf-8")
+    with pytest.raises(runner.RunnerError, match="pins no version"):
+        runner.pinned_version(pin)
+
+
+def test_the_command_line(spec: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    output = tmp_path / "result.json"
+    assert runner.main([str(spec), str(output), "--spec-version", "0.2.0"]) == 0
+    out = capsys.readouterr().out
+    assert f"self-tests: {len(selftests())} pass with the stub engine" in out
+    assert "1 cases (validation 1, expression 0, decide 0): pass 1, fail 0, skip 0, error 0" in out
+    shutil.rmtree(spec / "conformance" / "cases")
+    assert runner.main([str(spec), str(output), "--spec-version", "0.2.0"]) == 1
+    assert "conformance-runner: there is no directory" in capsys.readouterr().out
+
+
+# --- the gate --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def gated(spec: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A suite of one passing and one skipped case, run; the result, the spec and the list."""
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_case(
+        spec,
+        case("validation-other", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"}),
+    )
+    result = tmp_path / "result.json"
+    runner.run(spec, result, "0.2.0")
+    passing = tmp_path / "passing.txt"
+    passing.write_text("# listed\nvalidation-reading-two\n", encoding="utf-8")
+    return result, spec, passing
+
+
+def check(gated: tuple[Path, Path, Path], *options: str) -> int:
+    result, spec, passing = gated
+    return gate.main([str(result), str(spec), str(passing), *options])
+
+
+def test_the_gate_passes_with_the_passing_case_listed(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert check(gated) == 0
+    assert capsys.readouterr().out == (
+        "conformance-progress: 2 cases: pass 1, fail 0, skip 1, error 0; listed 1\n"
+    )
+
+
+@pytest.mark.parametrize("text", ["", "# only a comment\n\n"])
+def test_the_gate_fails_on_an_empty_list(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    gated[2].write_text(text, encoding="utf-8")
+    assert check(gated) == 1
+    assert "the list of passing cases is empty" in capsys.readouterr().out
+    gated[2].unlink()
+    assert check(gated) == 1
+
+
+def test_the_gate_fails_when_a_listed_case_no_longer_passes(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    gated[2].write_text("validation-other\nvalidation-reading-two\n", encoding="utf-8")
+    assert check(gated) == 1
+    assert "case validation-other is listed as passing and is skip" in capsys.readouterr().out
+
+
+def test_the_gate_fails_when_a_passing_case_is_removed_from_the_result(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = gated[0]
+    edit_cases(result, lambda cases: [c for c in cases if at(c, "id") != "validation-reading-two"])
+    assert check(gated) == 1
+    out = capsys.readouterr().out
+    assert "case validation-reading-two of the suite has no entry in the result" in out
+    assert "is listed as passing and is missing from the result" in out
+
+
+def test_the_gate_fails_when_a_case_of_the_suite_is_missing(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_case(
+        gated[1],
+        case("validation-added", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"}),
+    )
+    assert check(gated) == 1
+    assert "case validation-added of the suite has no entry" in capsys.readouterr().out
+
+
+def test_the_gate_fails_on_a_listed_case_whose_file_is_malformed(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, spec, _ = gated
+    path = spec / "conformance" / "cases" / "validation" / "validation-reading-two.yaml"
+    path.write_text("formatVersion: [", encoding="utf-8")
+    runner.run(spec, result, "0.2.0")
+    assert check(gated) == 1
+    out = capsys.readouterr().out
+    assert "pass 0, fail 0, skip 1, error 1; listed 1" in out
+    assert "case validation-reading-two is listed as passing and is error" in out
+
+
+def test_the_gate_fails_on_repeated_entries_and_ids(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    result, _, passing = gated
+    edit_cases(
+        result, lambda cases: [*cases, {"id": "validation-other", "outcome": "skip", "reason": "x"}]
+    )
+    passing.write_text("validation-reading-two\nvalidation-reading-two\n", encoding="utf-8")
+    assert check(gated) == 1
+    out = capsys.readouterr().out
+    assert "case validation-other has more than one entry in the result" in out
+    assert "case validation-reading-two is listed more than once" in out
+
+
+@pytest.mark.parametrize(
+    ("text", "cause"),
+    [
+        ("{", "is not JSON"),
+        ('{"cases": 1}', "has no list of cases"),
+        ('{"cases": [{"outcome": "pass"}]}', "entry 0 of the result has no id"),
+    ],
+)
+def test_the_gate_fails_on_a_result_it_cannot_read(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str], text: str, cause: str
+) -> None:
+    gated[0].write_text(text, encoding="utf-8")
+    assert check(gated) == 1
+    assert cause in capsys.readouterr().out
+    gated[0].unlink()
+    assert check(gated) == 1
+    assert "cannot read the result" in capsys.readouterr().out
+
+
+def test_the_gate_fails_without_a_suite(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.rmtree(gated[1] / "conformance" / "cases")
+    assert check(gated) == 1
+    assert "there is no directory" in capsys.readouterr().out
+    assert gate.judge({}, [], ["a"]).problems[0] == "the suite has no case"
+
+
+def test_update_adds_newly_passing_cases(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    gated[2].write_text("", encoding="utf-8")
+    assert check(gated, "--update") == 0
+    assert "1 newly passing case(s) added" in capsys.readouterr().out
+    lines = gated[2].read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if not line.startswith("#")] == ["validation-reading-two"]
+    assert check(gated, "--update") == 0
+    assert "0 newly passing case(s) added" in capsys.readouterr().out
+
+
+def test_update_refuses_when_a_listed_case_no_longer_passes(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = "validation-other\nvalidation-reading-two\n"
+    gated[2].write_text(text, encoding="utf-8")
+    assert check(gated, "--update") == 1
+    assert "refusing to update" in capsys.readouterr().out
+    assert gated[2].read_text(encoding="utf-8") == text

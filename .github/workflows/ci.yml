@@ -109,6 +109,45 @@ jobs:
           enable-cache: true
       - run: scripts/verify.sh architecture
 
+  # The two checks against the pinned specification release fetch its archive
+  # (conformance/check.sh). While that release is not yet published, both fail with
+  # "specification not yet published": a known gap, documented in conformance/README.md, and
+  # never reported as a pass.
+  spec-data:
+    name: Specification data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.9.24"
+          enable-cache: true
+      - run: conformance/check.sh archive "$RUNNER_TEMP/spec.tar.gz"
+      - run: scripts/verify.sh spec-data "$RUNNER_TEMP/spec.tar.gz"
+
+  conformance-progress:
+    name: Conformance progress
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.9.24"
+          enable-cache: true
+      - run: scripts/verify.sh conformance-progress
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-progress-result
+          path: reports/conformance-result.json
+          if-no-files-found: warn
+
   api:
     name: Public-API diff
     runs-on: ubuntu-24.04

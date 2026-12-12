@@ -6,6 +6,9 @@
 #   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
 #   scripts/verify.sh spec-data [archive]     # the vendored specification data and models against
 #                                     # the release archive (default: $PROCESSGRID_SPEC_ARCHIVE)
+#   scripts/verify.sh conformance-progress [--update]
+#                                     # the conformance cases listed as passing still pass; --update
+#                                     # adds the newly passing ones
 #   scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...
 #                                     # the baseline from the results of a nightly run
 #   scripts/verify.sh --list          # the names of the checks, one per line
@@ -21,7 +24,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-checks=(format lint types architecture tests compatibility property spec-data api build mutation benchmark)
+checks=(format lint types architecture tests compatibility property spec-data conformance-progress api build mutation benchmark)
 
 run() { uv run --locked --quiet "$@"; }
 
@@ -33,10 +36,11 @@ check_types() { run pyright && run mypy; }
 
 check_architecture() { run lint-imports; }
 
-# Unit tests with the coverage gate on the core (lines and branches, each at least its minimum), and the tests of the gate scripts.
+# Unit tests with the coverage gate on the core (lines and branches, each at least its minimum), the
+# tests of the gate scripts, and the comparator of conformance results against its corpus.
 check_tests() {
   mkdir -p reports
-  run pytest tests/unit tests/scripts --cov=processgrid.core --cov-report=term-missing \
+  run pytest tests/unit tests/scripts tests/corpus --cov=processgrid.core --cov-report=term-missing \
     --cov-report=xml:reports/coverage.xml --cov-report=json:reports/coverage.json || return 1
   run python scripts/coverage_gate.py reports/coverage.json
 }
@@ -49,7 +53,7 @@ check_compatibility() {
   have="$(run python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" || return 1
   echo "python $have (asked for $want)"
   [ "$have" = "$want" ] || { echo "running on python $have, not $want"; return 1; }
-  run pytest tests/unit tests/property tests/scripts -p no:cacheprovider
+  run pytest tests/unit tests/property tests/scripts tests/corpus -p no:cacheprovider
 }
 
 check_property() { run pytest tests/property --hypothesis-show-statistics; }
@@ -68,6 +72,26 @@ check_spec_data() {
   run python scripts/vendor_spec.py "$archive" --check || return 1
   run python scripts/generate_models.py --check || return 1
   run python scripts/generate_models.py examples "$archive"
+}
+
+# Progress towards conformance: the specification pinned in conformance/spec-release.txt is
+# fetched (conformance/check.sh fetch, which uses PROCESSGRID_SPEC_ARCHIVE when it is set), the
+# runner writes reports/conformance-result.json with one entry for every case, and the gate fails
+# when conformance/passing.txt is empty, names a case that does not pass, or a case of the suite
+# has no entry. "--update" adds the newly passing cases to the list; it never removes one. The
+# conformance check proper (100 % of the suite) stays inactive until the engine passes it all.
+check_conformance_progress() {
+  local update=()
+  case "${1:-}" in
+    "") ;;
+    --update) update=(--update) ;;
+    *) echo "unknown argument '$1' (only --update)"; return 1 ;;
+  esac
+  mkdir -p reports
+  conformance/check.sh fetch reports/spec || return 1
+  run python scripts/conformance_runner.py reports/spec reports/conformance-result.json || return 1
+  run python scripts/conformance_progress.py reports/conformance-result.json reports/spec \
+    conformance/passing.txt "${update[@]}"
 }
 
 # "--against <tag>" names the previous release; by default it is the highest release tag

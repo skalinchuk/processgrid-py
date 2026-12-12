@@ -21,6 +21,18 @@ When the `url` answers 404, `fetch` fails with "specification <version> not yet 
 To move to a new release of the specification, change all three values in one commit, with the digest computed from the downloaded archive and checked by a reviewer.
 A check that fetches the specification fails while a value is empty.
 
+## Progress towards conformance
+
+Until the engine passes the whole suite, the `conformance` slot stays inactive and `scripts/verify.sh conformance-progress` guards what already passes:
+
+- it fetches the pinned specification with `conformance/check.sh fetch`, which uses `PROCESSGRID_SPEC_ARCHIVE` when that is set;
+- `scripts/conformance_runner.py` runs every case of the suite and writes `reports/conformance-result.json`, valid under the specification's result schema, with one entry for every case: `pass`, `fail` (with the engine's output and where it differs), `skip` (with the reason: the engine does not implement that part yet) or `error` (a case that cannot be read or that the case format rejects; it is never dropped). Before the suite, it checks its own reading of the case format on the specification's self-tests: each passes when a stub engine returns what it expects, and fails when the stub returns a seeded wrong output;
+- `scripts/conformance_progress.py` fails when [`passing.txt`](passing.txt) is empty, when a case it lists does not pass, or when a case of the suite has no entry in the result, and prints the counts of each outcome and of the list.
+
+`scripts/verify.sh conformance-progress --update` adds the cases that newly pass to `passing.txt`; it never removes one, and refuses when a listed case no longer passes.
+The comparison of an engine's output with a case follows the specification's comparison rules, in `scripts/conformance_compare.py`; it is tested against the independent corpus in [`tests/corpus/comparator/`](../tests/corpus/README.md).
+In CI the job of the same name runs it, and the `spec-data` job checks the vendored data against the archive that `conformance/check.sh archive <file>` writes after the same checks as `fetch`; while the pinned release is not yet published, both jobs fail with "specification not yet published" (see above).
+
 ## What 100 % means
 
 After the runner has written the result, [`result.py`](result.py) fails unless:
