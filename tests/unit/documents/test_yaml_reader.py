@@ -6,9 +6,11 @@ Every test that takes ``pure`` runs with the parser of libyaml and with the pure
 import codecs
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from processgrid.core.diagnostics import Fix
 from processgrid.core.documents import (
     C_LOADER_AVAILABLE,
     DUPLICATE_KEY,
@@ -1062,3 +1064,128 @@ def test_a_character_yaml_does_not_allow_is_named(pure: bool) -> None:
     assert message(b"a: \x01", pure=pure).startswith(
         NOT_WELL_FORMED + "unacceptable character #x0001: "
     )
+
+
+@both_parsers
+def test_an_error_without_a_line_names_its_source_and_gets_no_fix(pure: bool) -> None:
+    reading = read_yaml(b"a: ${ \x01 }", source="x.yaml", pure=pure)
+    assert isinstance(reading, Unreadable)
+    assert [(d.code, d.source, d.fix) for d in reading.diagnostics] == [
+        (NOT_ONE_DOCUMENT, "x.yaml", None)
+    ]
+
+
+# --- The fix of an unquoted expression ----------------------------------------------------------
+
+RELEASED = Path(__file__).parent.parent / "released"
+
+
+def released(case: str, path: str) -> bytes:
+    """Return the bytes of a file given by a released case of the specification's suite."""
+    return (RELEASED / case / path).read_bytes()
+
+
+QUOTING_FIX = (
+    "Quote the string that holds the expression on line {line}: write it between double quotes."
+)
+
+
+def quoting_fix(line: int) -> Fix:
+    return Fix(QUOTING_FIX.format(line=line))
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("case", "line", "column"),
+    [
+        ("validation-reading-unquoted-conditional", 28, 44),
+        ("validation-reading-unquoted-object-literal", 27, 29),
+        ("validation-reading-unquoted-expression-in-flow-mapping", 27, 27),
+    ],
+)
+def test_an_unquoted_expression_gets_a_fix_that_names_its_line(
+    case: str, line: int, column: int, pure: bool
+) -> None:
+    source = "processes/prioritise-vial.yaml"
+    reading = read_yaml(released(case, source), source=source, pure=pure)
+    assert isinstance(reading, Unreadable)
+    [diagnostic] = reading.diagnostics
+    assert (diagnostic.code, diagnostic.pointer, diagnostic.source) == (
+        NOT_ONE_DOCUMENT,
+        "",
+        source,
+    )
+    assert diagnostic.message.endswith(f" (line {line}, column {column}).")
+    assert diagnostic.fix == quoting_fix(line)
+    # A description, and no replacement: the document has no data a pointer could address.
+    assert diagnostic.to_json()["fix"] == {"description": QUOTING_FIX.format(line=line)}
+
+
+@both_parsers
+def test_an_error_on_a_line_without_an_expression_gets_no_fix(pure: bool) -> None:
+    source = "processes/prioritise-vial.yaml"
+    data = released("validation-reading-colon-outside-expression", source)
+    reading = read_yaml(data, source=source, pure=pure)
+    assert isinstance(reading, Unreadable)
+    [diagnostic] = reading.diagnostics
+    assert (diagnostic.code, diagnostic.pointer, diagnostic.source) == (
+        NOT_ONE_DOCUMENT,
+        "",
+        source,
+    )
+    assert diagnostic.message.endswith(" (line 6, column 33).")
+    # The file holds an expression, on another line than the error.
+    assert b"${" in data
+    assert diagnostic.fix is None
+
+
+@both_parsers
+def test_an_unquoted_expression_cut_by_a_comment_is_read(pure: bool) -> None:
+    source = "processes/label-vial.yaml"
+    data = released("validation-reading-unquoted-comment-in-expression", source)
+    value = value_of(data, pure=pure)
+    assert isinstance(value, dict)
+    spec = value["spec"]
+    assert isinstance(spec, dict)
+    assert spec["steps"] == {"done": {"kind": "end", "output": {"label": "${ 'vial"}}}
+
+
+@pytest.mark.skipif(not C_LOADER_AVAILABLE, reason="libyaml is not available")
+@pytest.mark.parametrize(
+    "case",
+    ["validation-reading-unquoted-conditional", "validation-reading-unquoted-object-literal"],
+)
+def test_both_parsers_give_the_same_diagnostic_of_an_unquoted_expression(case: str) -> None:
+    source = "processes/prioritise-vial.yaml"
+    data = released(case, source)
+    assert read_yaml(data, source=source) == read_yaml(data, source=source, pure=True)
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("a: ${ x ? 1 : 2 }\n", 1),
+        ("a: 1\nb: [${ x }]\n", 2),
+        ("a: 1\r\nb: 2\r\nc: ${ x ? 1 : 2 }\r\n", 3),
+        ("a: 1\rb: 2\rc: ${ x ? 1 : 2 }\r", 3),
+        ("a: 1\u2028\nb: ${ x ? 1 : 2 }\n", 2),
+        ("a: '${ x }'\nb: c: d\n", None),
+        ("a: [\n${ x }\n", 2),
+        ("a: ${ x }\n- b\n", None),
+        ("- ${ x }\nb", None),
+        ("a: 1\n  b: ${ x }\nc: $ {x ? 1 : 2}\n", 2),
+    ],
+)
+def test_the_fix_is_given_by_the_line_of_the_error(text: str, line: int | None, pure: bool) -> None:
+    reading = read_yaml(text.encode(), pure=pure)
+    assert isinstance(reading, Unreadable)
+    [diagnostic] = reading.diagnostics
+    assert diagnostic.fix == (None if line is None else quoting_fix(line))
+
+
+@both_parsers
+def test_a_refusal_after_parsing_gets_no_fix(pure: bool) -> None:
+    reading = read_yaml(b"a: ${ x }\n---\nb: ${ y }\n", pure=pure)
+    assert isinstance(reading, Unreadable)
+    assert [d.fix for d in reading.diagnostics] == [None]

@@ -33,7 +33,7 @@ from yaml.scanner import Scanner, ScannerError
 from yaml.tokens import ScalarToken, Token
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics import Diagnostic, child, error
+from processgrid.core.diagnostics import Diagnostic, Fix, child, error
 from processgrid.core.documents import scalars
 from processgrid.core.documents.result import (
     DUPLICATE_KEY,
@@ -360,11 +360,34 @@ def _drain(parser: _Events) -> list[Event]:
     return events
 
 
-def _where(problem: yaml.YAMLError) -> str:
-    if isinstance(problem, yaml.MarkedYAMLError) and problem.problem_mark is not None:
-        mark = problem.problem_mark
-        return f"{problem.problem} (line {mark.line + 1}, column {mark.column + 1})"
-    return str(problem)
+# A problem that libyaml words differently from the pure parser, in the words of the latter.
+_SAME_PROBLEM = {
+    "mapping values are not allowed in this context": "mapping values are not allowed here",
+}
+_LINE_BREAK = re.compile("\r\n|\r|\n")
+
+
+def _not_well_formed(problem: yaml.YAMLError, text: str, source: str | None) -> Unreadable:
+    """Return the diagnostic of ``text``, which is not well-formed YAML.
+
+    When the line on which the parser reports the error holds ``${``, the diagnostic carries the
+    fix the specification gives such a line: quote the string that holds the expression.
+    """
+    if not isinstance(problem, yaml.MarkedYAMLError) or problem.problem_mark is None:
+        return _not_one_document(f"it is not well-formed YAML: {problem}", source)
+    mark = problem.problem_mark
+    words = _SAME_PROBLEM.get(str(problem.problem), problem.problem)
+    where = f"(line {mark.line + 1}, column {mark.column + 1})"
+    fix = None
+    # The parsers count the line breaks of YAML 1.2 only: the others are hidden (_hide_breaks).
+    # libyaml may report an error at the end of the text, on a line after the last.
+    lines = _LINE_BREAK.split(text)
+    if mark.line < len(lines) and "${" in lines[mark.line]:
+        fix = Fix(
+            f"Quote the string that holds the expression on line {mark.line + 1}: "
+            "write it between double quotes."
+        )
+    return _not_one_document(f"it is not well-formed YAML: {words} {where}", source, fix)
 
 
 @dataclass
@@ -615,11 +638,12 @@ def read_yaml(
     """
     try:
         text, restore = _hide_breaks(decode(data))
-        events = _events(text, pure=pure)
     except UnicodeDecodeError as problem:
         return _not_one_document(f"the bytes are not text: {problem.reason}", source)
+    try:
+        events = _events(text, pure=pure)
     except yaml.YAMLError as problem:
-        return _not_one_document(f"it is not well-formed YAML: {_where(problem)}", source)
+        return _not_well_formed(problem, text, source)
     refusal = _refusal(events)
     if refusal is not None:
         return _not_one_document(refusal, source)
@@ -630,6 +654,17 @@ def read_yaml(
     return Parsed(value)
 
 
-def _not_one_document(reason: str, source: str | None) -> Unreadable:
+def _not_one_document(reason: str, source: str | None, fix: Fix | None = None) -> Unreadable:
     message = f"The file is not one YAML document: {reason}."
-    return Unreadable((error(NOT_ONE_DOCUMENT, "", message, source=source),))
+    return Unreadable(
+        (
+            Diagnostic(
+                code=NOT_ONE_DOCUMENT,
+                severity="error",
+                pointer="",
+                message=message,
+                source=source,
+                fix=fix,
+            ),
+        )
+    )
