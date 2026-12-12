@@ -134,6 +134,108 @@ def test_a_tab_is_never_indentation(text: str, pure: bool) -> None:
 
 
 @both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("a: |\t\n  x\n", {"a": "x\n"}),
+        ("a: |-\t\n  x\n", {"a": "x"}),
+        ("a: |\t# note\n  x\n", {"a": "x\n"}),
+        ("a: > # note\n  x\n", {"a": "x\n"}),
+        ("a: |+2\n   x\n", {"a": " x\n"}),
+        ("a: |2+\n   x\n", {"a": " x\n"}),
+        ("a: '|#'\nb: |\n x\n", {"a": "|#", "b": "x\n"}),
+        ("\U0001f600: |\n x\n", {"\U0001f600": "x\n"}),
+    ],
+)
+def test_a_block_scalar_header_may_end_in_white_space_and_a_comment(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: |#c\n  x\n",
+        "a: |-#c\n  x\n",
+        "a: |2#c\n  x\n",
+        "a: |+1#\n  x\n",
+        "a: >#\n  x\n",
+        "- |#\n  x\n",
+        "|#c\n x\n",
+        "a: !!str |#c\n  x\n",
+        "\ufeffa: |#c\n x\n",
+        "\U0001f600: |#c\n x\n",
+        "a: |x\n  x\n",
+        "a: |++\n x\n",
+        "a: |22\n x\n",
+        "a: |0\n x\n",
+        "a: |-0\n x\n",
+        "a: | x\n x\n",
+    ],
+)
+def test_a_block_scalar_header_with_a_comment_not_after_white_space_is_refused(
+    text: str, pure: bool
+) -> None:
+    # YAML 1.2 separates a comment from the header by white space; libyaml alone accepts "|#".
+    assert refusal(text, pure=pure) == [("PGV001", "")]
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("a: |\n \tx\n", {"a": "\tx\n"}),
+        ("a: |\n  \tx\n", {"a": "\tx\n"}),
+        ("a: >\n \tx\n y\n", {"a": "\tx\ny\n"}),
+        ("a: |\n\n \tx\n", {"a": "\n\tx\n"}),
+        ("- |\n  \tx\n- b\n", ["\tx\n", "b"]),
+    ],
+)
+def test_a_tab_after_the_detected_indentation_of_a_block_scalar_is_content(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    # YAML 1.2.2, example 8.2: the indentation is the spaces before the first non-empty line.
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+@pytest.mark.parametrize("text", ["a: |\n\t x\n", "a: |\n  x\n \t\n"])
+def test_a_tab_as_the_indentation_of_a_block_scalar_is_refused(text: str, pure: bool) -> None:
+    assert refusal(text, pure=pure) == [("PGV001", "")]
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("{a?: 1}", {"a?": 1}),
+        ("[a?b]", ["a?b"]),
+        ("{a ?: 1}", {"a ?": 1}),
+        ("[a ?b]", ["a ?b"]),
+        ("[a?, b]", ["a?", "b"]),
+        ("{...?: x}", {"...?": "x"}),
+        ("[?a]", [{"a": None}]),
+        ("a: b?c", {"a": "b?c"}),
+        ("[a: b]", [{"a": "b"}]),
+        ("[a:b]", ["a:b"]),
+        ("{a: [b]}", {"a": ["b"]}),
+        ("[a #c\n]", ["a"]),
+    ],
+)
+def test_a_question_mark_inside_a_plain_scalar_of_a_flow_collection_is_part_of_it(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+def test_a_refused_tag_on_a_key_with_a_question_mark_is_refused_alike(pure: bool) -> None:
+    assert refusal("{!t ...? }", pure=pure) == [("PGV003", ""), ("PGV003", "")]
+
+
+@both_parsers
 def test_a_document_marker_ends_a_plain_scalar(pure: bool) -> None:
     assert value_of("a\n...\n", pure=pure) == "a"
     assert value_of("a\n\n...\n", pure=pure) == "a"
