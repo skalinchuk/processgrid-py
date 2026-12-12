@@ -23,13 +23,16 @@ when a removal gives no reason, names a case twice, names a case that was never 
 case that is still listed.
 
 ``--update`` adds every newly passing case to the list, except a case named in the file of
-removals, and never removes one. It refuses, and leaves the list as it was, when the list it would
-write does not pass the gate; otherwise it replaces the list atomically.
+removals, and never removes one. It checks the result, both inventories of the suite and the list
+it proposes first: it refuses, and leaves the list byte for byte as it was, when any input cannot
+be read or the proposed list would not pass the gate; otherwise it replaces the list atomically.
 """
 
 import argparse
+import os
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -302,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
     removals_file: Path = arguments.removals or arguments.passing.with_name(REMOVALS)
+    added: list[str] = []
     try:
         outcomes = read_result(arguments.result)
         suite = suite_ids(arguments.spec)
@@ -311,19 +315,39 @@ def main(argv: list[str] | None = None) -> int:
         removed, removal_problems = read_removals(removals_file)
         if arguments.update:
             passing, added = update(outcomes, passing, removed)
-            arguments.passing.write_text(HEADER + "".join(f"{c}\n" for c in passing), "utf-8")
-            print(f"conformance-progress: {len(added)} newly passing case(s) added to the list")
     except GateError as error:
         print(f"conformance-progress: {error}")
         return 1
+    # With --update, the list judged is the list proposed: it is written only when it passes.
     gate = judge(
         outcomes, suite, passing, independent=independent, accepted=Accepted(accepted, removed)
     )
     problems = removal_problems + gate.problems
+    if arguments.update and problems:
+        print("conformance-progress: refusing to update: the list would not pass; it is unchanged")
+    elif arguments.update:
+        try:
+            write_atomically(arguments.passing, HEADER + "".join(f"{c}\n" for c in passing))
+        except OSError as error:
+            print(f"conformance-progress: cannot write {arguments.passing}: {error}")
+            return 1
+        print(f"conformance-progress: {len(added)} newly passing case(s) added to the list")
     print(f"conformance-progress: {gate.summary}; listed before {len(accepted)}")
     for problem in problems:
         print(f"  {problem}")
     return 1 if problems else 0
+
+
+def write_atomically(path: Path, text: str) -> None:
+    """Replace ``path`` with ``text`` whole: written beside it, then renamed over it."""
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(text)
+        Path(temporary).replace(path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 if __name__ == "__main__":

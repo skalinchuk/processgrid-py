@@ -1436,3 +1436,96 @@ def test_an_unreadable_case_vouches_for_nothing(spec: Path, tmp_path: Path) -> N
     path.write_text("formatVersion: [", encoding="utf-8")
     entries, _ = run(spec, tmp_path)
     assert outcomes(entries) == {"validation-reading-two": "skip", VALID_ALONE: "error"}
+
+
+# --- a refused update leaves the list as it was ----------------------------------------------
+
+
+def add_entry(entry: JsonObject) -> Callable[[tuple[Path, Path, Path]], None]:
+    def change(gated: tuple[Path, Path, Path]) -> None:
+        edit_cases(gated[0], lambda cases: [*cases, entry])
+
+    return change
+
+
+def make_error(gated: tuple[Path, Path, Path]) -> None:
+    edit_cases(
+        gated[0],
+        lambda cases: [
+            {"id": "validation-other", "outcome": "error", "message": "x"}
+            if at(c, "id") == "validation-other"
+            else c
+            for c in cases
+        ],
+    )
+
+
+def unlist_the_independent_case(gated: tuple[Path, Path, Path]) -> None:
+    write_independent_list(gated[1], ["validation-reading-two"])
+
+
+def drop_from_the_list(gated: tuple[Path, Path, Path]) -> None:
+    gated[2].write_text("# nothing listed\n", encoding="utf-8")
+    edit_cases(
+        gated[0],
+        lambda cases: [
+            {"id": "validation-reading-two", "outcome": "skip", "reason": "x"}
+            if at(c, "id") == "validation-reading-two"
+            else c
+            for c in cases
+        ],
+    )
+
+
+def unreasoned_removal(gated: tuple[Path, Path, Path]) -> None:
+    gated[2].with_name("passing-removed.txt").write_text("validation-other\n", encoding="utf-8")
+
+
+def unreadable_result(gated: tuple[Path, Path, Path]) -> None:
+    gated[0].write_text("{", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("change", "cause"),
+    [
+        (
+            add_entry({"id": "validation-elsewhere", "outcome": "pass"}),
+            "the result has an entry for validation-elsewhere, which is not a case of the suite",
+        ),
+        (make_error, "case validation-other has the outcome error"),
+        (
+            unlist_the_independent_case,
+            "case validation-other of the suite is not in conformance/results/schema-level.json",
+        ),
+        (drop_from_the_list, "case validation-reading-two was listed as passing before"),
+        (unreasoned_removal, "the removal of case validation-other in passing-removed.txt"),
+        (unreadable_result, "is not JSON"),
+    ],
+)
+def test_a_refused_update_leaves_the_list_byte_for_byte(
+    gated: tuple[Path, Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[tuple[Path, Path, Path]], None],
+    cause: str,
+) -> None:
+    passing = gated[2]
+    change(gated)
+    before = passing.read_bytes()
+    files = sorted(p.name for p in passing.parent.iterdir())
+    assert check(gated, "--update") == 1
+    out = capsys.readouterr().out
+    assert cause in out
+    assert "newly passing case(s) added" not in out
+    assert passing.read_bytes() == before
+    assert sorted(p.name for p in passing.parent.iterdir()) == files
+
+
+def test_an_update_writes_the_whole_list_once(
+    gated: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    passing = gated[2]
+    passing.write_text("# old header\n", encoding="utf-8")
+    assert check(gated, "--update") == 0
+    assert "1 newly passing case(s) added" in capsys.readouterr().out
+    assert passing.read_text(encoding="utf-8") == gate.HEADER + "validation-reading-two\n"
+    assert [p.name for p in passing.parent.iterdir()] == ["passing.txt"]
