@@ -57,7 +57,11 @@ jobs:
         with:
           version: "0.9.24"
           enable-cache: true
+      # The tests of schema validation check every example of the pinned specification release.
+      - run: conformance/check.sh archive "$RUNNER_TEMP/spec.tar.gz"
       - run: scripts/verify.sh tests
+        env:
+          PROCESSGRID_SPEC_ARCHIVE: ${{ runner.temp }}/spec.tar.gz
 
   # The supported versions other than the one in .python-version. Only the tests run here; the
   # gates that measure (coverage, mutation, benchmarks) run on .python-version alone.
@@ -79,7 +83,11 @@ jobs:
         with:
           version: "0.9.24"
           enable-cache: true
+      # The tests of schema validation check every example of the pinned specification release.
+      - run: conformance/check.sh archive "$RUNNER_TEMP/spec.tar.gz"
       - run: scripts/verify.sh compatibility
+        env:
+          PROCESSGRID_SPEC_ARCHIVE: ${{ runner.temp }}/spec.tar.gz
 
   property:
     name: Property tests
