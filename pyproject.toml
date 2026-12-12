@@ -88,6 +88,9 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests", "scripts"]
 mypy_path = "src:scripts"
+# Test modules are named by their path from the root (tests.unit.x, tests.property.x), so that a
+# unit test and a property test of the same module may share a file name.
+explicit_package_bases = true
 # No Any in the public API: explicit Any is an error, as is Any leaking from an untyped import.
 disallow_any_explicit = true
 disallow_any_unimported = true
