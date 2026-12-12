@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 
 from processgrid.core.documents import (
+    C_LOADER_AVAILABLE,
     DUPLICATE_KEY,
     MAX_DEPTH,
     NOT_JSON_DATA,
@@ -396,11 +397,16 @@ def test_a_flow_collection_may_span_lines(pure: bool) -> None:
 
 
 @both_parsers
-def test_the_line_breaks_of_yaml_1_1_fold_a_plain_scalar_on_both_parsers(pure: bool) -> None:
-    # Both parsers follow YAML 1.1 here, where YAML 1.2 would keep the characters as content.
-    assert value_of("k: a\u2028  b\n", pure=pure) == {"k": "a\u2028b"}
-    assert value_of("k: a\u2029\n  b\n", pure=pure) == {"k": "a\u2029\nb"}
-    assert value_of("k: a\x85  b\n", pure=pure) == {"k": "a b"}
+def test_the_line_breaks_of_yaml_1_1_are_ordinary_characters(pure: bool) -> None:
+    # YAML 1.2 reads them as content; both parsers alone would read them as line breaks.
+    assert value_of("k: a\u2028  b\n", pure=pure) == {"k": "a\u2028  b"}
+    assert value_of("k: a\u2029\n  b\n", pure=pure) == {"k": "a\u2029 b"}
+    assert value_of("k: a\x85  b\n", pure=pure) == {"k": "a\x85  b"}
+    assert value_of('"\x85"', pure=pure) == "\x85"
+    assert value_of("'\u2028'", pure=pure) == "\u2028"
+    assert value_of("\u2029: |\n  a\x85\u2028\n", pure=pure) == {"\u2029": "a\x85\u2028\n"}
+    assert value_of("[\ue000\x85\ue001\u2028]", pure=pure) == ["\ue000\x85\ue001\u2028"]
+    assert value_of("k: \x85\x85\n", pure=pure) == {"k": "\x85\x85"}
 
 
 @both_parsers
@@ -669,6 +675,10 @@ def test_the_reading_cases_of_the_conformance_suite(
 
 def test_read_document_reads_yaml_by_default() -> None:
     assert read_document(b"a: yes\n") == Parsed({"a": "yes"})
+    assert read_document(b"a: yes\n", "yaml") == Parsed({"a": "yes"})
+    reading = read_document(b"[\n", source="x.yaml")
+    assert isinstance(reading, Unreadable)
+    assert [(d.code, d.source) for d in reading.diagnostics] == [(NOT_ONE_DOCUMENT, "x.yaml")]
 
 
 def test_read_document_reads_json_when_asked() -> None:
@@ -679,5 +689,227 @@ def test_read_document_reads_json_when_asked() -> None:
 
 
 def test_an_unreadable_document_has_a_diagnostic() -> None:
-    with pytest.raises(ValueError, match="at least one diagnostic"):
+    with pytest.raises(ValueError, match=r"^an unreadable document has at least one diagnostic$"):
         Unreadable(())
+
+
+# --- The scanning of the pure parser ------------------------------------------------------------
+
+
+def message(text: str | bytes, *, pure: bool) -> str:
+    data = text.encode() if isinstance(text, str) else text
+    reading = read_yaml(data, pure=pure)
+    assert isinstance(reading, Unreadable), reading
+    assert len(reading.diagnostics) == 1
+    return reading.diagnostics[0].message
+
+
+NOT_WELL_FORMED = "The file is not one YAML document: it is not well-formed YAML: "
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("a: b\n\tc\n", "found a tab character that violates indentation (line 2, column 1)"),
+        (
+            "a: b\n \t c\n\tc\n",
+            "found a tab character that violates indentation (line 3, column 1)",
+        ),
+        (
+            "a: |x\n",
+            "expected chomping or indentation indicators, but found 'x' (line 1, column 5)",
+        ),
+        (
+            "a: |+X\n",
+            "expected chomping or indentation indicators, but found 'X' (line 1, column 6)",
+        ),
+        ("a: | x\n", "expected a comment or a line break, but found 'x' (line 1, column 6)"),
+        ("a: | X\n", "expected a comment or a line break, but found 'X' (line 1, column 6)"),
+        (
+            "a: |#c\n x\n",
+            "expected chomping or indentation indicators, but found '#' (line 1, column 5)",
+        ),
+        ("- " * MAX_DEPTH + "a\n", "exceeded maximum nesting depth (line 1, column 1999)"),
+        (nested_flow(MAX_DEPTH + 1), "exceeded maximum nesting depth (line 1, column 1001)"),
+        ("a: b\n  #c\n  d\n", "expected <block end>, but found '<scalar>' (line 3, column 3)"),
+        ("{a [b]: c}", "expected ',' or '}', but got '[' (line 1, column 4)"),
+        ("{a\n b [c]: d}", "expected ',' or '}', but got '[' (line 2, column 4)"),
+    ],
+)
+def test_the_pure_parser_says_what_and_where_the_text_is_not_well_formed(
+    text: str, problem: str
+) -> None:
+    assert message(text, pure=True) == NOT_WELL_FORMED + problem + "."
+
+
+@pytest.mark.skipif(not C_LOADER_AVAILABLE, reason="libyaml is not available")
+@pytest.mark.parametrize(
+    ("text", "column"),
+    [
+        ("a: |#c\n x\n", 4),
+        ("a: !!str >-#\n x\n", 10),
+        ("a: |2#c\n  x\n", 4),
+    ],
+)
+def test_libyaml_is_told_where_a_header_comment_lacks_white_space(text: str, column: int) -> None:
+    expected = "expected chomping or indentation indicators, but found '#'"
+    assert message(text, pure=False) == f"{NOT_WELL_FORMED}{expected} (line 1, column {column})."
+
+
+@both_parsers
+def test_a_second_byte_order_mark_does_not_hide_a_header_comment(pure: bool) -> None:
+    bom = codecs.BOM_UTF8
+    assert refusal(bom + bom + b"a: |#c\n x\n", pure=pure) == [(NOT_ONE_DOCUMENT, "")]
+    assert value_of(bom + bom + b"a: |\n x\n", pure=pure) == {"a": "x\n"}
+
+
+@both_parsers
+def test_the_alias_that_makes_data_recursive_is_named(pure: bool) -> None:
+    assert message("&a [*a]", pure=pure) == (
+        "The value is not JSON data: the alias '*a' makes the data recursive."
+    )
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # Characters that delimit nothing, around the ones that delimit.
+        ("#aXb\na: 1\n", {"a": 1}),
+        ("a: bX c\n", {"a": "bX c"}),
+        ("a: b X\n", {"a": "b X"}),
+        ("a X: b\n", {"a X": "b"}),
+        ("a: b #X\n", {"a": "b"}),
+        ("a: b\n  #X\n", {"a": "b"}),
+        ("a:X\n", "a:X"),
+        ("a:[b]\n", "a:[b]"),
+        ("a:{b}\n", "a:{b}"),
+        ("a: b:c\n", {"a": "b:c"}),
+        ("[a:X]", ["a:X"]),
+        ("[aXb, X]", ["aXb", "X"]),
+        ("{X: a}", {"X": "a"}),
+        ("[a X]", ["a X"]),
+        ("[a\n X]", ["a X"]),
+        ("---X\n", "---X"),
+        ("X---\n", "X---"),
+        ("a: |  #X\n x\n", {"a": "x\n"}),
+        ("a: |\t#X\n x\n", {"a": "x\n"}),
+        ("a: |+\n x\n\n", {"a": "x\n\n"}),
+        ("a: |-\n x\n", {"a": "x"}),
+        ("a: |2\n   x\n", {"a": " x\n"}),
+        ("a: >1-\n  x\n", {"a": " x"}),
+        ("a: >2", {"a": ""}),
+        ("a: |9\n", {"a": ""}),
+        # Continuation lines of a plain scalar.
+        ("a: b\n c\n", {"a": "b c"}),
+        ("a: b\n \tc\n", {"a": "b c"}),
+        ("a: b\n  \t c\n", {"a": "b c"}),
+        ("a: b\n\n\n  c\n", {"a": "b\n\nc"}),
+        ("a: b\r\n c\r\n", {"a": "b c"}),
+        ("a: b\n \n c\n", {"a": "b\nc"}),
+        ("- b\n  c\n", ["b c"]),
+        ("a:\n  b\n  c\n", {"a": "b c"}),
+        ("a: b\nc: d\n", {"a": "b", "c": "d"}),
+        ("a b\n...\n", "a b"),
+        ("[a\n\n b]", ["a\nb"]),
+        ("- a\t#c\n", ["a"]),
+        ("a:\t1\n", {"a": 1}),
+        ("? a\n: b\n", {"a": "b"}),
+        ("a: [b,\tc]\n", {"a": ["b", "c"]}),
+    ],
+)
+def test_both_parsers_read_alike_around_delimiters(text: str, value: JsonValue, pure: bool) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: b\n...X\n",
+        "a: b\n---\n",
+        "a: b\n\tc\n",
+        "a: | X\n",
+        "a: |X\n",
+        "a: |++\n",
+        "[a [b]: c]",
+        "a: b\n  #c\n  d\n",
+        "- a\nb",
+    ],
+)
+def test_both_parsers_refuse_alike(text: str, pure: bool) -> None:
+    assert refusal(text, pure=pure) == [(NOT_ONE_DOCUMENT, "")]
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "diagnostics"),
+    [
+        (
+            "a: 1\n!t b: 2\n",
+            [
+                (NOT_JSON_DATA, "", "the tag '!t' is not a tag of the YAML 1.2 core schema"),
+                (NOT_JSON_DATA, "", "a key of the mapping is not a string"),
+            ],
+        ),
+        (
+            "x:\n  ? {a: {b: {c: 1, c: 2}}}\n  : y\n",
+            [
+                (DUPLICATE_KEY, "/x", None),
+                (NOT_JSON_DATA, "/x", "a key of the mapping is not a string"),
+            ],
+        ),
+        (
+            "!!str [a]",
+            [
+                (
+                    NOT_JSON_DATA,
+                    "",
+                    "a collection has the tag 'tag:yaml.org,2002:str' of another kind of node",
+                )
+            ],
+        ),
+    ],
+)
+def test_where_and_why_a_value_is_refused(
+    text: str, diagnostics: list[tuple[str, str, str | None]], pure: bool
+) -> None:
+    reading = read_yaml(text.encode(), pure=pure)
+    assert isinstance(reading, Unreadable)
+    found = [(d.code, d.pointer, d.message) for d in reading.diagnostics]
+    assert [(code, pointer) for code, pointer, _ in found] == [
+        (code, pointer) for code, pointer, _ in diagnostics
+    ]
+    for (_, _, message), (_, _, reason) in zip(found, diagnostics, strict=True):
+        if reason is not None:
+            assert message == f"The value is not JSON data: {reason}."
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b"\xff", "the bytes are not text: invalid start byte"),
+        (b"[*x]", "the alias '*x' names no anchor before it"),
+    ],
+)
+def test_the_reason_a_text_is_not_one_document(data: bytes, reason: str, pure: bool) -> None:
+    reading = read_yaml(data, source="x.yaml", pure=pure)
+    assert isinstance(reading, Unreadable)
+    assert [(d.message, d.source) for d in reading.diagnostics] == [
+        (f"The file is not one YAML document: {reason}.", "x.yaml")
+    ]
+
+
+def test_a_lone_surrogate_the_pure_parser_reads_is_refused() -> None:
+    # libyaml refuses the escape itself; the pure parser reads it and the reader refuses it.
+    assert message('["\\ud800"]', pure=True) == (
+        "The file is not one YAML document: a string holds a lone surrogate."
+    )
+
+
+@both_parsers
+def test_a_character_yaml_does_not_allow_is_named(pure: bool) -> None:
+    assert message(b"a: \x01", pure=pure).startswith(
+        NOT_WELL_FORMED + "unacceptable character #x0001: "
+    )

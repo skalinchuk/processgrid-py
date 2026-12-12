@@ -10,6 +10,7 @@ The parser of libyaml (the C loader) is used where PyYAML was built with it, the
 otherwise; both give the same data and the same diagnostics.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -77,6 +78,8 @@ C_LOADER_AVAILABLE = _C_PARSER is not None
 class _ScannerState(Protocol):
     """The part of the pure scanner's state that the overridden scanning reads, typed."""
 
+    buffer: str
+    pointer: int
     index: int
     column: int
     indent: int
@@ -85,15 +88,11 @@ class _ScannerState(Protocol):
 
     def peek(self, index: int = 0) -> str: ...
 
-    def prefix(self, length: int = 1) -> str: ...
-
     def get_mark(self) -> Mark: ...
 
     def forward(self, length: int = 1) -> None: ...
 
     def scan_line_break(self) -> str: ...
-
-    def scan_plain_spaces(self, indent: int, start_mark: Mark) -> list[str] | None: ...
 
 
 class _PureParser(Reader, Scanner, Parser):
@@ -105,6 +104,9 @@ class _PureParser(Reader, Scanner, Parser):
     ``?`` inside a plain scalar of a flow collection is part of the scalar, as in YAML 1.2 and
     libyaml, not the end of it as in YAML 1.1. And like libyaml it refuses a document whose block
     and flow levels together are nested more than ``MAX_DEPTH`` deep.
+
+    The text is scanned with regular expressions over the reader's buffer, which holds the whole
+    text followed by a NUL character; every loop is bounded by the length of the text.
     """
 
     def __init__(self, text: str) -> None:
@@ -116,191 +118,172 @@ class _PureParser(Reader, Scanner, Parser):
         """Skip separation, comments and line breaks before the next token."""
         _skip_to_next_token(self)
 
-    def scan_plain_spaces(self, indent: int, start_mark: Mark) -> list[str] | None:
-        """Scan the white space inside a plain scalar, tabs included, as libyaml does."""
-        return _plain_spaces(self, indent, start_mark)
-
     def scan_plain(self) -> ScalarToken:
         """Scan a plain scalar by YAML 1.2, where ``?`` ends no plain scalar."""
         return _plain(self)
 
     def scan_block_scalar_indicators(self, start_mark: Mark) -> tuple[bool | None, int | None]:
         """Scan the indicators of a block scalar header; separation after them may be a tab."""
-        return _block_indicators(self, start_mark)
+        return _block_indicators(self)
 
     def scan_block_scalar_ignored_line(self, start_mark: Mark) -> None:
         """Skip the rest of a block scalar header: separation, a comment and the line break."""
-        _block_header_end(self, start_mark)
+        _block_header_end(self)
 
     def add_indent(self, column: int) -> bool:
         """Open a block level at ``column``, refusing one beyond the nesting libyaml allows."""
         # The stubs of PyYAML leave the parameter of add_indent untyped; it is the column, an int.
         added = Scanner.add_indent(self, column)  # pyright: ignore[reportUnknownMemberType]
-        if added and len(self.indents) + self.flow_level >= MAX_DEPTH:
-            raise _too_deep("while increasing block level", self.get_mark())
+        # A block level opens only outside flow collections: the flow level is 0 here.
+        if added and len(self.indents) >= MAX_DEPTH:
+            raise _error(_TOO_DEEP, self)
         return added
 
     def fetch_flow_collection_start(self, TokenClass: type[Token]) -> None:  # noqa: N803 - PyYAML's name
         """Open a flow level, refusing one beyond the nesting libyaml allows."""
         if len(self.indents) + self.flow_level >= MAX_DEPTH:
-            raise _too_deep("while increasing flow level", self.get_mark())
+            raise _error(_TOO_DEEP, self)
         # The stubs of PyYAML leave the parameter untyped; it is the class of the start token.
         Scanner.fetch_flow_collection_start(self, TokenClass)  # pyright: ignore[reportUnknownMemberType]
 
 
-def _too_deep(context: str, mark: Mark) -> ScannerError:
-    return ScannerError(context, None, "exceeded maximum nesting depth", mark)
+_TOO_DEEP = "exceeded maximum nesting depth"
+_BREAKS = "\r\n\x85\u2028\u2029"
+_LINE_END = "\0" + _BREAKS
+_BLANK_OR_END = " \t" + _LINE_END
+_SPACES = re.compile(" *")
+_BLANKS = re.compile("[ \t]*")
+_COMMENT = re.compile(f"#[^{_LINE_END}]*")
+_DOCUMENT_MARKER = re.compile(f"(---|\\.\\.\\.)[{_BLANK_OR_END}]")
+# A word of a plain scalar: up to white space, or a ':' that white space follows; in a flow
+# collection also up to a flow indicator, or a ':' that one follows. It never begins with '#'.
+_FLOW_INDICATORS = ",\\[\\]{}"
+_BLOCK_WORD = re.compile(f"(?!#)([^:{_BLANK_OR_END}]|:(?![{_BLANK_OR_END}]))+")
+_FLOW_WORD = re.compile(
+    f"(?!#)([^:{_FLOW_INDICATORS}{_BLANK_OR_END}]|:(?![{_FLOW_INDICATORS}{_BLANK_OR_END}]))+"
+)
+_INDICATORS = re.compile("[+-][1-9]?|[1-9][+-]?")
+
+
+def _error(problem: str, state: _ScannerState) -> ScannerError:
+    """Return the error ``problem`` at the current place of the scanner."""
+    return ScannerError(None, None, problem, state.get_mark())
+
+
+def _match(pattern: re.Pattern[str], state: _ScannerState) -> str:
+    """Return the text that ``pattern`` matches at the current place of the scanner, if any."""
+    found = pattern.match(state.buffer, state.pointer)
+    return found.group() if found else ""
+
+
+def _skip(pattern: re.Pattern[str], state: _ScannerState) -> str:
+    """Move past the text that ``pattern`` matches at the current place; return it."""
+    text = _match(pattern, state)
+    state.forward(len(text))
+    return text
 
 
 def _skip_to_next_token(state: _ScannerState) -> None:
     if state.index == 0 and state.peek() == "\ufeff":
         state.forward()
-    while True:
-        while _separation(state):
-            state.forward()
-        if state.peek() == "#":
-            while state.peek() not in "\0\r\n\x85\u2028\u2029":
-                state.forward()
+    # Each round but the last moves past a line break.
+    for _ in range(len(state.buffer)):  # pragma: no branch - a round returns first
+        tabs_separate = state.flow_level > 0 or not state.allow_simple_key
+        _skip(_BLANKS if tabs_separate else _SPACES, state)
+        _skip(_COMMENT, state)
         if not state.scan_line_break():
             return
         if not state.flow_level:
             state.allow_simple_key = True
 
 
-_BREAKS = "\r\n\x85\u2028\u2029"
+def _at_document_marker(state: _ScannerState) -> bool:
+    return _match(_DOCUMENT_MARKER, state) != ""
 
 
-def _document_marker(state: _ScannerState) -> bool:
-    return state.prefix(3) in ("---", "...") and state.peek(3) in "\0 \t" + _BREAKS
-
-
-def _plain_spaces(state: _ScannerState, indent: int, start_mark: Mark) -> list[str] | None:
+def _plain_spaces(state: _ScannerState, indent: int) -> list[str] | None:
     """Return the white space and line folding between two parts of a plain scalar.
 
     ``None`` ends the scalar at a document marker. A tab is white space here, as in libyaml,
     except in the indentation of a continuation line.
     """
-    length = 0
-    while state.peek(length) in " \t":
-        length += 1
-    whitespaces = state.prefix(length)
-    state.forward(length)
+    whitespaces = _skip(_BLANKS, state)
     if state.peek() not in _BREAKS:
-        return [whitespaces] if whitespaces else []
-    line_break = state.scan_line_break()
+        return [whitespaces]
+    # Every line break reads as a newline: the breaks of YAML 1.1 are hidden (_hide_breaks).
+    state.scan_line_break()
     state.allow_simple_key = True
-    if _document_marker(state):
-        return None
     breaks: list[str] = []
-    while state.peek() in " \t" + _BREAKS:
-        if state.peek() == "\t" and state.column < indent:
-            raise ScannerError(
-                "while scanning a plain scalar",
-                start_mark,
-                "found a tab character that violates indentation",
-                state.get_mark(),
-            )
-        if state.peek() in " \t":
-            state.forward()
-            continue
-        breaks.append(state.scan_line_break())
-        if _document_marker(state):
+    # Each round but the last moves past a line break.
+    for _ in range(len(state.buffer)):  # pragma: no branch - a round ends it first
+        if _at_document_marker(state):
             return None
-    chunks: list[str] = []
-    if line_break != "\n":
-        chunks.append(line_break)
-    elif not breaks:
-        chunks.append(" ")
-    chunks.extend(breaks)
-    return chunks
-
-
-_BLANK_OR_END = "\0 \t" + _BREAKS
-
-
-def _ends_plain(state: _ScannerState, offset: int) -> bool:
-    """Whether the character at ``offset`` is not part of the plain scalar being scanned."""
-    character = state.peek(offset)
-    if character in _BLANK_OR_END:
-        return True
-    if character == ":":
-        after = _BLANK_OR_END + (",[]{}" if state.flow_level else "")
-        return state.peek(offset + 1) in after
-    return bool(state.flow_level) and character in ",[]{}"
+        _skip(_SPACES, state)
+        if state.peek() == "\t" and state.column < indent:
+            raise _error("found a tab character that violates indentation", state)
+        _skip(_BLANKS, state)
+        if state.peek() not in _BREAKS:
+            break
+        breaks.append(state.scan_line_break())
+    # Folding: one line break is a space, and the first of several is dropped.
+    return breaks or [" "]
 
 
 def _plain(state: _ScannerState) -> ScalarToken:
     """Scan a plain scalar: the words and the white space and line folding between them."""
     chunks: list[str] = []
     start_mark = state.get_mark()
-    end_mark = start_mark
+    end_mark = start_mark  # pragma: no mutate - the end mark of a token is in no diagnostic
     indent = state.indent + 1
+    word_pattern = _FLOW_WORD if state.flow_level else _BLOCK_WORD
+    word = _match(word_pattern, state)
+    if not word:  # pragma: no cover - the scanner scans a plain scalar only where one begins
+        raise _error("expected a plain scalar", state)  # pragma: no mutate - as above
     spaces: list[str] = []
-    while state.peek() != "#":
-        length = 0
-        while not _ends_plain(state, length):
-            length += 1
-        if length == 0:
-            break
-        state.allow_simple_key = False
+    # Each round moves past a word.
+    for _ in range(len(state.buffer)):  # pragma: no branch - a round ends it first
+        # No simple key begins after a word on its line ("None" reads as False alike; "True" is
+        # refused by the tests of the messages of the pure parser).
+        state.allow_simple_key = False  # pragma: no mutate
         chunks.extend(spaces)
-        chunks.append(state.prefix(length))
-        state.forward(length)
-        end_mark = state.get_mark()
-        found = state.scan_plain_spaces(indent, start_mark)
-        # No white space, or a document marker (None), ends the scalar, as does a dedent.
-        if not found or (not state.flow_level and state.column < indent):
+        chunks.append(word)
+        state.forward(len(word))
+        end_mark = state.get_mark()  # pragma: no mutate - as above
+        found = _plain_spaces(state, indent)
+        # A document marker (None) ends the scalar, as does a line that is not indented enough.
+        if found is None or (not state.flow_level and state.column < indent):
             break
         spaces = found
-    return ScalarToken("".join(chunks), True, start_mark, end_mark)
-
-
-def _block_indicators(state: _ScannerState, start_mark: Mark) -> tuple[bool | None, int | None]:
-    """Return the chomping and the indentation indicator of a block scalar header."""
-    chomping: bool | None = None
-    increment: int | None = None
-    for _ in range(2):
-        character = state.peek()
-        if character in "+-" and chomping is None:
-            chomping = character == "+"
-        elif character in "123456789" and increment is None:
-            increment = int(character)
-        else:
+        word = _match(word_pattern, state)
+        if not word:
             break
-        state.forward()
+    return ScalarToken(
+        "".join(chunks),
+        True,  # pragma: no mutate - "plain" only makes a tag implicit, which composing ignores
+        start_mark,
+        end_mark,  # pragma: no mutate - the end mark of a token is in no diagnostic
+    )
+
+
+def _block_indicators(state: _ScannerState) -> tuple[bool | None, int | None]:
+    """Return the chomping and the indentation indicator of a block scalar header."""
+    indicators = _skip(_INDICATORS, state)
     if state.peek() not in _BLANK_OR_END:
-        raise ScannerError(
-            "while scanning a block scalar",
-            start_mark,
-            f"expected chomping or indentation indicators, but found {state.peek()!r}",
-            state.get_mark(),
+        raise _error(
+            f"expected chomping or indentation indicators, but found {state.peek()!r}", state
         )
+    chomping = True if "+" in indicators else (False if "-" in indicators else None)
+    increment = next((int(character) for character in indicators if character.isdigit()), None)
     return chomping, increment
 
 
-def _block_header_end(state: _ScannerState, start_mark: Mark) -> None:
+def _block_header_end(state: _ScannerState) -> None:
     """Skip separation, a comment after it, and the line break that end a block scalar header."""
-    while state.peek() in " \t":
-        state.forward()
-    if state.peek() == "#":
-        while state.peek() not in "\0" + _BREAKS:
-            state.forward()
-    if state.peek() not in "\0" + _BREAKS:
-        raise ScannerError(
-            "while scanning a block scalar",
-            start_mark,
-            f"expected a comment or a line break, but found {state.peek()!r}",
-            state.get_mark(),
-        )
+    _skip(_BLANKS, state)
+    _skip(_COMMENT, state)
+    if state.peek() not in _LINE_END:
+        raise _error(f"expected a comment or a line break, but found {state.peek()!r}", state)
     state.scan_line_break()
-
-
-def _separation(state: _ScannerState) -> bool:
-    """Whether the next character separates tokens: a space, or a tab where libyaml skips one."""
-    character = state.peek()
-    return character == " " or (
-        character == "\t" and (state.flow_level > 0 or not state.allow_simple_key)
-    )
 
 
 def _events(text: str, *, pure: bool) -> list[Event]:
@@ -326,6 +309,9 @@ def _events(text: str, *, pure: bool) -> list[Event]:
 _TAB_IN_BLOCK_INDENTATION = "found a tab character where an indentation space is expected"
 
 
+_HEADER_WITH_COMMENT = re.compile("[|>][-+1-9]*#")
+
+
 def _check_block_headers(text: str, parser_class: Callable[[str], _CEvents]) -> None:
     """Refuse a block scalar header with a comment that no white space separates from it.
 
@@ -334,29 +320,23 @@ def _check_block_headers(text: str, parser_class: Callable[[str], _CEvents]) -> 
     offset = 1 if text.startswith("\ufeff") else 0  # libyaml does not count the byte order mark
     parser = parser_class(text)
     try:
-        while parser.check_token():
+        token = parser.get_token()
+        while token is not None:
+            where = token.start_mark.index + offset
+            if isinstance(token, ScalarToken) and _HEADER_WITH_COMMENT.match(text, where):
+                problem = "expected chomping or indentation indicators, but found '#'"
+                raise ScannerError(None, None, problem, token.start_mark)
             token = parser.get_token()
-            if isinstance(token, ScalarToken) and token.style in ("|", ">"):
-                at = token.start_mark.index + offset + 1
-                while at < len(text) and text[at] in "+-123456789":
-                    at += 1
-                if text[at : at + 1] == "#":
-                    raise ScannerError(
-                        "while scanning a block scalar",
-                        token.start_mark,
-                        "expected chomping or indentation indicators, but found '#'",
-                        token.start_mark,
-                    )
     finally:
         parser.dispose()
 
 
 def _drain(parser: _Events) -> list[Event]:
     events: list[Event] = []
-    while parser.check_event():
+    event = parser.get_event()
+    while event is not None:
+        events.append(event)
         event = parser.get_event()
-        if event is not None:  # pragma: no branch - check_event says there is one
-            events.append(event)
     return events
 
 
@@ -416,12 +396,14 @@ _IN_PROGRESS = _InProgress()
 class _Composer:
     """Composes the events of one document into JSON data, collecting diagnostics."""
 
-    def __init__(self, source: str | None) -> None:
+    def __init__(self, source: str | None, restore: dict[int, str]) -> None:
         self.source = source
+        self.restore = restore
+        """The translation from the stand-ins of ``_hide_breaks`` back to the characters."""
         self.diagnostics: list[Diagnostic] = []
         self.anchors: dict[str, JsonValue | _InProgress] = {}
         self.stack: list[_Sequence | _Mapping] = []
-        self.result: JsonValue = None
+        self.result: JsonValue = None  # pragma: no mutate - every document has a root node
 
     def refuse(self, code: str, pointer: str, message: str) -> None:
         self.diagnostics.append(error(code, pointer, message, source=self.source))
@@ -458,19 +440,20 @@ class _Composer:
         return self.result
 
     def scalar(self, event: ScalarEvent) -> None:
+        text = event.value.translate(self.restore)
         if event.tag is not None:
-            value = scalars.resolve_tagged(event.value, event.tag)
+            value = scalars.resolve_tagged(text, event.tag)
         elif event.style in (None, ""):
-            value = scalars.resolve_plain(event.value)
+            value = scalars.resolve_plain(text)
         else:
-            value = event.value
+            value = text
         if isinstance(value, scalars.Refused):
             self.not_json(self.pointer(), value.reason)
             value = None
         self.add(event.anchor, value)
 
     def alias(self, event: AliasEvent) -> None:
-        name = event.anchor or ""
+        name = str(event.anchor)
         value = self.anchors[name]
         if isinstance(value, _InProgress):
             self.not_json(self.pointer(), f"the alias '*{name}' makes the data recursive")
@@ -510,7 +493,7 @@ class _Composer:
         else:
             if parent.key is not None:
                 parent.members[parent.key] = value
-            parent.waiting = False
+            parent.waiting = False  # pragma: no mutate - "None" reads as False alike
             parent.key = None
 
     def key(self, mapping: _Mapping, key: JsonValue) -> str | None:
@@ -530,7 +513,7 @@ def _undefined_alias(events: list[Event]) -> str | None:
     for event in events:
         if isinstance(event, AliasEvent):
             if event.anchor not in defined:
-                return event.anchor or ""
+                return str(event.anchor)
         elif (
             isinstance(event, ScalarEvent | MappingStartEvent | SequenceStartEvent)
             and event.anchor is not None
@@ -554,14 +537,40 @@ def _refusal(events: list[Event]) -> str | None:
     return None
 
 
-def read_yaml(data: bytes, *, source: str | None = None, pure: bool = False) -> Reading:
+_YAML_1_1_BREAKS = "\x85\u2028\u2029"
+_PRIVATE_USE = range(0xE000, 0xF900)  # pragma: no mutate - any private-use characters serve
+
+
+def _hide_breaks(text: str) -> tuple[str, dict[int, str]]:
+    """Return ``text`` with stand-ins for the line breaks of YAML 1.1, and how to restore them.
+
+    YAML 1.2 reads U+0085, U+2028 and U+2029 as ordinary characters; both parsers read them as
+    line breaks, as YAML 1.1 does. Each is replaced by a private-use character that ``text`` does
+    not hold, which both parsers read as an ordinary character, and restored in every scalar.
+    """
+    # Any private-use character absent from the text serves: where the search starts is free.
+    free = (chr(code) for code in _PRIVATE_USE if chr(code) not in text)
+    stand_ins = {character: next(free) for character in _YAML_1_1_BREAKS if character in text}
+    restore = {ord(stand_in): character for character, stand_in in stand_ins.items()}
+    hide = {ord(character): stand_in for character, stand_in in stand_ins.items()}
+    return text.translate(hide), restore
+
+
+def read_yaml(
+    data: bytes,
+    *,
+    source: str | None = None,
+    # Both parsers give the same data and diagnostics: the default changes no result.
+    pure: bool = False,  # pragma: no mutate
+) -> Reading:
     """Read ``data`` as one YAML document by the YAML 1.2 core schema.
 
     ``source`` names the document in the diagnostics. ``pure`` uses the pure parser even where
     the parser of libyaml is available.
     """
     try:
-        events = _events(decode(data), pure=pure)
+        text, restore = _hide_breaks(decode(data))
+        events = _events(text, pure=pure)
     except UnicodeDecodeError as problem:
         return _not_one_document(f"the bytes are not text: {problem.reason}", source)
     except yaml.YAMLError as problem:
@@ -569,7 +578,7 @@ def read_yaml(data: bytes, *, source: str | None = None, pure: bool = False) -> 
     refusal = _refusal(events)
     if refusal is not None:
         return _not_one_document(refusal, source)
-    composer = _Composer(source)
+    composer = _Composer(source, restore)
     value = composer.compose(events)
     if composer.diagnostics:
         return Unreadable(tuple(composer.diagnostics))
