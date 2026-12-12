@@ -1,0 +1,105 @@
+# Expressions with typed inputs and the outcome the expression profile gives: timestamps and durations.
+entries:
+
+- id: cel-timestamp-plus-duration
+  expression: timestamp('2026-01-01T00:00:00Z') + duration('1h')
+  expected: {outcome: value, value: '2026-01-01T01:00:00Z', type: {type: string, format: date-time}}
+  section: {file: profiles/expression-cel.md, heading: From CEL values and types back to JSON}
+  reason: A timestamp converts to its RFC 3339 string in UTC, of the schema of a date-time string.
+
+- id: cel-timestamp-offset-to-utc
+  expression: timestamp('2026-01-01T00:00:00+02:00')
+  expected: {outcome: value, value: '2025-12-31T22:00:00Z', type: {type: string, format: date-time}}
+  section: {file: profiles/expression-cel.md, heading: From CEL values and types back to JSON}
+  reason: A timestamp is written in UTC, so an offset of +02:00 moves it into the previous day.
+
+- id: cel-timestamp-half-second
+  expression: timestamp('2026-01-01T00:00:00.5Z')
+  expected: {outcome: value, value: '2026-01-01T00:00:00.500Z', type: {type: string, format: date-time}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: Fractional seconds are written with none, 3, 6 or 9 digits, so .5 becomes .500.
+
+- id: cel-timestamp-four-digit-fraction
+  expression: timestamp('2026-01-01T00:00:00.1234Z')
+  expected: {outcome: value, value: '2026-01-01T00:00:00.123400Z', type: {type: string, format: date-time}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: Four digits of fractional seconds need six when written.
+
+- id: cel-timestamp-lower-case-t
+  expression: timestamp('2026-01-01t00:00:00Z')
+  expected: {outcome: static-error, code: PGX218}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: The date-time must have an upper-case T, and a literal argument is checked statically.
+
+- id: cel-timestamp-not-a-day
+  expression: timestamp('2026-02-29T00:00:00Z')
+  expected: {outcome: static-error, code: PGX218}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: 2026 is not a leap year, so the literal does not parse.
+
+- id: cel-duration-in-days
+  expression: duration('1d')
+  expected: {outcome: static-error, code: PGX218}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: d is not a unit of a duration.
+
+- id: cel-duration-to-seconds
+  expression: duration('2h15m')
+  expected: {outcome: value, value: 8100s, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: A duration is written as its number of seconds with the suffix s.
+
+- id: cel-duration-milliseconds
+  expression: duration('100ms')
+  expected: {outcome: value, value: 0.1s, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: A duration of 100 ms is written with one fractional digit.
+
+- id: cel-duration-negative
+  expression: duration('-90m')
+  expected: {outcome: value, value: -5400s, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: A negative duration keeps its sign.
+
+- id: cel-duration-compared
+  expression: duration('90s') > duration('1m')
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Durations are ordered by length.
+
+- id: cel-timestamp-difference
+  expression: timestamp('2026-01-02T00:00:00Z') - timestamp('2026-01-01T00:00:00Z')
+  expected: {outcome: value, value: 86400s, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The difference of two timestamps is a duration.
+
+- id: cel-timestamp-past-maximum
+  expression: timestamp('9999-12-31T23:59:59Z') + duration('1s')
+  expected: {outcome: evaluation-error, code: PGX308}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The result is after the last instant a timestamp can hold.
+
+- id: cel-timestamp-before-minimum
+  expression: timestamp('0001-01-01T00:00:00Z') - duration('1ns')
+  expected: {outcome: evaluation-error, code: PGX308}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The result is before the first instant a timestamp can hold.
+
+- id: cel-timestamp-of-bad-field
+  expression: timestamp(input.t)
+  variables: {input: {schema: {type: object, properties: {t: {type: string}}, required: [t], additionalProperties: false}, value: {t: yesterday}}}
+  expected: {outcome: evaluation-error, code: PGX308}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: A string that is not a date-time fails when it is converted at run time.
+
+- id: cel-string-of-timestamp
+  expression: string(timestamp('2026-06-01T12:00:00Z'))
+  expected: {outcome: value, value: '2026-06-01T12:00:00Z', type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Conversions}
+  reason: string of a timestamp writes RFC 3339 in UTC, and its schema is a plain string.
+
+- id: cel-timestamps-compared-across-offsets
+  expression: timestamp('2026-01-01T00:00:00Z') < timestamp('2025-12-31T23:00:00-02:00')
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: The second instant is 01:00 UTC on 1 January, after the first.

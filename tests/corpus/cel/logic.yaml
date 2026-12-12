@@ -1,0 +1,80 @@
+# Expressions with typed inputs and the outcome the expression profile gives: logical operators, conditionals and the grammar.
+entries:
+
+- id: cel-and-false-absorbs-error
+  expression: false && 1 / 0 == 1
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: false alone decides &&, whatever the other operand.
+
+- id: cel-or-true-absorbs-error-on-left
+  expression: 1 / 0 == 1 || true
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: true decides || even when the error is on the left.
+
+- id: cel-and-true-keeps-error
+  expression: 1 / 0 == 1 && true
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: true does not decide &&, so the error of the other operand is the result.
+
+- id: cel-conditional-skips-branch
+  expression: 'true ? 2 : 1 / 0'
+  expected: {outcome: value, value: 2, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: '?: evaluates only the branch that is taken.'
+
+- id: cel-conditional-associates-right
+  expression: 'false ? 1 : false ? 2 : 3'
+  expected: {outcome: value, value: 3, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: '?: associates to the right.'
+
+- id: cel-not-binds-tighter-than-or
+  expression: '!true || true'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: Unary ! binds tighter than ||.
+
+- id: cel-not-of-string
+  expression: '!''a'''
+  expected: {outcome: static-error, code: PGX117}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: The operand of ! must be a bool.
+
+- id: cel-string-as-condition
+  expression: "'a' ? 1 : 2"
+  expected: {outcome: static-error, code: PGX117}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A string used as a condition is PGX117.
+
+- id: cel-chained-relation
+  expression: 1 < 2 < 3
+  expected: {outcome: static-error, code: PGX116}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: A relation has at most one relational operator.
+
+- id: cel-chained-equality
+  expression: 1 == 1 == true
+  expected: {outcome: static-error, code: PGX116}
+  section: {file: profiles/expression-cel.md, heading: Grammar}
+  reason: == is a relational operator and does not chain either.
+
+- id: cel-incomplete-addition
+  expression: 1 +
+  expected: {outcome: static-error, code: PGX003}
+  section: {file: profiles/expression-cel.md, heading: Codes}
+  reason: The expression ends where an operand is required.
+
+- id: cel-unclosed-parenthesis
+  expression: (1
+  expected: {outcome: static-error, code: PGX003}
+  section: {file: profiles/expression-cel.md, heading: Codes}
+  reason: The expression ends where ) is required.
+
+- id: cel-two-literals
+  expression: 1 2
+  expected: {outcome: static-error, code: PGX001}
+  section: {file: profiles/expression-cel.md, heading: Codes}
+  reason: A literal cannot follow a literal.

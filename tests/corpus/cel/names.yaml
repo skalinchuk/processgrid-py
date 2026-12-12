@@ -1,0 +1,143 @@
+# Expressions with typed inputs and the outcome the expression profile gives: names, fields, objects, unions and enumerations.
+entries:
+
+- id: cel-unknown-variable
+  expression: foo
+  expected: {outcome: static-error, code: PGX201}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: foo is neither a scope nor an iteration variable.
+
+- id: cel-undefined
+  expression: undefined
+  expected: {outcome: static-error, code: PGX108}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: undefined is reported as PGX108.
+
+- id: cel-undeclared-member-of-open-object
+  expression: input.zz
+  variables: {input: {schema: {type: object, properties: {a: {type: integer}}, required: [a], additionalProperties: true}}}
+  expected: {outcome: static-error, code: PGX202}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: A member that an open object does not declare cannot be read, even when the value has it.
+
+- id: cel-open-object-passed-whole
+  expression: input
+  variables: {input: {schema: {type: object, properties: {a: {type: integer}}, required: [a], additionalProperties: true}, value: {a: 1, zz: 2}}}
+  expected: {outcome: value, value: {a: 1, zz: 2}, type: {type: object, properties: {a: {type: integer}}, required: [a], additionalProperties: true}}
+  section: {file: profiles/expression-cel.md, heading: From JSON values to CEL values}
+  reason: A member of an open object that its schema does not declare is kept, so the object is passed on whole.
+
+- id: cel-index-with-literal-name
+  expression: input['a']
+  variables: {input: {schema: {type: object, properties: {a: {type: integer}}, required: [a], additionalProperties: true}, value: {a: 1}}}
+  expected: {outcome: value, value: 1, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: An index with a string literal reads a field of an object as a selection does.
+
+- id: cel-index-hyphenated-name
+  expression: input['lot-number']
+  variables: {input: {schema: {type: object, properties: {lot-number: {type: string}}, required: [lot-number], additionalProperties: false}, value: {lot-number: L1}}}
+  expected: {outcome: value, value: L1, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Scopes}
+  reason: A property name that is not an identifier is read with an index.
+
+- id: cel-reserved-word-as-selector
+  expression: input.if
+  variables: {input: {schema: {type: object, properties: {if: {type: string}}, required: [if], additionalProperties: false}, value: {if: x}}}
+  expected: {outcome: value, value: x, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A selector excludes only the keywords, so the reserved word if may follow a dot.
+
+- id: cel-reserved-word-as-identifier
+  expression: if
+  expected: {outcome: static-error, code: PGX004}
+  section: {file: profiles/expression-cel.md, heading: Lexis}
+  reason: A reserved word used as an identifier is a syntax error.
+
+- id: cel-object-literal-selection
+  expression: '{''a'': 1}.a'
+  expected: {outcome: value, value: 1, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: A map literal with string literal keys is an object whose fields may be selected.
+
+- id: cel-object-literal-unknown-field
+  expression: '{''a'': 1}.b'
+  expected: {outcome: static-error, code: PGX202}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: b is not a field of the object.
+
+- id: cel-object-index-not-literal
+  expression: '{''a'': 1}[input.k]'
+  variables: {input: {schema: {type: object, properties: {k: {type: string}}, required: [k], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX213}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: An object is indexed only by a string literal that names a field.
+
+- id: cel-map-literal-with-computed-key
+  expression: '{input.k: 1}'
+  variables: {input: {schema: {type: object, properties: {k: {type: string}}, required: [k], additionalProperties: false}, value: {k: z}}}
+  expected: {outcome: value, value: {z: 1}, type: {type: object, additionalProperties: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A map literal whose key is not a literal has the type map(int).
+
+- id: cel-map-literal-values-without-common-type
+  expression: '{input.k: 1, ''b'': ''x''}'
+  variables: {input: {schema: {type: object, properties: {k: {type: string}}, required: [k], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX208}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: The values of a map that is not an object need a common type.
+
+- id: cel-object-equality
+  expression: '{''a'': 1} == {''a'': 1}'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Objects are equal key by key.
+
+- id: cel-union-field-without-tag-test
+  expression: input.p.last4
+  variables: {input: {schema: {type: object, properties: {p: {anyOf: [{type: object, properties: {kind: {type: string, const: card}, last4: {type: string}}, required: [kind, last4], additionalProperties: false}, {type: object, properties: {kind: {type: string, const: bank}, iban: {type: string}}, required: [kind, iban], additionalProperties: false}]}}, required: [p], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX209}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: last4 is a field of the card variant only.
+
+- id: cel-union-field-after-tag-test
+  expression: 'input.p.kind == ''card'' ? input.p.last4 : input.p.iban'
+  variables: {input: {schema: {type: object, properties: {p: {anyOf: [{type: object, properties: {kind: {type: string, const: card}, last4: {type: string}}, required: [kind, last4], additionalProperties: false}, {type: object, properties: {kind: {type: string, const: bank}, iban: {type: string}}, required: [kind, iban], additionalProperties: false}]}}, required: [p], additionalProperties: false}, value: {p: {kind: card, last4: "1234"}}}}
+  expected: {outcome: value, value: "1234", type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: A test of the tag narrows the union in each branch.
+
+- id: cel-union-field-after-in-test
+  expression: 'input.p.kind in [''card''] ? input.p.last4 : ''n/a'''
+  variables: {input: {schema: {type: object, properties: {p: {anyOf: [{type: object, properties: {kind: {type: string, const: card}, last4: {type: string}}, required: [kind, last4], additionalProperties: false}, {type: object, properties: {kind: {type: string, const: bank}, iban: {type: string}}, required: [kind, iban], additionalProperties: false}]}}, required: [p], additionalProperties: false}, value: {p: {kind: bank, iban: X}}}}
+  expected: {outcome: value, value: n/a, type: {type: string}}
+  section: {file: profiles/expression-cel.md, heading: Narrowing}
+  reason: in with string literals narrows the union to the variants listed.
+
+- id: cel-union-tag-unknown-literal
+  expression: input.p.kind == 'cash'
+  variables: {input: {schema: {type: object, properties: {p: {anyOf: [{type: object, properties: {kind: {type: string, const: card}, last4: {type: string}}, required: [kind, last4], additionalProperties: false}, {type: object, properties: {kind: {type: string, const: bank}, iban: {type: string}}, required: [kind, iban], additionalProperties: false}]}}, required: [p], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX207}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: The tag is a string enumeration that does not contain cash.
+
+- id: cel-enumeration-unknown-literal
+  expression: input.s == 'pending'
+  variables: {input: {schema: {type: object, properties: {s: {type: string, enum: [open, closed]}}, required: [s], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX207}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: pending is not one of the strings of the enumeration.
+
+- id: cel-enumeration-unknown-literal-in-list
+  expression: input.s in ['open', 'pending']
+  variables: {input: {schema: {type: object, properties: {s: {type: string, enum: [open, closed]}}, required: [s], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX207}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: A literal in the list on the right of in is checked against the enumeration too.
+
+- id: cel-enumeration-known-literal
+  expression: input.s == 'open'
+  variables: {input: {schema: {type: object, properties: {s: {type: string, enum: [open, closed]}}, required: [s], additionalProperties: false}, value: {s: open}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: open is one of the strings of the enumeration.

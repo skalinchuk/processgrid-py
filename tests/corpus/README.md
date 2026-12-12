@@ -48,3 +48,7 @@ An entry is never removed or changed to make the engine pass.
 ## The schema diagnostics corpus
 
 [`schema/`](schema) holds invalid manifests, each wrong in one way, with the code and the pointer of every diagnostic that the specification fixes for them: violations of the schema of their kind, of the meta-schema of the type profile at a type position, and of the rules of the type profile beyond its meta-schema. Its format, its provenance and the triage of a disagreement are in [its README](schema/README.md).
+
+## The expression corpus
+
+[`cel/`](cel) holds expressions with the typed values they read, each with the outcome that the expression profile of the specification gives: a value with its schema, the code of a static error or the code of an evaluation error. Its format, its provenance and the triage of a disagreement are in [its README](cel/README.md).

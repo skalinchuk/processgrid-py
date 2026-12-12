@@ -1,0 +1,185 @@
+# Expressions with typed inputs and the outcome the expression profile gives: lists, slices and the schemas of lists.
+entries:
+
+- id: cel-slice-middle
+  expression: '[10, 20, 30].slice(1, 3)'
+  expected: {outcome: value, value: [20, 30], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: slice takes the elements from the first index to the second, excluded.
+
+- id: cel-slice-empty-at-end
+  expression: '[10, 20, 30].slice(3, 3)'
+  expected: {outcome: value, value: [], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: Both indexes may equal the size of the list, giving no element.
+
+- id: cel-slice-past-end
+  expression: '[10, 20, 30].slice(0, 4)'
+  expected: {outcome: evaluation-error, code: PGX303}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: An index greater than the size of the list is an error.
+
+- id: cel-slice-negative
+  expression: '[10, 20, 30].slice(-1, 2)'
+  expected: {outcome: evaluation-error, code: PGX303}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: An index below 0 is an error.
+
+- id: cel-slice-reversed
+  expression: '[10, 20, 30].slice(2, 1)'
+  expected: {outcome: evaluation-error, code: PGX310}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: A first index greater than the second is outside the domain of slice.
+
+- id: cel-slice-double-index
+  expression: '[10, 20, 30].slice(0, 1.0)'
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: The indexes of slice are ints, and a double is not converted.
+
+- id: cel-slice-of-astral-strings
+  expression: '[''😀'', ''b''].slice(0, 1)'
+  expected: {outcome: value, value: [😀], type: {type: array, items: {type: string}}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: slice counts elements of the list, whatever the code points of the strings.
+
+- id: cel-slice-drops-bounds
+  expression: input.xs.slice(1, 2)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}, value: {xs: [1, 2, 3]}}}
+  expected: {outcome: value, value: [2], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: slice is not a path, so its schema is that of its profile type, without the bounds of the items.
+
+- id: cel-distinct-keeps-first
+  expression: '[''b'', ''a'', ''b'', ''a''].distinct()'
+  expected: {outcome: value, value: [b, a], type: {type: array, items: {type: string}}}
+  section: {file: profiles/expression-cel.md, heading: Functions of the extension libraries}
+  reason: distinct keeps the first of equal elements, in order.
+
+- id: cel-list-concatenation
+  expression: '[1, 2] + [3]'
+  expected: {outcome: value, value: [1, 2, 3], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: + joins two lists of the same type.
+
+- id: cel-list-concatenation-mixed
+  expression: '[1] + [''a'']'
+  expected: {outcome: static-error, code: PGX203}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: list(int) + list(string) has no overload.
+
+- id: cel-empty-list-takes-other-type
+  expression: 'true ? [] : [1]'
+  expected: {outcome: value, value: [], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: The empty list and list(int) have the common type list(int).
+
+- id: cel-size-of-empty-list
+  expression: size([])
+  expected: {outcome: value, value: 0, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: A count has the schema of a non-negative integer.
+
+- id: cel-list-of-list-and-empty
+  expression: '[[1], []]'
+  expected: {outcome: value, value: [[1], []], type: {type: array, items: {type: array, items: {type: integer}}}}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: The empty list has a common type with list(int), so the elements have the type list(int).
+
+- id: cel-index-past-end
+  expression: '[1, 2][2]'
+  expected: {outcome: evaluation-error, code: PGX303}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: An index equal to the size of the list is outside it.
+
+- id: cel-index-negative
+  expression: '[1, 2][-1]'
+  expected: {outcome: evaluation-error, code: PGX303}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: A negative index is outside the list.
+
+- id: cel-index-last
+  expression: '[1, 2][1]'
+  expected: {outcome: value, value: 2, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: Indexes count from zero.
+
+- id: cel-index-double
+  expression: '[1, 2][1.0]'
+  expected: {outcome: static-error, code: PGX213}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: A list is indexed by an int, and a double is not converted.
+
+- id: cel-index-string-on-list
+  expression: '[1, 2][''0'']'
+  expected: {outcome: static-error, code: PGX213}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: A list is indexed by an int, not by a string.
+
+- id: cel-in-list
+  expression: 2 in [1, 2, 3]
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: in tests membership by equality.
+
+- id: cel-not-in-list
+  expression: "'b' in ['a']"
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: b is not an element of the list.
+
+- id: cel-filter-keeps-item-schema
+  expression: input.xs.filter(x, x > 1)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}, value: {xs: [1, 2, 3]}}}
+  expected: {outcome: value, value: [2, 3], type: {type: array, items: {type: integer, minimum: 1}}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: filter keeps the schema of the items and drops minItems of the list.
+
+- id: cel-map-drops-item-bounds
+  expression: input.xs.map(x, x)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}, value: {xs: [1, 2, 3]}}}
+  expected: {outcome: value, value: [1, 2, 3], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: map has the schema of its profile type, without the bounds of the items.
+
+- id: cel-index-path-keeps-item-schema
+  expression: input.xs[0]
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}, value: {xs: [1, 2, 3]}}}
+  expected: {outcome: value, value: 1, type: {type: integer, minimum: 1}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: An index with a literal is part of a plain path, which keeps the schema of the items.
+
+- id: cel-path-to-list-keeps-schema
+  expression: input.xs
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}, value: {xs: [1]}}}
+  expected: {outcome: value, value: [1], type: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: A plain path has the schema of the field it reads, minItems included.
+
+- id: cel-list-literal-drops-bounds
+  expression: '[input.n]'
+  variables: {input: {schema: {type: object, properties: {n: {type: integer, minimum: 1}}, required: [n], additionalProperties: false}, value: {n: 5}}}
+  expected: {outcome: value, value: [5], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: A list literal has the schema of its profile type, without the bounds of its elements.
+
+- id: cel-length-of-list
+  expression: input.xs.length
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX105}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: Lists have no field length.
+
+- id: cel-includes-on-list
+  expression: input.xs.includes(1)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX111}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: includes is a method of JavaScript; membership is written with in.
+
+- id: cel-list-as-condition
+  expression: 'input.xs ? 1 : 2'
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX117}
+  section: {file: profiles/expression-cel.md, heading: Mistakes carried over from other languages}
+  reason: A list is not a condition.

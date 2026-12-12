@@ -1,0 +1,193 @@
+# Expressions with typed inputs and the outcome the expression profile gives: comprehension macros over lists and maps.
+entries:
+
+- id: cel-map-keys-in-code-point-order
+  expression: input.m.map(k, k)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {b: 2, a: 1, c: 3}}}}
+  expected: {outcome: value, value: [a, b, c], type: {type: array, items: {type: string}}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: A macro over a map visits its keys in ascending order of code points.
+
+- id: cel-map-keys-upper-before-underscore-before-lower
+  expression: input.m.map(k, k)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 2, _: 3, B: 1}}}}
+  expected: {outcome: value, value: [B, _, a], type: {type: array, items: {type: string}}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: By code point B (66) comes before _ (95), which comes before a (97).
+
+- id: cel-filter-map-gives-keys
+  expression: input.m.filter(k, input.m[k] > 1)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {c: 3, a: 1, b: 2}}}}
+  expected: {outcome: value, value: [b, c], type: {type: array, items: {type: string}}}
+  section: {file: profiles/expression-cel.md, heading: The schema of an expression}
+  reason: filter over a map gives a list of its keys, of the schema of a list of strings.
+
+- id: cel-all-over-map
+  expression: input.m.all(k, input.m[k] > 0)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1, b: 2}}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: Every value of the map is positive.
+
+- id: cel-exists-over-map
+  expression: input.m.exists(k, k == 'z')
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1}}}}
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: No key of the map is z.
+
+- id: cel-map-values-in-key-order
+  expression: input.m.map(k, input.m[k] * 10)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {b: 2, a: 1}}}}
+  expected: {outcome: value, value: [10, 20], type: {type: array, items: {type: integer}}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: The transform is applied in the order of the keys, not of the members as written.
+
+- id: cel-all-absorbs-error-with-false
+  expression: input.m.all(k, 10 / input.m[k] > 1)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 0, b: 50}}}}
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: all is false when one predicate is false, even though another fails.
+
+- id: cel-exists-error-without-true
+  expression: input.m.exists(k, 10 / input.m[k] > 1)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 0, b: 50}}}}
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: No predicate is true, so the error of one is the error of exists.
+
+- id: cel-map-macro-fails
+  expression: input.m.map(k, 10 / input.m[k])
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 5, b: 0}}}}
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: map fails when any transform fails.
+
+- id: cel-macro-on-map-literal-object
+  expression: '{''x'': 1}.map(k, k)'
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: A map literal whose keys are string literals is an object, which has no comprehension macros.
+
+- id: cel-macro-on-object
+  expression: input.all(k, true)
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX204}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: A comprehension macro is not available on an object.
+
+- id: cel-size-of-map
+  expression: input.m.size()
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1, b: 2}}}}
+  expected: {outcome: value, value: 2, type: {type: integer, minimum: 0}}
+  section: {file: profiles/expression-cel.md, heading: Functions}
+  reason: size of a map counts its entries.
+
+- id: cel-key-in-map
+  expression: "'a' in input.m"
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1}}}}
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Operators}
+  reason: in on a map tests a key.
+
+- id: cel-int-in-map
+  expression: 1 in input.m
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX214}
+  section: {file: profiles/expression-cel.md, heading: Operators and calls}
+  reason: The keys of a map are strings, so an int does not fit it.
+
+- id: cel-missing-key-by-selection
+  expression: input.m.z
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1}}}}
+  expected: {outcome: evaluation-error, code: PGX304}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: Whether a key of a map is present is decided at run time.
+
+- id: cel-missing-key-by-index
+  expression: input.m['z']
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1}}}}
+  expected: {outcome: evaluation-error, code: PGX304}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: An index of a missing key fails at run time.
+
+- id: cel-map-value-by-selection
+  expression: input.m.a
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {a: 1}}}}
+  expected: {outcome: value, value: 1, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: 'Names, fields and indexes'}
+  reason: Selecting a key of a map gives the type of its values.
+
+- id: cel-has-on-map
+  expression: has(input.m.a)
+  variables: {input: {schema: {type: object, properties: {m: {type: object, additionalProperties: {type: integer}}}, required: [m], additionalProperties: false}, value: {m: {b: 1}}}}
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: has tests whether a key is present in a map.
+
+- id: cel-iteration-variable-shadows-scope
+  expression: input.xs.map(input, input)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX211}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: The iteration variable must not be the name of a scope.
+
+- id: cel-iteration-variable-shadows-outer
+  expression: input.xs.all(x, input.xs.all(x, x > 0))
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX211}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: The iteration variable must not be that of an enclosing macro.
+
+- id: cel-iteration-variable-math
+  expression: input.xs.map(math, math)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX211}
+  section: {file: profiles/expression-cel.md, heading: Scopes}
+  reason: math is a namespace and never an iteration variable.
+
+- id: cel-macro-one-argument
+  expression: input.xs.filter(x)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX211}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: A macro with the wrong number of arguments is PGX211.
+
+- id: cel-macro-variable-not-identifier
+  expression: input.xs.map(1, 1)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX211}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: The first argument of a macro must be an identifier.
+
+- id: cel-predicate-not-bool
+  expression: input.xs.filter(x, x)
+  variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}}}
+  expected: {outcome: static-error, code: PGX117}
+  section: {file: profiles/expression-cel.md, heading: Macros}
+  reason: The predicate of filter must be a bool.
+
+- id: cel-all-error-without-false
+  expression: '[1, 0].all(x, 10 / x > 0)'
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: No predicate is false, so the error of one is the error of all.
+
+- id: cel-exists-absorbs-error-with-true
+  expression: '[0, 1].exists(x, 10 / x > 5)'
+  expected: {outcome: value, value: true, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: exists is true when one predicate is true, even though another fails.
+
+- id: cel-guarded-division-in-all
+  expression: '[0, 2].all(x, x > 0 && 10 / x > 1)'
+  expected: {outcome: value, value: false, type: {type: boolean}}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: '&& short-circuits on false, so the division by zero is not reached.'
+
+- id: cel-filter-fails
+  expression: '[2, 0].filter(x, 10 / x > 1)'
+  expected: {outcome: evaluation-error, code: PGX301}
+  section: {file: profiles/expression-cel.md, heading: Logical operators and errors}
+  reason: filter fails when any predicate fails.

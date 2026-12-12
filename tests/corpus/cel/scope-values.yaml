@@ -1,0 +1,37 @@
+# Expressions with typed inputs and the outcome the expression profile gives: values of a scope that do not match their schema.
+entries:
+
+- id: cel-int-field-with-fraction
+  expression: input.n + 1
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}, value: {n: 1.5}}}
+  expected: {outcome: evaluation-error, code: PGX306}
+  section: {file: profiles/expression-cel.md, heading: From JSON values to CEL values}
+  reason: A JSON number with a fractional part for an int does not match its schema.
+
+- id: cel-int-field-with-zero-fraction
+  expression: input.n + 1
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}, value: {n: 2.0}}}
+  expected: {outcome: value, value: 3, type: {type: integer}}
+  section: {file: profiles/expression-cel.md, heading: From JSON values to CEL values}
+  reason: 2.0 has no fractional part, so it is the int 2.
+
+- id: cel-int-field-out-of-range
+  expression: input.n
+  variables: {input: {schema: {type: object, properties: {n: {type: integer}}, required: [n], additionalProperties: false}, value: {n: 9223372036854775808}}}
+  expected: {outcome: evaluation-error, code: PGX306}
+  section: {file: profiles/expression-cel.md, heading: From JSON values to CEL values}
+  reason: An integer outside the range of int cannot become a CEL int.
+
+- id: cel-object-missing-required
+  expression: input.a
+  variables: {input: {schema: {type: object, properties: {a: {type: integer}, b: {type: integer}}, required: [a, b], additionalProperties: false}, value: {a: 1}}}
+  expected: {outcome: evaluation-error, code: PGX306}
+  section: {file: profiles/expression-cel.md, heading: From JSON values to CEL values}
+  reason: An object without a property its schema requires does not match it.
+
+- id: cel-string-for-number
+  expression: input.price * 2.0
+  variables: {input: {schema: {type: object, properties: {price: {type: number}}, required: [price], additionalProperties: false}, value: {price: "1"}}}
+  expected: {outcome: evaluation-error, code: PGX306}
+  section: {file: profiles/expression-cel.md, heading: From JSON values to CEL values}
+  reason: A string for a number does not match its schema.
