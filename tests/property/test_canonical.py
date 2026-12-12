@@ -1,5 +1,6 @@
 """Laws of canonical JSON: a fixed point of reading, ordered and written as RFC 8785 says."""
 
+import decimal
 import json
 from decimal import Decimal
 
@@ -70,6 +71,34 @@ def test_canonical_json_is_json_and_yaml(value: JsonValue) -> None:
 def test_the_text_of_a_double_reads_back_as_that_double(value: float) -> None:
     text = number_text(value)
     assert float(text) == value
+
+
+contexts = st.builds(
+    decimal.Context,
+    prec=st.integers(min_value=1, max_value=40),
+    rounding=st.sampled_from(
+        [
+            decimal.ROUND_CEILING,
+            decimal.ROUND_DOWN,
+            decimal.ROUND_FLOOR,
+            decimal.ROUND_HALF_DOWN,
+            decimal.ROUND_HALF_EVEN,
+            decimal.ROUND_HALF_UP,
+            decimal.ROUND_UP,
+            decimal.ROUND_05UP,
+        ]
+    ),
+    traps=st.just([decimal.Inexact, decimal.Rounded]) | st.just([]),
+)
+
+
+@given(values(any_number), contexts)
+def test_canonical_json_does_not_depend_on_the_decimal_context(
+    value: JsonValue, context: decimal.Context
+) -> None:
+    expected = canonical(value)
+    with decimal.localcontext(context):
+        assert canonical(value) == expected
 
 
 @given(st.dictionaries(texts, st.none(), min_size=1, max_size=8))

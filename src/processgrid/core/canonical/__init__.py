@@ -62,12 +62,15 @@ def number_text(value: float) -> str:
         return "0"
     if value < 0:  # pragma: no mutate - zero has returned already, so "<=" is the same
         return "-" + number_text(-value)
-    # The shortest digits that read back as the value, without leading or trailing zeros.
-    _, digit_tuple, exponent = Decimal(repr(value)).normalize().as_tuple()
-    digits = "".join(map(str, digit_tuple))
+    # The shortest digits that read back as the value (repr writes them without leading zeros),
+    # taken from the digits and exponent of the exact decimal, not by arithmetic, which would
+    # round under the caller's decimal context.
+    _, digit_tuple, exponent = Decimal(repr(value)).as_tuple()
+    written = "".join(map(str, digit_tuple))
+    digits = written.rstrip("0")  # pragma: no mutate - "XX0XX" strips the same from digits
     count = len(digits)
     # value = 0.<digits> * 10**point; the exponent of a finite value is an int.
-    point = count + int(exponent)
+    point = len(written) + int(exponent)
     if point > _PLAIN_LIMIT or point <= _SMALL_LIMIT:
         head = digits[0] + ("." + digits[1:] if count > 1 else "")
         return f"{head}e{point - 1:+d}"

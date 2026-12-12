@@ -4,6 +4,7 @@ The manifests and files of the chapter's worked examples are copied here as they
 there, and their digests recomputed.
 """
 
+import decimal
 import hashlib
 
 import pytest
@@ -222,6 +223,32 @@ def test_worked_example_3_a_code_skill_with_files() -> None:
     files = {"../src/bench/tare.py": TARE_PY, "../src/bench/units.py": UNITS_PY}
     assert canonical_text(digest_document(manifest, files)) == EXAMPLE_3_CANONICAL
     assert manifest_digest(manifest, files) == EXAMPLE_3_DIGEST
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        decimal.Context(prec=1),
+        decimal.Context(prec=2, rounding=decimal.ROUND_UP),
+        decimal.Context(traps=[decimal.Inexact, decimal.Rounded]),
+    ],
+    ids=["prec-1", "prec-2-up", "traps"],
+)
+def test_the_worked_examples_do_not_depend_on_the_decimal_context(
+    context: decimal.Context,
+) -> None:
+    examples: list[tuple[JsonValue, dict[str, bytes], str]] = [
+        (read(EXAMPLE_1), {}, EXAMPLE_1_DIGEST),
+        (read(EXAMPLE_2), {"types/verdict.schema.json": VERDICT_SCHEMA}, EXAMPLE_2_DIGEST),
+        (
+            read(EXAMPLE_3),
+            {"../src/bench/tare.py": TARE_PY, "../src/bench/units.py": UNITS_PY},
+            EXAMPLE_3_DIGEST,
+        ),
+    ]
+    with decimal.localcontext(context):
+        for manifest, files, digest in examples:
+            assert manifest_digest(manifest, files) == digest
 
 
 def test_worked_example_3_changing_the_code_changes_the_digest() -> None:
