@@ -168,7 +168,7 @@ entries:
           message: Synthetic error.
     verdict: fail
     section: "`validation`"
-    reason: Codes are compared as strings, and "pgz001" is not the string "PGZ001".
+    reason: "Corrected because the reason held that codes are compared as strings, while \"pgz001\" does not match the code pattern of the diagnostic format, so the reported output is no diagnostic and fails before any comparison; the verdict fail stands."
 
   - id: validation-match-source-is-the-other-manifest
     type: validation
@@ -324,10 +324,14 @@ entries:
           severity: error
           message: Any wording at all.
           actual: 42
-          fix: Any suggestion at all.
+          fix:
+            description: Any suggestion at all.
+            replacement:
+              pointer: /spec
+              value: {}
     verdict: pass
     section: "`validation`"
-    reason: The message, actual and fix of a diagnostic are never compared.
+    reason: "Corrected because the reported `fix` was a string, which the diagnostic format does not admit, so the output was no diagnostic at all; with `fix` now an object of that format the verdict is pass, because the message, actual and fix of a diagnostic are never compared."
 
   - id: validation-match-no-source-with-several-manifests
     type: validation
@@ -428,3 +432,185 @@ entries:
     verdict: pass
     section: "`validation`"
     reason: The info diagnostic without a source matches nothing, but rule 3 does not count a reported diagnostic of severity info.
+
+  - id: validation-match-pointer-compared-as-string-case-sensitive
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/Steps
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: Pointers are compared as strings, and "/spec/steps" is not the string "/spec/Steps".
+
+  - id: validation-match-no-source-with-one-manifest-and-one-file
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+      files:
+        docs/notes.txt: Synthetic text.
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: The case gives two documents, a manifest and a file, so a reported diagnostic without a source matches no expected diagnostic, not even the one about the only manifest.
+
+  - id: validation-match-no-source-with-one-manifest-and-one-file-forbidden
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+      files:
+        docs/notes.txt: Synthetic text.
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ020
+          pointer: /spec
+          severity: warning
+          message: Synthetic warning without a source.
+    verdict: fail
+    section: "`validation`"
+    reason: With a manifest and a file the warning without a source matches no expected diagnostic, so with additional diagnostics forbidden it is an unlisted warning.
+
+  - id: validation-match-no-source-with-one-manifest-and-one-file-allowed
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+      files:
+        docs/notes.txt: Synthetic text.
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ002
+          pointer: /spec
+          severity: error
+          message: Synthetic error without a source.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected diagnostic is reported with its source, and with `allowed` the error without a source that matches nothing is not a reason to fail.
+
+  - id: validation-match-source-names-a-file
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+      files:
+        prompts/greeting.txt: Synthetic text.
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ050
+          pointer: ""
+          source: prompts/greeting.txt
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ050
+          pointer: ""
+          source: prompts/greeting.txt
+          severity: error
+          message: Synthetic error about a file.
+    verdict: pass
+    section: "`validation`"
+    reason: The source of an expected diagnostic may name a file of `given.files`, and the engine reports the diagnostic about that file.
+
+  - id: validation-match-source-names-a-file-reported-against-manifest
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+      files:
+        prompts/greeting.txt: Synthetic text.
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ050
+          pointer: ""
+          source: prompts/greeting.txt
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ050
+          pointer: ""
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error about the manifest.
+    verdict: fail
+    section: "`validation`"
+    reason: The expected diagnostic is about the file, and the engine reports it about the manifest, so the sources differ.
+
+  - id: validation-match-source-names-one-of-two-files
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+      files:
+        prompts/greeting.txt: Synthetic text.
+        prompts/farewell.txt: Synthetic text.
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ050
+          pointer: ""
+          source: prompts/greeting.txt
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ050
+          pointer: ""
+          source: prompts/farewell.txt
+          severity: error
+          message: Synthetic error about the other file.
+    verdict: fail
+    section: "`validation`"
+    reason: A match needs the same source, and the diagnostic is reported about the other file.

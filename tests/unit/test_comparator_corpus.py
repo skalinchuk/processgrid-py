@@ -37,6 +37,12 @@ TYPES = ("validation", "expression", "decide")
 VERDICTS = ("pass", "fail")
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 SEVERITIES = frozenset({"error", "warning", "info"})
+# The members and patterns of the specification's diagnostic format (diagnostic.schema.json).
+DIAGNOSTIC_MEMBERS = frozenset(
+    {"code", "severity", "pointer", "source", "span", "message", "expected", "actual", "fix"}
+)
+CODE_PATTERN = re.compile(r"^PG[A-Z][0-9]{3}$")
+POINTER_PATTERN = re.compile(r"^(/([^/~]|~[01])*)*$")
 
 
 @dataclass(frozen=True)
@@ -133,7 +139,10 @@ def _manifest_names(entry: Entry) -> tuple[set[str], list[str]]:
     manifests = None if entry.given is None else entry.given.get("manifests")
     if not isinstance(manifests, dict) or not manifests:
         return set(), ["a validation entry needs `given.manifests` with at least one manifest"]
-    return set(manifests), []
+    files = None if entry.given is None else entry.given.get("files", {})
+    if not isinstance(files, dict):
+        return set(manifests), ["`given.files` is not a map from names to contents"]
+    return set(manifests) | set(files), []
 
 
 def _check_expected_diagnostics(
@@ -153,9 +162,9 @@ def _check_expected_diagnostics(
             problems.append("an expected error contradicts the outcome valid")
         source = diagnostic.get("source")
         if source is None and len(names) > 1:
-            problems.append("an expected diagnostic lacks `source` with several manifests")
+            problems.append("an expected diagnostic lacks `source` with several documents")
         if source is not None and source not in names:
-            problems.append(f"expected source {source!r} is not a given manifest")
+            problems.append(f"expected source {source!r} is not a given manifest or file")
         if source is None and len(names) == 1:
             source = next(iter(names))
         place = (str(diagnostic.get("code")), str(diagnostic.get("pointer")), str(source))
@@ -169,22 +178,43 @@ def _check_expected_diagnostics(
     return problems
 
 
-def _check_reported_diagnostics(actual: dict[str, JsonValue], names: set[str]) -> list[str]:
+def _is_diagnostic(value: JsonValue) -> bool:
+    """Whether a value is a diagnostic under the specification's diagnostic format."""
+    if not isinstance(value, dict) or value.keys() - DIAGNOSTIC_MEMBERS:
+        return False
+    code, pointer, message = value.get("code"), value.get("pointer"), value.get("message")
+    source, fix = value.get("source", "-"), value.get("fix", {"description": "-"})
+    return (
+        isinstance(code, str)
+        and CODE_PATTERN.fullmatch(code) is not None
+        and value.get("severity") in SEVERITIES
+        and isinstance(pointer, str)
+        and POINTER_PATTERN.fullmatch(pointer) is not None
+        and isinstance(message, str)
+        and message != ""
+        and isinstance(source, str)
+        and source != ""
+        and isinstance(fix, dict)
+        and isinstance(fix.get("description"), str)
+    )
+
+
+def _check_reported_diagnostics(entry: Entry, names: set[str]) -> list[str]:
+    actual = entry.actual
     problems = [f"actual {p}" for p in _keys(actual, {"outcome", "diagnostics"}, set())]
     if actual.get("outcome") not in ("valid", "invalid"):
         problems.append("actual `outcome` is not valid or invalid")
-    reported, found = _objects(actual.get("diagnostics", []), "actual `diagnostics`")
-    problems += found
+    reported = actual.get("diagnostics", [])
+    # An output that is not a list of diagnostics is in the corpus on purpose, to show that it
+    # never passes; so it is admitted only with the verdict fail.
+    if not isinstance(reported, list) or not all(_is_diagnostic(item) for item in reported):
+        if entry.verdict != "fail":
+            problems.append("a malformed reported diagnostic can only have the verdict fail")
+        return problems
     for diagnostic in reported:
-        if not isinstance(diagnostic.get("code"), str) or not isinstance(
-            diagnostic.get("pointer"), str
-        ):
-            problems.append("a reported diagnostic lacks a string `code` or `pointer`")
-        if diagnostic.get("severity") not in SEVERITIES:
-            problems.append("a reported diagnostic lacks a known `severity`")
-        source = diagnostic.get("source")
+        source = diagnostic.get("source") if isinstance(diagnostic, dict) else None
         if source is not None and source not in names:
-            problems.append(f"reported source {source!r} is not a given manifest")
+            problems.append(f"reported source {source!r} is not a given manifest or file")
     return problems
 
 
@@ -203,7 +233,7 @@ def _check_validation(entry: Entry) -> list[str]:
     diagnostics, found = _objects(expected.get("diagnostics", []), "expected `diagnostics`")
     problems += found
     problems += _check_expected_diagnostics(diagnostics, outcome, names)
-    return problems + _check_reported_diagnostics(entry.actual, names)
+    return problems + _check_reported_diagnostics(entry, names)
 
 
 EXPRESSION_MEMBERS = {
@@ -346,7 +376,9 @@ def _validation_entry(
         "expected": {"outcome": "invalid", "diagnostics": [{"code": "PGZ001", "pointer": ""}]},
         "actual": {
             "outcome": "invalid",
-            "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "error"}],
+            "diagnostics": [
+                {"code": "PGZ001", "pointer": "", "severity": "error", "message": "Seeded."}
+            ],
         },
         "verdict": verdict,
         "section": "`validation`",
@@ -496,7 +528,7 @@ def test_validation_without_manifests_is_rejected() -> None:
 def test_source_required_with_several_manifests() -> None:
     entry = _validation_entry()
     entry["given"] = {"manifests": {"a.yaml": {}, "b.yaml": {}}}
-    with pytest.raises(CorpusError, match=r"lacks `source` with several manifests"):
+    with pytest.raises(CorpusError, match=r"lacks `source` with several documents"):
         _check_one(entry)
 
 
@@ -587,7 +619,9 @@ def test_expected_error_with_outcome_valid_is_rejected() -> None:
     entry = _validation_entry()
     entry["expected"] = {
         "outcome": "valid",
-        "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "error"}],
+        "diagnostics": [
+            {"code": "PGZ001", "pointer": "", "severity": "error", "message": "Seeded."}
+        ],
     }
     with pytest.raises(CorpusError, match=r"an expected error contradicts the outcome valid"):
         _check_one(entry)
@@ -606,4 +640,46 @@ def test_actual_with_several_error_diagnostics() -> None:
         _check_one(entry)
     entry["actual"] = {"outcome": "type-error", "code": "PGZ101", "diagnostics": []}
     with pytest.raises(CorpusError, match=r"actual has unknown `code`"):
+        _check_one(entry)
+
+
+@pytest.mark.parametrize(
+    "diagnostics",
+    [
+        {"code": "PGZ001"},
+        [{"code": "PGZ001", "pointer": "", "message": "No severity."}],
+        [{"code": "PGZ001", "pointer": "", "severity": "ERROR", "message": "Upper case."}],
+        [{"code": "pgz001", "pointer": "", "severity": "error", "message": "Lower case."}],
+        [{"code": "PGZ001", "pointer": "a", "severity": "error", "message": "No slash."}],
+        [{"code": "PGZ001", "pointer": "", "severity": "error"}],
+        [{"code": "PGZ001", "pointer": "", "severity": "error", "message": "M.", "fix": "x"}],
+        [{"code": "PGZ001", "pointer": "", "severity": "error", "message": "M.", "hint": "x"}],
+    ],
+)
+def test_malformed_reported_diagnostic_only_with_verdict_fail(diagnostics: object) -> None:
+    entry = _validation_entry(verdict="fail")
+    entry["actual"] = {"outcome": "invalid", "diagnostics": diagnostics}
+    assert _check_one(entry).entries == 1
+    entry["verdict"] = "pass"
+    with pytest.raises(CorpusError, match=r"malformed reported diagnostic can only have"):
+        _check_one(entry)
+
+
+def test_source_may_name_a_given_file() -> None:
+    entry = _validation_entry()
+    entry["given"] = {"manifests": {"a.yaml": {}}, "files": {"notes.txt": "text"}}
+    entry["expected"] = {
+        "outcome": "invalid",
+        "diagnostics": [{"code": "PGZ001", "pointer": "", "source": "notes.txt"}],
+    }
+    entry["actual"] = {
+        "outcome": "invalid",
+        "diagnostics": [
+            {"code": "PGZ001", "pointer": "", "severity": "error", "message": "M.", "source": "b"}
+        ],
+    }
+    with pytest.raises(CorpusError, match=r"reported source 'b' is not a given manifest or file"):
+        _check_one(entry)
+    entry["expected"] = {"outcome": "invalid", "diagnostics": [{"code": "PGZ001", "pointer": ""}]}
+    with pytest.raises(CorpusError, match=r"lacks `source` with several documents"):
         _check_one(entry)

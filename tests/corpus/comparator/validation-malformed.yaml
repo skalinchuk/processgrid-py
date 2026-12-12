@@ -1,0 +1,192 @@
+# A reported diagnostic must be a diagnostic of the specification's format; output that is not one never passes.
+entries:
+  - id: validation-malformed-no-severity
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          message: Synthetic error without a severity.
+    verdict: fail
+    section: "`validation`"
+    reason: The diagnostic format requires a severity, so the output is not a diagnostic and cannot match even an expected diagnostic that states no severity.
+
+  - id: validation-malformed-severity-upper-case
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: ERROR
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: The severity of a diagnostic is one of error, warning and info, so "ERROR" makes the output something other than a diagnostic.
+
+  - id: validation-malformed-diagnostics-not-a-list
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        code: PGZ001
+        pointer: /spec
+        source: processes/main.yaml
+        severity: error
+        message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: The reported diagnostics are a list of diagnostics, and a single object in its place is not one.
+
+  - id: validation-malformed-no-message
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+    verdict: fail
+    section: "`validation`"
+    reason: The message is never compared, but the diagnostic format requires one, so an output without it is not a diagnostic.
+
+  - id: validation-malformed-unknown-member
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          hint: A member the diagnostic format does not have.
+    verdict: fail
+    section: "`validation`"
+    reason: The diagnostic format admits no other members, so an output with a `hint` is not a diagnostic.
+
+  - id: validation-malformed-pointer-not-a-json-pointer
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ002
+          pointer: spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error with a pointer that lacks its slash.
+    verdict: fail
+    section: "`validation`"
+    reason: The expected diagnostic is reported, but the other output has a pointer that is not a JSON pointer, so the engine's output is not a list of diagnostics, and `allowed` does not admit output that is not a diagnostic.
+
+  - id: validation-malformed-info-beside-a-match
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ030
+          pointer: /metadata
+          source: processes/main.yaml
+          severity: info
+          message: ""
+    verdict: fail
+    section: "`validation`"
+    reason: Rule 3 does not count a diagnostic of severity info, but an output with an empty message is not a diagnostic at all, and output that is not a diagnostic never passes.
+
+  - id: validation-malformed-every-optional-member-is-fine
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/name
+          severity: error
+          message: Synthetic error.
+          span:
+            start: 0
+            end: 3
+          fix:
+            description: Synthetic suggestion.
+    verdict: pass
+    section: "`validation`"
+    reason: A diagnostic with every member the format allows, a span and a fix without a replacement included, is a diagnostic and matches by code, pointer and the only manifest.
