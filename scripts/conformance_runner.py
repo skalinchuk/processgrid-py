@@ -22,9 +22,12 @@ the stub returns a seeded wrong output. They are never counted in the result.
 The handlers are what the engine implements so far. Validation reads the files of a case that
 cites only the reading rules (``PGV001``-``PGV003``) and gives no context beyond its manifests and
 files, and reports what reading finds; every other case, and every expression and decide case, is
-skipped with the reason. The reading handler does not validate the case's embedded manifests: it
-claims a case only when every file of manifests the case gives is unreadable, so that those files
-take part in no other rule, and it reports nothing about the embedded manifests.
+skipped with the reason. A handler awards a pass only when it has established the whole verdict.
+The reading handler claims a case only when every file of manifests the case gives is unreadable,
+so that those files take part in no other rule, and when the case embeds exactly one manifest that
+is equal, as JSON, to the only manifest of a validation case of the same release that gives that
+manifest and nothing else and expects validity with no diagnostic: the specification's own
+statement that this manifest alone yields no diagnostic. Any other case is skipped with the reason.
 """
 
 import argparse
@@ -32,7 +35,7 @@ import base64
 import json
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from importlib import metadata
@@ -256,18 +259,91 @@ def read_files(case: Case) -> Handled:
     return Output({"outcome": "invalid" if errors else "valid", "diagnostics": diagnostics})
 
 
-def validation(case: Case) -> Handled:
-    """Run a validation case that reading alone decides; skip every other one."""
-    if reading_decides(case):
-        return read_files(case)
-    return Skip("static validation beyond reading is not implemented yet")
+def valid_alone(case: Case) -> JsonValue | None:
+    """Return the manifest of a validation case that states it alone yields no diagnostic.
+
+    That is a case that gives one manifest and nothing else, and expects validity with no
+    diagnostic: none listed, and no other allowed. Return ``None`` for any other case.
+    """
+    manifests = case.given.get("manifests")
+    expect = case.expect
+    if (
+        case.type != "validation"
+        or set(case.given) != {"manifests"}
+        or not isinstance(manifests, dict)
+        or len(manifests) != 1
+        or expect.get("outcome") != "valid"
+        or _list(expect.get("diagnostics"))
+        or expect.get("additionalDiagnostics", "forbidden") != "forbidden"
+    ):
+        return None
+    return next(iter(manifests.values()))
 
 
-ENGINE_HANDLERS: dict[str, Handler] = {
-    "validation": validation,
-    "expression": not_implemented("the expression language"),
-    "decide": not_implemented("the interpreter"),
-}
+def valid_alone_manifests(directory: Path, validator: Draft202012Validator) -> list[JsonValue]:
+    """Return the manifest of every case under ``directory/validation/`` that ``valid_alone`` takes.
+
+    A case that cannot be read or validated gives none; it is an error entry of its own.
+    """
+    manifests: list[JsonValue] = []
+    folder = directory / "validation"
+    paths = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
+    for path in paths:
+        try:
+            manifest = valid_alone(load_case(path, "validation", validator))
+        except CaseError:
+            continue
+        if manifest is not None:
+            manifests.append(manifest)
+    return manifests
+
+
+def embedded_manifests_known(case: Case, known: Sequence[JsonValue]) -> Skip | None:
+    """Return why the embedded manifests of ``case`` are not known to yield no diagnostic.
+
+    They are known when the case embeds exactly one manifest, equal as JSON to one of ``known``.
+    """
+    manifests = case.given.get("manifests")
+    if not isinstance(manifests, dict) or len(manifests) != 1:
+        count = len(manifests) if isinstance(manifests, dict) else 0
+        return Skip(
+            f"the case embeds {count} manifests, and reading alone decides only a case that"
+            " embeds one manifest that a valid case of the release gives on its own"
+        )
+    name, manifest = next(iter(manifests.items()))
+    if any(json_equal(manifest, other) for other in known):
+        return None
+    return Skip(
+        f"the manifest {name} is not one that a valid case of the release gives on its own,"
+        " and validating it is not implemented yet"
+    )
+
+
+def validation_handler(known: Sequence[JsonValue]) -> Handler:
+    """Return the handler of validation cases; ``known`` are manifests that yield no diagnostic.
+
+    It runs a case that reading alone decides, whose embedded manifest is one of ``known``, and
+    skips every other one.
+    """
+
+    def validation(case: Case) -> Handled:
+        if not reading_decides(case):
+            return Skip("static validation beyond reading is not implemented yet")
+        handled = read_files(case)
+        if isinstance(handled, Skip):
+            return handled
+        return embedded_manifests_known(case, known) or handled
+
+    return validation
+
+
+def engine_handlers(known: Sequence[JsonValue]) -> dict[str, Handler]:
+    """Return the engine's handler of every case type; ``known`` as for ``validation_handler``."""
+    return {
+        "validation": validation_handler(known),
+        "expression": not_implemented("the expression language"),
+        "decide": not_implemented("the interpreter"),
+    }
 
 
 def case_format(engine: Engine) -> Handler:
@@ -502,7 +578,9 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
     diagnostic = diagnostic_check(diagnostic_schema)
     selftests = run_selftests(conformance / "selftest", case_validator, diagnostic)
     print(f"self-tests: {selftests} pass with the stub engine and fail with a seeded wrong output")
-    entries = run_directory(conformance / "cases", case_validator, ENGINE_HANDLERS, diagnostic)
+    cases = conformance / "cases"
+    handlers = engine_handlers(valid_alone_manifests(cases, case_validator))
+    entries = run_directory(cases, case_validator, handlers, diagnostic)
     text = dump_json(build_result(entries, spec_version, metadata.version(ENGINE))) + "\n"
     # What is validated is the text to be written, read back as a reader of the file reads it.
     written = read_document(text.encode(), "json", source=output.name)

@@ -75,6 +75,21 @@ def reading_case(case_id: str, text: str, expect: JsonObject) -> JsonObject:
 
 TWO_DOCUMENTS = "a: 1\n---\nb: 2\n"
 
+VALID_ALONE = "validation-valid-alone"
+
+
+def write_valid_alone(spec: Path) -> None:
+    """Write the case that states that the manifest of ``reading_case`` alone is valid."""
+    write_case(
+        spec,
+        case(
+            VALID_ALONE,
+            {"manifests": {"environments/bench.yaml": ENVIRONMENT}},
+            {"outcome": "valid"},
+        ),
+    )
+
+
 EXPECT_PGV001: JsonObject = {
     "outcome": "invalid",
     "diagnostics": [{"code": "PGV001", "pointer": "", "source": "bad.yaml", "severity": "error"}],
@@ -225,8 +240,9 @@ def test_reading_that_gives_another_diagnostic_fails_with_its_output(
         "diagnostics": [{"code": "PGV002", "pointer": "", "source": "bad.yaml"}],
     }
     write_case(spec, reading_case("validation-reading-other", TWO_DOCUMENTS, expect))
+    write_valid_alone(spec)
     entries, data = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-reading-other": "fail"}
+    assert outcomes(entries) == {"validation-reading-other": "fail", VALID_ALONE: "skip"}
     assert at(data, "cases", 0, "actual", "diagnostics", 0, "code") == "PGV001"
     assert "not reported: PGV002" in str(at(data, "cases", 0, "message"))
 
@@ -268,8 +284,9 @@ def test_a_file_given_as_bytes_is_read(spec: Path, tmp_path: Path) -> None:
         "files": {"bad.yaml": {"type": "bytes", "base64": "YTogMQotLS0KYjogMgo="}},
     }
     write_case(spec, data)
+    write_valid_alone(spec)
     entries, _ = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-reading-bytes": "pass"}
+    assert outcomes(entries) == {"validation-reading-bytes": "pass", VALID_ALONE: "skip"}
 
 
 @pytest.mark.parametrize(
@@ -284,13 +301,18 @@ def test_a_malformed_case_file_is_an_error_entry(
     spec: Path, tmp_path: Path, text: str, cause: str
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_valid_alone(spec)
     path = spec / "conformance" / "cases" / "validation" / "validation-broken.yaml"
     path.write_text(text, encoding="utf-8")
     entries, data = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-broken": "error", "validation-reading-two": "pass"}
+    assert outcomes(entries) == {
+        "validation-broken": "error",
+        "validation-reading-two": "pass",
+        VALID_ALONE: "skip",
+    }
     broken = next(e for e in entries if e.id == "validation-broken")
     assert cause in str(broken.detail["message"])
-    assert data["totals"] == {"cases": 2, "pass": 1, "fail": 0, "skip": 0, "error": 1}
+    assert data["totals"] == {"cases": 3, "pass": 1, "fail": 0, "skip": 1, "error": 1}
 
 
 def test_an_unknown_format_version_is_an_error(spec: Path, tmp_path: Path) -> None:
@@ -412,7 +434,11 @@ def test_diagnostics_are_checked_against_the_schema_of_the_release(
     spec: Path, tmp_path: Path
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
-    assert outcomes(run(spec, tmp_path)[0]) == {"validation-reading-two": "pass"}
+    write_valid_alone(spec)
+    assert outcomes(run(spec, tmp_path)[0]) == {
+        "validation-reading-two": "pass",
+        VALID_ALONE: "skip",
+    }
     # A release whose diagnostic schema requires a span, which reading does not give.
     path = spec / "schemas" / "common" / "diagnostic.schema.json"
     schema = runner.as_object(runner.read_json_file(path), "")
@@ -568,11 +594,12 @@ def test_the_pinned_version_is_read(tmp_path: Path) -> None:
 
 def test_the_command_line(spec: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_valid_alone(spec)
     output = tmp_path / "result.json"
     assert runner.main([str(spec), str(output), "--spec-version", "0.2.0"]) == 0
     out = capsys.readouterr().out
     assert f"self-tests: {len(selftests())} pass with the stub engine" in out
-    assert "1 cases (validation 1, expression 0, decide 0): pass 1, fail 0, skip 0, error 0" in out
+    assert "2 cases (validation 2, expression 0, decide 0): pass 1, fail 0, skip 1, error 0" in out
     shutil.rmtree(spec / "conformance" / "cases")
     assert runner.main([str(spec), str(output), "--spec-version", "0.2.0"]) == 1
     assert "conformance-runner: there is no directory" in capsys.readouterr().out
@@ -1094,8 +1121,9 @@ def test_a_case_is_validated_with_its_exact_numbers(
     data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
     data["formatVersion"] = version
     write_case(spec, data)
+    write_valid_alone(spec)
     entries, _ = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-reading-two": outcome}
+    assert outcomes(entries) == {"validation-reading-two": outcome, VALID_ALONE: "skip"}
     if outcome == "error":
         assert "the case format rejects the case" in str(entries[0].detail["message"])
 
@@ -1124,3 +1152,113 @@ def test_numbers_are_compared_with_their_exact_values() -> None:
     one = schemas.schema_validator({"const": 1})
     assert not schemas.schema_errors(one, Decimal("1E0"))
     assert schemas.schema_errors(one, Decimal("1.00000000000000001"))
+
+
+# --- the embedded manifests of a reading case ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("manifests", "reason"),
+    [
+        ({"environments/bench.yaml": ENVIRONMENT}, None),
+        ({"environments/elsewhere.yaml": ENVIRONMENT}, None),
+        (
+            {"environments/bench.yaml": None},
+            "the manifest environments/bench.yaml is not one that a valid case of the release"
+            " gives on its own",
+        ),
+        (
+            {"environments/bench.yaml": {**ENVIRONMENT, "metadata": {"name": "cold-room"}}},
+            "the manifest environments/bench.yaml is not one that a valid case",
+        ),
+        (
+            {"environments/bench.yaml": ENVIRONMENT, "environments/cold.yaml": ENVIRONMENT},
+            "the case embeds 2 manifests, and reading alone decides only a case that embeds one",
+        ),
+        (
+            {
+                "environments/bench.yaml": ENVIRONMENT,
+                "environments/cold.yaml": {**ENVIRONMENT, "metadata": {"name": "cold"}},
+            },
+            "the case embeds 2 manifests",
+        ),
+        ({}, "the case embeds 0 manifests"),
+    ],
+)
+def test_a_reading_case_passes_only_with_a_manifest_known_to_be_valid(
+    spec: Path, tmp_path: Path, manifests: JsonObject, reason: str | None
+) -> None:
+    data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["given"] = {"manifests": manifests, "files": {"bad.yaml": TWO_DOCUMENTS}}
+    write_case(spec, data)
+    write_valid_alone(spec)
+    entries, _ = run(spec, tmp_path)
+    entry = entries[0]
+    assert entry.id == "validation-reading-two"
+    if reason is None:
+        assert entry.outcome == "pass"
+    else:
+        assert entry.outcome == "skip"
+        assert reason in str(entry.detail["reason"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {
+            "given": {
+                "manifests": {"environments/bench.yaml": ENVIRONMENT},
+                "now": "2026-01-01T00:00:00Z",
+            }
+        },
+        {
+            "given": {
+                "manifests": {"environments/bench.yaml": ENVIRONMENT},
+                "files": {"x.yaml": "a: 1\n"},
+            }
+        },
+        {"given": {"manifests": {"a.yaml": ENVIRONMENT, "b.yaml": {"other": True}}}},
+        {"expect": {"outcome": "valid", "additionalDiagnostics": "allowed"}},
+        {
+            "expect": {
+                "outcome": "valid",
+                "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "warning"}],
+            }
+        },
+        {
+            "expect": {
+                "outcome": "invalid",
+                "diagnostics": [{"code": "PGZ001", "pointer": "", "severity": "error"}],
+            }
+        },
+    ],
+)
+def test_only_a_case_that_gives_one_manifest_alone_and_expects_no_diagnostic_vouches(
+    spec: Path, tmp_path: Path, change: JsonObject
+) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    voucher = case(
+        VALID_ALONE, {"manifests": {"environments/bench.yaml": ENVIRONMENT}}, {"outcome": "valid"}
+    )
+    voucher.update(change)
+    write_case(spec, voucher)
+    entries, _ = run(spec, tmp_path)
+    assert (entries[0].id, entries[0].outcome) == ("validation-reading-two", "skip")
+    write_case(
+        spec,
+        case(
+            VALID_ALONE,
+            {"manifests": {"environments/bench.yaml": ENVIRONMENT}},
+            {"outcome": "valid", "diagnostics": [], "additionalDiagnostics": "forbidden"},
+        ),
+    )
+    entries, _ = run(spec, tmp_path)
+    assert (entries[0].id, entries[0].outcome) == ("validation-reading-two", "pass")
+
+
+def test_an_unreadable_case_vouches_for_nothing(spec: Path, tmp_path: Path) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    path = spec / "conformance" / "cases" / "validation" / f"{VALID_ALONE}.yaml"
+    path.write_text("formatVersion: [", encoding="utf-8")
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-two": "skip", VALID_ALONE: "error"}
