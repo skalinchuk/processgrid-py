@@ -409,6 +409,56 @@ def test_the_line_breaks_of_yaml_1_1_are_ordinary_characters(pure: bool) -> None
     assert value_of("k: \x85\x85\n", pure=pure) == {"k": "\x85\x85"}
 
 
+# Escapes of the first private-use characters, which the reader would otherwise take as stand-ins
+# for the line breaks of YAML 1.1, each spelt in a form a double-quoted scalar accepts.
+PRIVATE_ESCAPES = "\\ue000\\uE001\\U0000e002"
+PRIVATE_DECODED = "\ue000\ue001\ue002"
+BREAKS = "\x85\u2028\u2029"
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        (
+            f'["{BREAKS}", "{PRIVATE_ESCAPES}"]',
+            [BREAKS, PRIVATE_DECODED],
+        ),
+        (
+            f'"{PRIVATE_ESCAPES}{BREAKS}": "{BREAKS}{PRIVATE_ESCAPES}"',
+            {PRIVATE_DECODED + BREAKS: BREAKS + PRIVATE_DECODED},
+        ),
+        (
+            f"'{PRIVATE_ESCAPES}{BREAKS}': '{BREAKS}{PRIVATE_ESCAPES}'",
+            {PRIVATE_ESCAPES + BREAKS: BREAKS + PRIVATE_ESCAPES},
+        ),
+        (
+            f"{PRIVATE_ESCAPES}{BREAKS}: {BREAKS}{PRIVATE_ESCAPES}\n",
+            {PRIVATE_ESCAPES + BREAKS: BREAKS + PRIVATE_ESCAPES},
+        ),
+        (
+            f'k: |\n  {PRIVATE_ESCAPES}{BREAKS}\nl: >-\n  {BREAKS}\nm: "{PRIVATE_ESCAPES}"\n',
+            {"k": PRIVATE_ESCAPES + BREAKS + "\n", "l": BREAKS, "m": PRIVATE_DECODED},
+        ),
+        (
+            f'? |\n  {BREAKS}\n: "{PRIVATE_ESCAPES}"\n',
+            {BREAKS + "\n": PRIVATE_DECODED},
+        ),
+    ],
+    ids=["flow-sequence", "double-quoted", "single-quoted", "plain", "block", "block-key"],
+)
+def test_an_escaped_private_use_character_is_not_taken_for_a_line_break(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+def test_a_literal_private_use_character_beside_a_line_break_stays_itself(pure: bool) -> None:
+    text = f'"\ue000{BREAKS}\\ue001": "\\U0000E002{BREAKS}\ue003"'
+    assert value_of(text, pure=pure) == {"\ue000" + BREAKS + "\ue001": "\ue002" + BREAKS + "\ue003"}
+
+
 @both_parsers
 def test_strings_beyond_ascii(pure: bool) -> None:
     assert value_of('a: "\\u00e9\\U0001F600"\nb: ünï 😀\n', pure=pure) == {

@@ -539,17 +539,24 @@ def _refusal(events: list[Event]) -> str | None:
 
 _YAML_1_1_BREAKS = "\x85\u2028\u2029"
 _PRIVATE_USE = range(0xE000, 0xF900)  # pragma: no mutate - any private-use characters serve
+# Every escape of a double-quoted scalar that can write a character of _PRIVATE_USE; "\x" writes
+# none, and a pair of surrogate escapes writes a character beyond the basic plane.
+_WIDE_ESCAPE = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
 
 
 def _hide_breaks(text: str) -> tuple[str, dict[int, str]]:
-    """Return ``text`` with stand-ins for the line breaks of YAML 1.1, and how to restore them.
+    r"""Return ``text`` with stand-ins for the line breaks of YAML 1.1, and how to restore them.
 
     YAML 1.2 reads U+0085, U+2028 and U+2029 as ordinary characters; both parsers read them as
-    line breaks, as YAML 1.1 does. Each is replaced by a private-use character that ``text`` does
-    not hold, which both parsers read as an ordinary character, and restored in every scalar.
+    line breaks, as YAML 1.1 does. Each is replaced by a private-use character, which both parsers
+    read as an ordinary character, and restored in every scalar. A stand-in is a character that
+    nothing in ``text`` can write: ``text`` does not hold it, and no escape in it names it (read
+    as if every ``\u`` were an escape, which only leaves out more characters), so that every
+    stand-in in a scalar comes from a line break and is restored to it.
     """
-    # Any private-use character absent from the text serves: where the search starts is free.
-    free = (chr(code) for code in _PRIVATE_USE if chr(code) not in text)
+    named = {int(match.group(1) or match.group(2), 16) for match in _WIDE_ESCAPE.finditer(text)}
+    # Any private-use character that nothing writes serves: where the search starts is free.
+    free = (chr(code) for code in _PRIVATE_USE if code not in named and chr(code) not in text)
     stand_ins = {character: next(free) for character in _YAML_1_1_BREAKS if character in text}
     restore = {ord(stand_in): character for character, stand_in in stand_ins.items()}
     hide = {ord(character): stand_in for character, stand_in in stand_ins.items()}
