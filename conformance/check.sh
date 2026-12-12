@@ -127,7 +127,7 @@ obtain() {
 # and its single top-level directory processgrid-spec-<version>/. Sets `from` (where it came from)
 # and `got` (its digest).
 verified_archive() {
-  local archive=$work/spec.tar.gz url want version root tops
+  local archive=$work/spec.tar.gz url want version root members unsafe tops
   version=$(pin version)
   url=$(pin url)
   want=$(pin sha256)
@@ -137,10 +137,16 @@ verified_archive() {
   if [[ $got != "$want" ]]; then
     die "conformance: FAIL (digest mismatch for $from: pinned $want, fetched $got)"
   fi
+  members=$(tar -tzf "$archive") || die "conformance: FAIL (cannot list $from)"
+  # A member that is absolute or has a ".." component would be unpacked outside the directory; it
+  # fails before anything is unpacked.
+  unsafe=$(grep -m 1 -E '^/|(^|/)\.\.(/|$)' <<<"$members") || true
+  if [[ -n $unsafe ]]; then
+    die "conformance: FAIL (unsafe member $unsafe in $from: absolute or with a '..' component)"
+  fi
   # A release archive holds exactly one top-level directory, processgrid-spec-<version>/; its name
   # is the only place the archive states its version, so it must be the pinned one.
-  tops=$(tar -tzf "$archive" | sed -e 's#^\./##' -e 's#/.*##' | grep -v '^$' | sort -u) ||
-    die "conformance: FAIL (cannot list $from)"
+  tops=$(sed -e 's#^\./##' -e 's#/.*##' <<<"$members" | grep -v '^$' | sort -u) || true
   if [[ $tops != "$root" ]]; then
     die "conformance: FAIL (the archive is not the pinned version $version: expected the single top-level directory $root/, found: $(tr '\n' ' ' <<<"$tops"))"
   fi

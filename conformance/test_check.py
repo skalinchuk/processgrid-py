@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import io
 import json
 import os
 import shutil
@@ -125,8 +126,13 @@ def release_archive(
     *,
     result_schema: bool = True,
     stray: str | None = None,
+    member: str | None = None,
 ) -> Path:
-    """Write a specification archive laid out as a release."""
+    """Write a specification archive laid out as a release.
+
+    ``member`` is the name of one more file, written as given: ``tarfile`` would
+    strip a leading ``/`` from a name it takes from a path.
+    """
     spec = root / "spec-src" / top
     case = spec / "conformance" / "cases" / "flow" / "empty-flow.yaml"
     case.parent.mkdir(parents=True)
@@ -140,6 +146,10 @@ def release_archive(
             extra = root / "spec-src" / stray
             extra.write_text("stray\n", encoding="utf-8")
             tar.add(extra, arcname=stray)
+        if member is not None:
+            info = tarfile.TarInfo(member)
+            info.size = len(b"unsafe\n")
+            tar.addfile(info, io.BytesIO(b"unsafe\n"))
     return archive
 
 
@@ -202,6 +212,40 @@ class Fetch(Repository):
         status, out = self.fetch()
         self.assertEqual(status, 1, out)
         self.assertIn("not the pinned version 0.1.0", out)
+
+    def test_an_absolute_member_fails_before_anything_is_unpacked(self) -> None:
+        for member in ("/processgrid-spec-0.1.0/evil", "/evil"):
+            archive = release_archive(self.root, member=member)
+            pin_archive(self.root, archive, "0.1.0")
+            status, out = self.fetch()
+            self.assertEqual(status, 1, out)
+            self.assertIn(f"unsafe member {member} in", out)
+            self.assertNotIn("fetch: OK", out)
+            self.assertFalse((self.root / "spec").exists())
+            shutil.rmtree(self.root / "spec-src")
+
+    def test_a_member_with_a_parent_component_fails(self) -> None:
+        for member in (
+            "processgrid-spec-0.1.0/../evil",
+            "processgrid-spec-0.1.0/conformance/../../evil",
+            "../evil",
+            "processgrid-spec-0.1.0/..",
+        ):
+            archive = release_archive(self.root, member=member)
+            pin_archive(self.root, archive, "0.1.0")
+            status, out = self.fetch()
+            self.assertEqual(status, 1, out)
+            self.assertIn(f"unsafe member {member} in", out)
+            self.assertFalse((self.root / "spec").exists())
+            self.assertFalse((self.root / "evil").exists())
+            shutil.rmtree(self.root / "spec-src")
+
+    def test_a_name_that_only_contains_two_dots_is_safe(self) -> None:
+        archive = release_archive(self.root, member="processgrid-spec-0.1.0/a..b")
+        pin_archive(self.root, archive, "0.1.0")
+        status, out = self.fetch()
+        self.assertEqual(status, 0, out)
+        self.assertTrue((self.root / "spec" / "a..b").is_file())
 
     def test_an_archive_without_the_result_schema_fails(self) -> None:
         pin_archive(self.root, release_archive(self.root, result_schema=False), "0.1.0")
