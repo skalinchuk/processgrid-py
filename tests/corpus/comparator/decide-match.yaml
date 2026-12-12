@@ -1,0 +1,292 @@
+# Whether one emitted command matches one expected command: `exact` equality or `subset` containment.
+entries:
+  - id: decide-match-exact-numbers-compared-mathematically
+    type: decide
+    expected:
+      commands:
+        - type: corpus.retry-step
+          step: first
+          attempt: 2
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.retry-step
+          step: first
+          attempt: 2.0
+    verdict: pass
+    section: "`decide`"
+    reason: With `exact` the two objects must be equal as JSON data, and 2 and 2.0 are equal numbers.
+
+  - id: decide-match-exact-member-order-ignored
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+          input:
+            a: 1
+            b: 2
+      order: ordered
+      match: exact
+    actual:
+      commands:
+        - input:
+            b: 2
+            a: 1
+          step: first
+          type: corpus.start-step
+    verdict: pass
+    section: "`decide`"
+    reason: With `exact` the two objects must be equal, and equality of objects ignores the order of members.
+
+  - id: decide-match-exact-extra-member
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+          attempt: 1
+    verdict: fail
+    section: "`decide`"
+    reason: "`exact` is the default and requires equal objects, and the emitted command has a member the expected one does not."
+
+  - id: decide-match-exact-null-member-not-absent-member
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+          input: null
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+    verdict: fail
+    section: "`decide`"
+    reason: A member whose value is null is a member, so an object without it does not have the same member names.
+
+  - id: decide-match-subset-extra-member
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+          attempt: 1
+    verdict: pass
+    section: "`decide`"
+    reason: With `subset` the emitted command may have members the case does not mention.
+
+  - id: decide-match-subset-extra-member-deep
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          input:
+            order:
+              id: 7
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+          input:
+            order:
+              id: 7
+              lines: 3
+            customer: c-1
+    verdict: pass
+    section: "`decide`"
+    reason: Containment applies at any depth, so extra members inside nested objects are allowed.
+
+  - id: decide-match-subset-missing-member
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+    verdict: fail
+    section: "`decide`"
+    reason: Every member of the expected object must be present in the emitted one, and `step` is missing.
+
+  - id: decide-match-subset-null-member-not-absent-member
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          input: null
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+    verdict: fail
+    section: "`decide`"
+    reason: The expected object has a member `input`, and the emitted object has no member of that name, whatever its expected value.
+
+  - id: decide-match-subset-emitted-null-member-unmentioned
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          input: null
+    verdict: pass
+    section: "`decide`"
+    reason: A member the case does not mention may be present in the emitted command, whatever its value.
+
+  - id: decide-match-subset-type-differs
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.skip-step
+    verdict: fail
+    section: "`decide`"
+    reason: The `type` is a member like any other, and two different strings are not equal.
+
+  - id: decide-match-subset-scalars-equal-as-json
+    type: decide
+    expected:
+      commands:
+        - type: corpus.retry-step
+          attempt: 2
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.retry-step
+          attempt: 2.0
+          step: first
+    verdict: pass
+    section: "`decide`"
+    reason: Values that are neither objects nor arrays contain each other when they are equal, and 2 and 2.0 are equal numbers.
+
+  - id: decide-match-subset-array-shorter
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-steps
+          steps: [first, second]
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-steps
+          steps: [first]
+    verdict: fail
+    section: "`decide`"
+    reason: An array contains another only if both have the same length, so the emitted command may never have fewer items.
+
+  - id: decide-match-subset-array-longer
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-steps
+          steps: [first]
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-steps
+          steps: [first, second]
+    verdict: fail
+    section: "`decide`"
+    reason: An array contains another only if both have the same length, so extra items are not admitted as extra members are.
+
+  - id: decide-match-subset-array-items-by-position
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-steps
+          steps: [first, second]
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-steps
+          steps: [second, first]
+    verdict: fail
+    section: "`decide`"
+    reason: Each emitted item must contain the expected item at the same position, and the items are in another order.
+
+  - id: decide-match-subset-array-items-contain
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-steps
+          steps:
+            - name: first
+            - name: second
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-steps
+          steps:
+            - name: first
+              attempt: 1
+            - name: second
+              attempt: 1
+    verdict: pass
+    section: "`decide`"
+    reason: Each emitted item contains the expected item at the same position, and objects inside arrays may have extra members.
+
+  - id: decide-match-subset-object-expected-scalar-emitted
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          input:
+            id: 7
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          input: 7
+    verdict: fail
+    section: "`decide`"
+    reason: An object is contained only in an object, and the emitted value is a number.
+
+  - id: decide-match-subset-empty-object-contained-in-any-object
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          input: {}
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          input:
+            id: 7
+    verdict: pass
+    section: "`decide`"
+    reason: An expected empty object has no member to check, so any emitted object contains it.

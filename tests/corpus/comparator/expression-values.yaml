@@ -1,0 +1,278 @@
+# The value of an expression: equality of JSON data.
+entries:
+  - id: expression-value-integer-equal
+    type: expression
+    expected:
+      outcome: value
+      value: 3
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: 3
+      type:
+        type: integer
+    verdict: pass
+    section: "`expression`"
+    reason: Type checking assigns the expected type and evaluation yields the expected value.
+
+  - id: expression-value-integer-equals-decimal-form
+    type: expression
+    expected:
+      outcome: value
+      value: 1
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: 1.0
+      type:
+        type: integer
+    verdict: pass
+    section: Comparing JSON values
+    reason: Numbers are equal when they are mathematically equal, so 1 and 1.0 are equal.
+
+  - id: expression-value-integer-equals-exponent-form
+    type: expression
+    expected:
+      outcome: value
+      value: 100
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: 1.0e+2
+      type:
+        type: integer
+    verdict: pass
+    section: Comparing JSON values
+    reason: 1.0e+2 is mathematically 100, so the two numbers are equal.
+
+  - id: expression-value-large-integer-equals-exponent-form
+    type: expression
+    expected:
+      outcome: value
+      value: 10000000000000000000000
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: 1.0e+22
+      type:
+        type: integer
+    verdict: pass
+    section: Comparing JSON values
+    reason: 1.0e+22 is mathematically the integer 10000000000000000000000, so the two numbers are equal.
+
+  - id: expression-value-negative-zero-equals-zero
+    type: expression
+    expected:
+      outcome: value
+      value: 0
+      type:
+        type: number
+    actual:
+      outcome: value
+      value: -0.0
+      type:
+        type: number
+    verdict: pass
+    section: Comparing JSON values
+    reason: Negative zero and zero are mathematically the same number, so they are equal.
+
+  - id: expression-value-decimal-not-equal-to-nearby-decimal
+    type: expression
+    expected:
+      outcome: value
+      value: 0.3
+      type:
+        type: number
+    actual:
+      outcome: value
+      value: 0.30000000000000004
+      type:
+        type: number
+    verdict: fail
+    section: Comparing JSON values
+    reason: 0.30000000000000004 and 0.3 are not mathematically equal, however close they are.
+
+  - id: expression-value-integer-not-equal-to-next
+    type: expression
+    expected:
+      outcome: value
+      value: 9007199254740993
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: 9007199254740992
+      type:
+        type: integer
+    verdict: fail
+    section: Comparing JSON values
+    reason: The two integers differ by one, so they are not mathematically equal even where a double cannot tell them apart.
+
+  - id: expression-value-string-not-equal-to-number
+    type: expression
+    expected:
+      outcome: value
+      value: 1
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: "1"
+      type:
+        type: integer
+    verdict: fail
+    section: Comparing JSON values
+    reason: A string is never equal to a number, whatever its text.
+
+  - id: expression-value-null-not-equal-to-false
+    type: expression
+    expected:
+      outcome: value
+      value: null
+      type:
+        type: "null"
+    actual:
+      outcome: value
+      value: false
+      type:
+        type: "null"
+    verdict: fail
+    section: Comparing JSON values
+    reason: null is equal only to null, and false is a boolean.
+
+  - id: expression-value-null-equal
+    type: expression
+    expected:
+      outcome: value
+      value: null
+      type:
+        type: "null"
+    actual:
+      outcome: value
+      value: null
+      type:
+        type: "null"
+    verdict: pass
+    section: "`expression`"
+    reason: The value null is a JSON value like any other, and the engine yields it with the expected type.
+
+  - id: expression-value-string-differs-in-case
+    type: expression
+    expected:
+      outcome: value
+      value: Ready
+      type:
+        type: string
+    actual:
+      outcome: value
+      value: ready
+      type:
+        type: string
+    verdict: fail
+    section: Comparing JSON values
+    reason: Strings are equal only when they are identical, and these differ in case.
+
+  - id: expression-value-object-member-order-ignored
+    type: expression
+    expected:
+      outcome: value
+      value:
+        name: a
+        count: 2
+      type:
+        type: object
+    actual:
+      outcome: value
+      value:
+        count: 2
+        name: a
+      type:
+        type: object
+    verdict: pass
+    section: Comparing JSON values
+    reason: Objects are equal when they have the same members with equal values, whatever the order of the members.
+
+  - id: expression-value-object-extra-member
+    type: expression
+    expected:
+      outcome: value
+      value:
+        name: a
+      type:
+        type: object
+    actual:
+      outcome: value
+      value:
+        name: a
+        count: 2
+      type:
+        type: object
+    verdict: fail
+    section: Comparing JSON values
+    reason: Objects are equal only with the same member names, and the yielded object has one more.
+
+  - id: expression-value-array-order-matters
+    type: expression
+    expected:
+      outcome: value
+      value: [1, 2, 3]
+      type:
+        type: array
+        items:
+          type: integer
+    actual:
+      outcome: value
+      value: [3, 2, 1]
+      type:
+        type: array
+        items:
+          type: integer
+    verdict: fail
+    section: Comparing JSON values
+    reason: Arrays are equal only with equal items at each position, and the order differs.
+
+  - id: expression-value-array-length-differs
+    type: expression
+    expected:
+      outcome: value
+      value: [1, 2]
+      type:
+        type: array
+        items:
+          type: integer
+    actual:
+      outcome: value
+      value: [1, 2, 2]
+      type:
+        type: array
+        items:
+          type: integer
+    verdict: fail
+    section: Comparing JSON values
+    reason: Arrays are equal only when they have the same length.
+
+  - id: expression-value-nested-numbers-compared-mathematically
+    type: expression
+    expected:
+      outcome: value
+      value:
+        rows:
+          - id: 1
+            scores: [2, 0.5]
+      type:
+        type: object
+    actual:
+      outcome: value
+      value:
+        rows:
+          - scores: [2.0, 0.50]
+            id: 1.0
+      type:
+        type: object
+    verdict: pass
+    section: Comparing JSON values
+    reason: Equality applies at every depth, so the numbers in nested arrays and objects compare mathematically and member order is ignored.

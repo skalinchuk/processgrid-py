@@ -1,0 +1,139 @@
+# The outcome rule of a validation case: valid means no error is reported, invalid means at least one is.
+entries:
+  - id: validation-outcome-valid-nothing-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+    actual:
+      outcome: valid
+      diagnostics: []
+    verdict: pass
+    section: "`validation`"
+    reason: The case expects validity and no diagnostic, and the engine reports none.
+
+  - id: validation-outcome-valid-error-reported-with-allowed
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: With the outcome valid the engine must report no error, and `allowed` lifts only the rule against other diagnostics, not the outcome rule.
+
+  - id: validation-outcome-invalid-only-warning-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ010
+          pointer: /spec/a
+      additionalDiagnostics: allowed
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ010
+          pointer: /spec/a
+          source: processes/main.yaml
+          severity: warning
+          message: Synthetic warning.
+    verdict: fail
+    section: "`validation`"
+    reason: The expected diagnostic is matched by the warning, but with the outcome invalid the engine must report at least one error and it reports none.
+
+  - id: validation-outcome-valid-warning-expected-without-severity
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+          source: processes/main.yaml
+          severity: warning
+          message: Synthetic warning.
+    verdict: pass
+    section: Expectations that cannot be met
+    reason: With the outcome valid an expected diagnostic without a severity can be matched by a warning, and here it is.
+
+  - id: validation-outcome-valid-info-only-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ030
+          pointer: /metadata
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+    verdict: pass
+    section: "`validation`"
+    reason: Diagnostics of severity info are never a reason for a case to fail, even with additional diagnostics forbidden by default.
+
+  - id: validation-outcome-valid-expected-warning-not-reported
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+          severity: warning
+    actual:
+      outcome: valid
+      diagnostics: []
+    verdict: fail
+    section: "`validation`"
+    reason: A diagnostic the case lists must be reported even when the outcome is valid, and the engine reports nothing.
+
+  - id: validation-outcome-invalid-error-matched-without-stated-severity
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected diagnostic states no severity, so the reported error matches it by code, pointer and source, and the outcome rule holds.

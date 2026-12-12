@@ -1,0 +1,330 @@
+# Matching a reported diagnostic with an expected one: code, pointer, source and severity.
+entries:
+  - id: validation-match-two-diagnostics-in-another-order
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/0
+          source: processes/a.yaml
+          severity: error
+        - code: PGZ002
+          pointer: /metadata/name
+          source: processes/b.yaml
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ002
+          pointer: /metadata/name
+          source: processes/b.yaml
+          severity: error
+          message: Second synthetic error.
+        - code: PGZ001
+          pointer: /spec/steps/0
+          source: processes/a.yaml
+          severity: error
+          message: First synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected diagnostics are matched in any order, and each is reported.
+
+  - id: validation-match-one-of-two-expected-missing
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/0
+          source: processes/a.yaml
+        - code: PGZ002
+          pointer: /metadata/name
+          source: processes/b.yaml
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/0
+          source: processes/a.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: Every expected diagnostic must be reported, and the one about processes/b.yaml is not.
+
+  - id: validation-match-pointer-differs
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/0
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/1
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: The reported pointer is not the expected one, so the expected diagnostic is unmatched and the reported error is an unlisted one.
+
+  - id: validation-match-pointer-empty-is-not-slash
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: ""
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: Pointers are compared as strings, and the empty string is not the string "/".
+
+  - id: validation-match-pointer-compared-as-string-not-index
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/1
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec/steps/01
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: Pointers are compared as strings, so "/spec/steps/01" does not match "/spec/steps/1" even though both could name the same index.
+
+  - id: validation-match-code-differs
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ002
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: The reported code is not the expected one, so the expected diagnostic is not reported.
+
+  - id: validation-match-code-compared-as-string-case-sensitive
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: pgz001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: Codes are compared as strings, and "pgz001" is not the string "PGZ001".
+
+  - id: validation-match-source-is-the-other-manifest
+    type: validation
+    given:
+      manifests:
+        processes/a.yaml: {}
+        processes/b.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/a.yaml
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/b.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: A match needs the same source, and the diagnostic is reported about the other manifest.
+
+  - id: validation-match-source-left-out-of-the-expectation
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: With exactly one manifest the expected source may be left out, and it then names that manifest, which is the one reported.
+
+  - id: validation-match-source-left-out-of-both
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+          message: Synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: A reported diagnostic without a source is taken to be about the only manifest of the case, which is also what the expectation without a source means.
+
+  - id: validation-match-source-left-out-of-the-report
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+          message: Synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: A reported diagnostic without a source is taken to be about the only manifest of the case, the source the expectation names.
+
+  - id: validation-match-stated-severity-differs
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+          severity: warning
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+    verdict: fail
+    section: "`validation`"
+    reason: The case states the severity warning, so a diagnostic reported as info does not match it and the expected warning is missing.
+
+  - id: validation-match-unstated-severity-matched-by-advice
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+    actual:
+      outcome: valid
+      diagnostics:
+        - code: PGZ020
+          pointer: /spec/b
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+    verdict: pass
+    section: Expectations that cannot be met
+    reason: With the outcome valid an expected diagnostic without a severity can be matched by a warning or by advice, and here it is matched by advice.
+
+  - id: validation-match-message-actual-fix-not-compared
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Any wording at all.
+          actual: 42
+          fix: Any suggestion at all.
+    verdict: pass
+    section: "`validation`"
+    reason: The message, actual and fix of a diagnostic are never compared.

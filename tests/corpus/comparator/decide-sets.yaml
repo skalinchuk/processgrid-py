@@ -1,0 +1,111 @@
+# The commands of a decide case form a complete set: the engine emits exactly as many as the case expects.
+entries:
+  - id: decide-set-both-empty
+    type: decide
+    expected:
+      commands: []
+      order: unordered
+    actual:
+      commands: []
+    verdict: pass
+    section: "`decide`"
+    reason: The case expects no command and the engine emits none.
+
+  - id: decide-set-none-expected-one-emitted
+    type: decide
+    expected:
+      commands: []
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+    verdict: fail
+    section: "`decide`"
+    reason: The engine must emit exactly as many commands as the case expects, and it emits one where none is expected.
+
+  - id: decide-set-one-more-emitted
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: second
+    verdict: fail
+    section: "`decide`"
+    reason: The engine emits one command more than the case expects.
+
+  - id: decide-set-one-fewer-emitted
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: second
+      order: unordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+    verdict: fail
+    section: "`decide`"
+    reason: The engine emits one command fewer than the case expects.
+
+  - id: decide-set-subset-extra-command-emitted
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+      order: unordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.finish-run
+    verdict: fail
+    section: "`decide`"
+    reason: The rule on the number of commands holds for both values of `match`, so `subset` does not admit an extra command.
+
+  - id: decide-set-duplicate-emitted-counts-twice
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+      order: unordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: first
+    verdict: fail
+    section: "`decide`"
+    reason: Commands correspond one to one, so the same command emitted twice is two commands where one is expected.
+
+  - id: decide-set-duplicate-expected-emitted-once-each
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: first
+      order: unordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: first
+    verdict: pass
+    section: "`decide`"
+    reason: Two equal expected commands are paired one to one with two equal emitted commands.

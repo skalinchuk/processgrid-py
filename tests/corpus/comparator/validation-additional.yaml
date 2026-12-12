@@ -1,0 +1,218 @@
+# Diagnostics the case does not list: forbidden by default, allowed on request, info always ignored.
+entries:
+  - id: validation-additional-unlisted-error-forbidden-by-default
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ002
+          pointer: /spec/steps
+          source: processes/main.yaml
+          severity: error
+          message: Spurious synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: Without `additionalDiagnostics` the default is forbidden, and the second error is matched by no expected diagnostic.
+
+  - id: validation-additional-unlisted-warning-forbidden
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+      additionalDiagnostics: forbidden
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ020
+          pointer: /spec/b
+          source: processes/main.yaml
+          severity: warning
+          message: Spurious synthetic warning.
+    verdict: fail
+    section: "`validation`"
+    reason: With `forbidden` every reported warning must be matched too, and this one is not.
+
+  - id: validation-additional-unlisted-info-forbidden
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+      additionalDiagnostics: forbidden
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ030
+          pointer: /metadata
+          source: processes/main.yaml
+          severity: info
+          message: Synthetic advice.
+    verdict: pass
+    section: "`validation`"
+    reason: The rule against other diagnostics covers errors and warnings only, and a diagnostic of severity info is never a reason to fail.
+
+  - id: validation-additional-unlisted-error-allowed
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ002
+          pointer: /spec/steps
+          source: processes/main.yaml
+          severity: error
+          message: Consequential synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: With `allowed` the rule against other diagnostics does not apply, and the expected diagnostic is reported.
+
+  - id: validation-additional-allowed-still-requires-expected
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+      additionalDiagnostics: allowed
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ002
+          pointer: /spec/steps
+          source: processes/main.yaml
+          severity: error
+          message: Some other synthetic error.
+    verdict: fail
+    section: "`validation`"
+    reason: "`allowed` lifts only the rule against other diagnostics; every expected diagnostic must still be reported."
+
+  - id: validation-additional-duplicate-report-counts-once
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: pass
+    section: "`validation`"
+    reason: The reported diagnostics are compared as a set, so a diagnostic reported twice counts once and is matched.
+
+  - id: validation-additional-same-place-other-severity-unmatched
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          severity: error
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: warning
+          message: Synthetic warning.
+    verdict: fail
+    section: "`validation`"
+    reason: The expected diagnostic states the severity error, so the warning at the same place is not matched by it in the sense of rule 2 and is a forbidden other diagnostic.
+
+  - id: validation-additional-same-place-unstated-severity-matches-both
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+        - code: PGZ001
+          pointer: /spec
+          source: processes/main.yaml
+          severity: warning
+          message: Synthetic warning.
+    verdict: pass
+    section: "`validation`"
+    reason: The expected diagnostic states no severity, so both reported diagnostics are matched by it in the sense of rule 2 and neither is an other diagnostic.

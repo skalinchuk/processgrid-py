@@ -1,0 +1,40 @@
+# Corpus
+
+Data that tests check the engine against. It holds no code.
+
+## The comparator corpus
+
+[`comparator/`](comparator) holds counterexamples for the comparison of conformance results: pairs of an output that a conformance case expects and an output that an engine produced, each with the verdict that the comparison rules of the specification give for it. A runner compares what its engine produced with what a case expects; these entries pin down what that comparison must answer, including the answers that a plausible but wrong comparison gets wrong.
+
+### Format
+
+Each file is a YAML document with one member, `entries`, a list of entries. The files group related entries: `validation-*.yaml`, `expression-*.yaml` and `decide-*.yaml`, one file per topic. An entry has these members and no others:
+
+| Member | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | The identifier of the entry, unique in the corpus, in kebab-case, beginning with its type and a hyphen. |
+| `type` | yes | The case type: `validation`, `expression` or `decide`. |
+| `given` | for `validation` | The part of the case's `given` that the verdict depends on, in the shape of the case format. A validation entry gives `given.manifests`, because which manifest a diagnostic is about depends on the names and the number of the manifests; the content of each manifest is `{}`, since the verdict never depends on it. |
+| `expected` | yes | The `expect` of the case, written exactly in the shape the case format gives for its type. |
+| `actual` | yes | What the engine produced, in the shape of the `actual` of a failed entry of a result file: for `validation` the `outcome` and the reported `diagnostics`; for `expression` the `outcome` with the `value` and `type`, or with the `code`; for `decide` the emitted `commands`. |
+| `verdict` | yes | `pass` or `fail`: the outcome the comparison rules give for the pair. |
+| `section` | yes | The heading of the section of the specification's `conformance/README.md` whose rules decide the verdict, as written in that document. |
+| `reason` | yes | One sentence that says why the verdict follows from that section. |
+
+The diagnostic codes are codes of the area `Z`, and the command types begin with `corpus.`: they are synthetic, because the comparison never depends on what a code or a command means. The files use only the part of YAML on which YAML 1.1 and YAML 1.2 read the same data: numbers in exponent form are written with a decimal point and a signed exponent (`1.0e+2`), and the string `null` as a type name is quoted.
+
+[`tests/unit/test_comparator_corpus.py`](../unit/test_comparator_corpus.py) checks the corpus itself: that every file is readable and every entry has the members above in the right shape, that ids are unique, that every `section` is one of the headings it lists, and that the totals reach their minimums. It does not compare anything.
+
+### Provenance
+
+Every entry was written from the named section of the specification's `conformance/README.md` (version 0.2.0) alone, without reading the code of this engine. That independence is the purpose of the corpus: it is a check on the engine that the engine's code did not shape. A comparison that the specification leaves undecided has no entry; the corpus does not invent a verdict for it.
+
+### When the corpus and the engine disagree
+
+A disagreement between an entry and the engine is triaged in one of three ways:
+
+1. **An engine defect.** The engine's comparison departs from the specification. The engine is fixed; the entry stays as it is.
+2. **A specification defect.** The specification is wrong, unclear or contradictory on the point. It is reported to the specification with the entry that shows it, and the entry follows the corrected text.
+3. **A corpus error.** The entry misreads the specification. The entry is corrected, and its `reason` says what was wrong and why the new verdict is the right one.
+
+An entry is never removed or changed to make the engine pass.

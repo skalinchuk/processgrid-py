@@ -1,0 +1,128 @@
+# The order of commands: significant with `ordered`, not with `unordered`.
+entries:
+  - id: decide-order-ordered-same-order
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.finish-run
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.finish-run
+    verdict: pass
+    section: "`decide`"
+    reason: Each emitted command is equal to the expected command at the same position.
+
+  - id: decide-order-ordered-swapped
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.finish-run
+      order: ordered
+    actual:
+      commands:
+        - type: corpus.finish-run
+        - type: corpus.start-step
+          step: first
+    verdict: fail
+    section: "`decide`"
+    reason: With `ordered` the first emitted command must match the first expected command, and it does not.
+
+  - id: decide-order-unordered-swapped
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: second
+      order: unordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: second
+        - type: corpus.start-step
+          step: first
+    verdict: pass
+    section: "`decide`"
+    reason: With `unordered` a pairing of every emitted command with exactly one equal expected command exists.
+
+  - id: decide-order-unordered-no-pairing
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: second
+      order: unordered
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: third
+    verdict: fail
+    section: "`decide`"
+    reason: No pairing exists, because no emitted command matches the expected command for the second step.
+
+  - id: decide-order-unordered-pairing-needs-search
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+        - type: corpus.start-step
+          step: first
+      order: unordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.start-step
+          step: second
+    verdict: pass
+    section: "`decide`"
+    reason: The first emitted command matches both expected ones, and a pairing exists only if it takes the second, which a runner must find instead of pairing in the order the commands come.
+
+  - id: decide-order-unordered-one-emitted-fits-two-expected
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+        - type: corpus.start-step
+          step: first
+      order: unordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.start-step
+          step: first
+        - type: corpus.finish-run
+    verdict: fail
+    section: "`decide`"
+    reason: The finishing command matches no expected command, so there is no one-to-one pairing even though the first emitted command matches either expected one.
+
+  - id: decide-order-ordered-subset-swapped
+    type: decide
+    expected:
+      commands:
+        - type: corpus.start-step
+        - type: corpus.finish-run
+      order: ordered
+      match: subset
+    actual:
+      commands:
+        - type: corpus.finish-run
+          reason: done
+        - type: corpus.start-step
+          step: first
+    verdict: fail
+    section: "`decide`"
+    reason: "`subset` relaxes how two commands match, not the order, and with `ordered` the first emitted command does not contain the first expected one."

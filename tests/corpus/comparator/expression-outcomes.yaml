@@ -1,0 +1,204 @@
+# The outcome of an expression: the stage of an error, its code, absent values and types.
+entries:
+  - id: expression-outcome-value-expected-type-error-reported
+    type: expression
+    expected:
+      outcome: value
+      value: 3
+      type:
+        type: integer
+    actual:
+      outcome: type-error
+      code: PGZ101
+    verdict: fail
+    section: "`expression`"
+    reason: The case expects type checking to succeed and evaluation to yield a value, and type checking rejected the expression.
+
+  - id: expression-outcome-type-error-same-code
+    type: expression
+    expected:
+      outcome: type-error
+      code: PGZ101
+    actual:
+      outcome: type-error
+      code: PGZ101
+    verdict: pass
+    section: "`expression`"
+    reason: Type checking rejects the expression with the expected code.
+
+  - id: expression-outcome-type-error-other-code
+    type: expression
+    expected:
+      outcome: type-error
+      code: PGZ101
+    actual:
+      outcome: type-error
+      code: PGZ102
+    verdict: fail
+    section: "`expression`"
+    reason: The error is reported at the right stage but with another code than the case expects.
+
+  - id: expression-outcome-type-error-reported-at-evaluation
+    type: expression
+    expected:
+      outcome: type-error
+      code: PGZ101
+    actual:
+      outcome: evaluation-error
+      code: PGZ101
+    verdict: fail
+    section: "`expression`"
+    reason: An engine that reports the right code at the wrong stage fails the case, and this one reports a static error at evaluation.
+
+  - id: expression-outcome-evaluation-error-reported-at-type-checking
+    type: expression
+    expected:
+      outcome: evaluation-error
+      code: PGZ201
+    actual:
+      outcome: type-error
+      code: PGZ201
+    verdict: fail
+    section: "`expression`"
+    reason: An engine that reports the right code at the wrong stage fails the case, and this one rejects at type checking what must fail only at evaluation.
+
+  - id: expression-outcome-evaluation-error-same-code
+    type: expression
+    expected:
+      outcome: evaluation-error
+      code: PGZ201
+    actual:
+      outcome: evaluation-error
+      code: PGZ201
+    verdict: pass
+    section: "`expression`"
+    reason: Type checking succeeds and evaluation fails with the expected code.
+
+  - id: expression-outcome-evaluation-error-expected-value-reported
+    type: expression
+    expected:
+      outcome: evaluation-error
+      code: PGZ201
+    actual:
+      outcome: value
+      value: 0
+      type:
+        type: integer
+    verdict: fail
+    section: "`expression`"
+    reason: The case expects evaluation to fail, and it yielded a value.
+
+  - id: expression-outcome-absent-expected-and-reported
+    type: expression
+    expected:
+      outcome: absent
+      type:
+        type: string
+    actual:
+      outcome: absent
+      type:
+        type: string
+    verdict: pass
+    section: "`expression`"
+    reason: Type checking assigns the expected type and evaluation yields no value, as the outcome absent requires.
+
+  - id: expression-outcome-absent-expected-null-reported
+    type: expression
+    expected:
+      outcome: absent
+      type:
+        type: string
+    actual:
+      outcome: value
+      value: null
+      type:
+        type: string
+    verdict: fail
+    section: Absent values
+    reason: Absent is not a JSON value and in particular not null, so yielding null is not yielding no value.
+
+  - id: expression-outcome-null-expected-absent-reported
+    type: expression
+    expected:
+      outcome: value
+      value: null
+      type:
+        type: "null"
+    actual:
+      outcome: absent
+      type:
+        type: "null"
+    verdict: fail
+    section: Absent values
+    reason: The case expects the value null, and an absent value is not null.
+
+  - id: expression-outcome-type-not-equivalent
+    type: expression
+    expected:
+      outcome: value
+      value: true
+      type:
+        type: boolean
+    actual:
+      outcome: value
+      value: true
+      type:
+        type: string
+    verdict: fail
+    section: "`expression`"
+    reason: The assigned type must be equivalent to the expected one, and a string type and a boolean type admit no common value, so neither is assignable to the other.
+
+  - id: expression-outcome-empty-list-type-equal
+    type: expression
+    expected:
+      outcome: value
+      value: []
+      type:
+        type: array
+        maxItems: 0
+    actual:
+      outcome: value
+      value: []
+      type:
+        type: array
+        maxItems: 0
+    verdict: pass
+    section: The type of an empty list
+    reason: The type of the empty list literal is written as an array with at most zero items, and the engine assigns that type and yields the empty list.
+
+  - id: expression-outcome-empty-list-type-for-typed-list
+    type: expression
+    expected:
+      outcome: value
+      value: []
+      type:
+        type: array
+        items:
+          type: integer
+    actual:
+      outcome: value
+      value: []
+      type:
+        type: array
+        maxItems: 0
+    verdict: fail
+    section: The type of an empty list
+    reason: An expression whose type is a list with a known element type has that type even when its value is empty, and a list of integers is not assignable to the type that admits only the empty list.
+
+  - id: expression-outcome-empty-list-value-not-equal-to-empty-object
+    type: expression
+    expected:
+      outcome: value
+      value: []
+      type:
+        type: array
+        maxItems: 0
+    actual:
+      outcome: value
+      value: {}
+      type:
+        type: array
+        maxItems: 0
+    verdict: fail
+    section: Comparing JSON values
+    reason: An array is never equal to an object, even when both are empty.

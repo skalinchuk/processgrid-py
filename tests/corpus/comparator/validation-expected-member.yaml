@@ -1,0 +1,186 @@
+# The `expected` member of a diagnostic: compared as JSON data where the case states it, ignored where it does not.
+entries:
+  - id: validation-expected-member-equal
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          expected:
+            type: integer
+            minimum: 1
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            type: integer
+            minimum: 1
+    verdict: pass
+    section: The `expected` member of a diagnostic
+    reason: The reported diagnostic has an `expected` member equal to the stated one.
+
+  - id: validation-expected-member-equal-as-json-data
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          expected:
+            type: integer
+            minimum: 1
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            minimum: 1.0
+            type: integer
+    verdict: pass
+    section: The `expected` member of a diagnostic
+    reason: Equality is of JSON data, so the order of members does not matter and 1.0 equals 1.
+
+  - id: validation-expected-member-missing-from-the-report
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          expected:
+            type: integer
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+    verdict: fail
+    section: The `expected` member of a diagnostic
+    reason: Where the case states `expected`, a reported diagnostic without an `expected` member does not match.
+
+  - id: validation-expected-member-different-value
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          expected:
+            type: integer
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            type: number
+    verdict: fail
+    section: The `expected` member of a diagnostic
+    reason: A reported diagnostic with another `expected` member does not match the stated one.
+
+  - id: validation-expected-member-array-order-differs
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ041
+          pointer: /spec/mode
+          expected:
+            - first
+            - second
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ041
+          pointer: /spec/mode
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            - second
+            - first
+    verdict: fail
+    section: Comparing JSON values
+    reason: Arrays are equal only with equal items at each position, so the same items in another order are not equal.
+
+  - id: validation-expected-member-extra-member-in-report
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          expected:
+            type: integer
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            type: integer
+            minimum: 1
+    verdict: fail
+    section: The `expected` member of a diagnostic
+    reason: The comparison is equality, not containment, and an object with an extra member is not equal to the stated one.
+
+  - id: validation-expected-member-not-stated-is-not-compared
+    type: validation
+    given:
+      manifests:
+        processes/main.yaml: {}
+    expected:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+    actual:
+      outcome: invalid
+      diagnostics:
+        - code: PGZ040
+          pointer: /spec/limit
+          source: processes/main.yaml
+          severity: error
+          message: Synthetic error.
+          expected:
+            type: integer
+    verdict: pass
+    section: "`validation`"
+    reason: The `expected` member of a reported diagnostic is compared only where the case states it, and this case does not.
