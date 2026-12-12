@@ -130,6 +130,21 @@ class _PureParser(Reader, Scanner, Parser):
         """Skip the rest of a block scalar header: separation, a comment and the line break."""
         _block_header_end(self)
 
+    def scan_flow_scalar_non_spaces(self, double: bool, start_mark: Mark) -> list[str]:
+        """Scan text of a quoted scalar, refusing an escape beyond U+10FFFF as libyaml does."""
+        try:
+            # The stubs of PyYAML leave the method untyped; it returns the chunks of the text.
+            chunks: list[str] = Scanner.scan_flow_scalar_non_spaces(  # pyright: ignore[reportUnknownMemberType]
+                self,
+                double,
+                # The mark only gives the context of the scanner's own errors, never in a message.
+                start_mark,  # pragma: no mutate
+            )
+        except ValueError:
+            # chr() of the code of an escape beyond U+10FFFF; the scanner stands at its digits.
+            raise _error(_INVALID_ESCAPE, self) from None
+        return chunks
+
     def add_indent(self, column: int) -> bool:
         """Open a block level at ``column``, refusing one beyond the nesting libyaml allows."""
         # The stubs of PyYAML leave the parameter of add_indent untyped; it is the column, an int.
@@ -148,6 +163,7 @@ class _PureParser(Reader, Scanner, Parser):
 
 
 _TOO_DEEP = "exceeded maximum nesting depth"
+_INVALID_ESCAPE = "found invalid Unicode character escape code"
 _BREAKS = "\r\n\x85\u2028\u2029"
 _LINE_END = "\0" + _BREAKS
 _BLANK_OR_END = " \t" + _LINE_END
@@ -294,10 +310,11 @@ def _events(text: str, *, pure: bool) -> list[Event]:
     try:
         events = _drain(c_parser)
     except yaml.MarkedYAMLError as problem:
-        if problem.problem != _TAB_IN_BLOCK_INDENTATION:
+        if problem.problem not in _READ_BY_THE_PURE_PARSER:
             raise
         # libyaml refuses a tab that follows the detected indentation of a block scalar, which
-        # YAML 1.2 reads as content; the pure parser reads it as YAML 1.2 does.
+        # YAML 1.2 reads as content, and the escape of a surrogate, which is half of a pair in
+        # JSON; the pure parser reads the first as YAML 1.2 does and yields the surrogates.
         return _drain(_PureParser(text))
     finally:
         c_parser.dispose()
@@ -306,7 +323,10 @@ def _events(text: str, *, pure: bool) -> list[Event]:
     return events
 
 
-_TAB_IN_BLOCK_INDENTATION = "found a tab character where an indentation space is expected"
+_READ_BY_THE_PURE_PARSER = (
+    "found a tab character where an indentation space is expected",
+    _INVALID_ESCAPE,
+)
 
 
 _HEADER_WITH_COMMENT = re.compile("[|>][-+1-9]*#")
@@ -522,15 +542,34 @@ def _undefined_alias(events: list[Event]) -> str | None:
     return None
 
 
+def _paired(value: str) -> str | None:
+    r"""Return ``value`` with each pair of surrogates as the character it stands for, if any.
+
+    Only an escape writes a surrogate. A high surrogate followed by a low one, as JSON writes a
+    character beyond the basic plane (``"\ud83d\ude00"``), is that character; ``None`` when a
+    surrogate is not part of such a pair.
+    """
+    codec = "utf-16-le"  # pragma: no mutate - codec names are case-insensitive
+    try:
+        return value.encode(codec, "surrogatepass").decode(codec)
+    except UnicodeDecodeError:
+        return None
+
+
 def _refusal(events: list[Event]) -> str | None:
-    """Return why the events are not one YAML document of JSON strings, or None when they are."""
+    """Return why the events are not one YAML document of JSON strings, or None when they are.
+
+    A pair of surrogates in a scalar is replaced by the character it stands for.
+    """
     documents = sum(isinstance(event, DocumentStartEvent) for event in events)
     if documents != 1:
         return f"it holds {documents} documents"
     for event in events:
         if isinstance(event, ScalarEvent) and lone_surrogate(event.value) is not None:
-            # libyaml refuses an escaped surrogate as a parse error; the pure parser yields it.
-            return "a string holds a lone surrogate"
+            paired = _paired(event.value)
+            if paired is None:
+                return "a string holds a lone surrogate"
+            event.value = paired
     undefined = _undefined_alias(events)
     if undefined is not None:
         return f"the alias '*{undefined}' names no anchor before it"

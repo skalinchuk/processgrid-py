@@ -73,11 +73,10 @@ def test_json_reads_to_the_same_data_as_yaml(text: str) -> None:
 
 
 def test_an_escaped_surrogate_pair_is_one_character() -> None:
-    # libyaml refuses this escape in YAML, and the YAML reader follows it on both parsers; a
-    # character beyond the BMP is written as itself in YAML.
+    # The YAML reader, on both parsers, reads the pair as the same character.
     assert value_of('"\\ud83d\\ude00"') == "😀"
-    assert isinstance(read_yaml(b'"\\ud83d\\ude00"'), Unreadable)
-    assert isinstance(read_yaml(b'"\\ud83d\\ude00"', pure=True), Unreadable)
+    assert read_yaml(b'"\\ud83d\\ude00"') == Parsed("😀")
+    assert read_yaml(b'"\\ud83d\\ude00"', pure=True) == Parsed("😀")
 
 
 def test_a_scalar_document() -> None:

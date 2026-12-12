@@ -4,6 +4,7 @@ Every test that takes ``pure`` runs with the parser of libyaml and with the pure
 """
 
 import codecs
+import json
 from decimal import Decimal
 
 import pytest
@@ -951,10 +952,71 @@ def test_the_reason_a_text_is_not_one_document(data: bytes, reason: str, pure: b
     ]
 
 
-def test_a_lone_surrogate_the_pure_parser_reads_is_refused() -> None:
+LONE_SURROGATE = "The file is not one YAML document: a string holds a lone surrogate."
+
+
+@both_parsers
+def test_a_lone_surrogate_is_refused_alike(pure: bool) -> None:
     # libyaml refuses the escape itself; the pure parser reads it and the reader refuses it.
-    assert message('["\\ud800"]', pure=True) == (
-        "The file is not one YAML document: a string holds a lone surrogate."
+    assert message('["\\ud800"]', pure=pure) == LONE_SURROGATE
+
+
+def test_the_bytes_of_a_standard_json_writer_are_read_by_default() -> None:
+    data = json.dumps({"label": "\U0001f600"}).encode()
+    assert b"\\ud83d\\ude00" in data
+    assert read_document(data) == Parsed({"label": "\U0001f600"})
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ('{"label": "\\ud83d\\ude00"}', {"label": "\U0001f600"}),
+        ('{"\\uD83D\\uDE00": "x"}', {"\U0001f600": "x"}),
+        ('"a\\udbff\\udfffb\\ud800\\udc00"', "a\U0010ffffb\U00010000"),
+        (
+            '["\\ud83d\\ude00\\ud83d\\ude01", "\\ud83d\\ude02"]',
+            ["\U0001f600\U0001f601", "\U0001f602"],
+        ),
+    ],
+    ids=["value", "key", "limits", "several"],
+)
+def test_a_pair_of_surrogate_escapes_is_one_character(
+    text: str, value: JsonValue, pure: bool
+) -> None:
+    assert value_of(text, pure=pure) == value
+
+
+@both_parsers
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"label": "\\ud83d"}',
+        '{"label": "\\ude00"}',
+        '{"label": "\\ude00\\ud83d"}',
+        '{"label": "\\ud83d \\ude00"}',
+        '{"label": "\\ud83d\\ud83d\\ude00"}',
+        '{"\\ud83d": "x"}',
+    ],
+    ids=["high", "low", "reversed", "apart", "high-then-pair", "key"],
+)
+def test_a_surrogate_outside_a_pair_is_refused(text: str, pure: bool) -> None:
+    assert message(text, pure=pure) == LONE_SURROGATE
+
+
+def test_a_surrogate_pair_in_the_default_entry_point_and_a_lone_one() -> None:
+    assert read_document(b'"\\ud83d\\ude00"') == Parsed("\U0001f600")
+    reading = read_document(b'"\\ud83d"', source="x.yaml")
+    assert isinstance(reading, Unreadable)
+    assert [(d.code, d.pointer, d.message) for d in reading.diagnostics] == [
+        (NOT_ONE_DOCUMENT, "", LONE_SURROGATE)
+    ]
+
+
+@both_parsers
+def test_an_escape_beyond_the_last_code_point_is_refused_alike(pure: bool) -> None:
+    assert message('a: "\\U00110000"\n', pure=pure) == (
+        NOT_WELL_FORMED + "found invalid Unicode character escape code (line 1, column 7)."
     )
 
 
