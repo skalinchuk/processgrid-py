@@ -414,8 +414,9 @@ class ConformanceCaseExpectedDiagnostic(ClosedModel):
     source: ConformanceCaseManifestName | None = None
     """The member ``source``.
 
-    The name of the manifest the diagnostic is about, as it is written in `given.manifests`. It may
-    be left out only when the case gives exactly one manifest.
+    The name of the manifest or file the diagnostic is about, as it is written in `given.manifests`
+    or `given.files`. It may be left out only when the case gives exactly one document, its
+    manifests and its files counted together.
     """
 
     severity: DiagnosticSeverity | None = None
@@ -443,8 +444,9 @@ class ConformanceCaseExpectedError(ClosedModel):
     source: ConformanceCaseManifestName | None = None
     """The member ``source``.
 
-    The name of the manifest the diagnostic is about, as it is written in `given.manifests`. It may
-    be left out only when the case gives exactly one manifest.
+    The name of the manifest or file the diagnostic is about, as it is written in `given.manifests`
+    or `given.files`. It may be left out only when the case gives exactly one document, its
+    manifests and its files counted together.
     """
 
     severity: Literal["error"] | None = None
@@ -471,8 +473,9 @@ class ConformanceCaseExpectedNonError(ClosedModel):
     source: ConformanceCaseManifestName | None = None
     """The member ``source``.
 
-    The name of the manifest the diagnostic is about, as it is written in `given.manifests`. It may
-    be left out only when the case gives exactly one manifest.
+    The name of the manifest or file the diagnostic is about, as it is written in `given.manifests`
+    or `given.files`. It may be left out only when the case gives exactly one document, its
+    manifests and its files counted together.
     """
 
     severity: Literal["warning", "info"] | None = None

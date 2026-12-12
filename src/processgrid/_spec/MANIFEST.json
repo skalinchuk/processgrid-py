@@ -1,14 +1,14 @@
 {
-  "archiveSha256": "e55b063623acb06545534f87b943fc66565120566e64e60e221d23839ee6b1b9",
+  "archiveSha256": "dea7465367d82a4fb34fd62713b11fb449e30e8cb62a03549d1eeb783bdc8275",
   "files": {
-    "conformance/case.schema.json": "b2d3423fb9ecf7ee5465eccfb5e777288357a8da1b3794a225d39d6d1f439dda",
+    "conformance/case.schema.json": "202f6ac7fb830d3d32c79bde2e20f95293fb7f5cc9755fcb797b59854eaf182b",
     "conformance/result.schema.json": "f37724014d89ebfc5d569c24ddf8cb6b7703ac747e191a8d5cf55acee2e7bc8d",
     "profiles/json-schema-profile.schema.json": "f32d502414670959ad78770abc13e9af83f5ee54bb81c678b961603cdcb5b3fc",
     "schemas/agent.schema.json": "7d57f776793697b4013ffd217be060f20f960ce9f2d6e7718953cea9d38238c9",
     "schemas/common/connection-type-declarations.schema.json": "1f4ba83f20e18be07762697f01c6d272d0df9aeeb924f8c84d092a34a98cc91a",
     "schemas/common/connection-type.schema.json": "4952e3b79bddbcc6a8c4fed59441fcc96117e1ccefe458b45b83eddb254baee6",
     "schemas/common/connection-types.json": "b5b51f2c93ed5f58e9276a757d366e757306f8840d90f2ebbde520c2a90fae90",
-    "schemas/common/diagnostic-codes.json": "74f900eccfdb7187c60b5673de7a402e5505b8ffb0ecd5afad92d36f80e7acec",
+    "schemas/common/diagnostic-codes.json": "5302e847b7e5624177fe52286629f02973df25681a437384a659282f5136ad61",
     "schemas/common/diagnostic-codes.schema.json": "b5e89c4ab490b4d0fb830b412e574544bc88a9d1e4ad300b56d9f86c3fc2473b",
     "schemas/common/diagnostic.schema.json": "1f5c131d3782ce4b50adc9908c06524288d08ccb67750d02576d8e3ccd424c24",
     "schemas/common/duration.schema.json": "0440c2d30f1877055c734ebfaf8e3f5519ce8ba84b5b4626535b9cae40695572",
