@@ -1,0 +1,175 @@
+{
+  "r": {
+    "type": "object",
+    "properties": {
+      "scores": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "limits": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "maximum": 9
+        }
+      },
+      "codes": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 3
+        }
+      },
+      "pay": {
+        "$ref": "#/$defs/Pay"
+      },
+      "opay": {
+        "$ref": "#/$defs/Pay"
+      },
+      "box": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "opt": {
+            "type": "string"
+          },
+          "inner": {
+            "type": "object",
+            "properties": {
+              "opt": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "inner"
+        ]
+      },
+      "on": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "lot": {
+        "type": "string"
+      },
+      "lot-number": {
+        "type": "string"
+      },
+      "nest": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "p": {
+              "$ref": "#/$defs/Pay"
+            }
+          },
+          "required": [
+            "p"
+          ]
+        }
+      },
+      "omap": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "olist": {
+        "type": "array",
+        "items": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "nums": {
+        "type": "array",
+        "items": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "meta": {
+        "type": "object",
+        "properties": {
+          "lot-number": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "required": [
+      "scores",
+      "limits",
+      "codes",
+      "pay",
+      "box",
+      "lot",
+      "lot-number",
+      "nest",
+      "nums"
+    ],
+    "$defs": {
+      "Pay": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "a"
+              },
+              "x": {
+                "type": "string",
+                "maxLength": 4
+              },
+              "opt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "x"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "b"
+              },
+              "x": {
+                "type": "string",
+                "maxLength": 4
+              },
+              "opt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "x"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,1786 @@
+[
+  {
+    "schema": {
+      "type": "string"
+    },
+    "type": "string",
+    "back": {
+      "type": "string"
+    }
+  },
+  {
+    "schema": {
+      "type": "string",
+      "title": "t"
+    },
+    "type": "string",
+    "back": {
+      "type": "string"
+    }
+  },
+  {
+    "schema": {
+      "type": "integer"
+    },
+    "type": "int",
+    "back": {
+      "type": "integer"
+    }
+  },
+  {
+    "schema": {
+      "type": "number"
+    },
+    "type": "double",
+    "back": {
+      "type": "number"
+    }
+  },
+  {
+    "schema": {
+      "type": "boolean"
+    },
+    "type": "bool",
+    "back": {
+      "type": "boolean"
+    }
+  },
+  {
+    "schema": {
+      "type": "null"
+    },
+    "type": "null",
+    "back": {
+      "type": "null"
+    }
+  },
+  {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "type": "string",
+    "back": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": "string",
+      "const": "a"
+    },
+    "type": "string",
+    "back": {
+      "type": "string",
+      "enum": [
+        "a"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "type": "string?",
+    "back": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "null",
+        "integer"
+      ]
+    },
+    "type": "int?",
+    "back": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "a",
+        null
+      ]
+    },
+    "type": "string?",
+    "back": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "a",
+        null
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "type": "string",
+    "back": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        null
+      ]
+    },
+    "type": "null",
+    "back": {
+      "type": "null"
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "const": null
+    },
+    "type": "null",
+    "back": {
+      "type": "null"
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "const": "a"
+    },
+    "type": "string",
+    "back": {
+      "type": "string",
+      "enum": [
+        "a"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string"
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "type": [
+        "string"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "string",
+        "null",
+        "integer"
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "type": [
+        "string",
+        "null",
+        "integer"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        1,
+        "null"
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "type": [
+        1,
+        "null"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "type": "list(int)",
+    "back": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "schema": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "type": "list()",
+    "back": {
+      "type": "array",
+      "maxItems": 0
+    }
+  },
+  {
+    "schema": {
+      "type": "array",
+      "prefixItems": [],
+      "maxItems": 0
+    },
+    "type": "untyped",
+    "back": {
+      "type": "array",
+      "prefixItems": [],
+      "maxItems": 0
+    }
+  },
+  {
+    "schema": {
+      "type": "array"
+    },
+    "type": "untyped",
+    "back": {
+      "type": "array"
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "type": "list(string)?",
+    "back": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "type": "map(string, double)",
+    "back": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  },
+  {
+    "schema": {
+      "type": "object"
+    },
+    "type": "untyped",
+    "back": {
+      "type": "object"
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "type": "untyped",
+    "back": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": true
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      }
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": "a"
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a",
+        1
+      ]
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "type": "untyped",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "schema": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false
+    },
+    "type": "object?",
+    "back": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "type": "int?",
+    "back": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "type": "string?",
+    "back": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null",
+          "description": "none"
+        }
+      ]
+    },
+    "type": "int?",
+    "back": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null",
+          "minimum": 1
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null",
+          "minimum": 1
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {},
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {},
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "union(k)",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string",
+              "const": "a"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string",
+              "const": "b"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "type": "union(k)?",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string",
+              "const": "a"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string",
+              "const": "b"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string",
+              "enum": [
+                "b",
+                "c"
+              ]
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "string",
+              "enum": [
+                "b",
+                "c"
+              ]
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "integer",
+              "const": 1
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "type": "integer",
+              "const": 1
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": true
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": true
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": true,
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": true,
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "enum": [
+                "b"
+              ],
+              "type": "string"
+            },
+            "y": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "anyOf": "x"
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": "x"
+    }
+  },
+  {
+    "schema": {
+      "anyOf": [
+        {
+          "$ref": "#/nowhere"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "anyOf": [
+        {
+          "$ref": "#/nowhere"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "oneOf": [
+        {
+          "$ref": "#/nowhere"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "type": "untyped",
+    "back": {
+      "oneOf": [
+        {
+          "$ref": "#/nowhere"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "a",
+              "type": "string"
+            },
+            "x": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "k",
+            "x"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "schema": {
+      "$ref": "#/nowhere"
+    },
+    "type": "untyped",
+    "back": {
+      "$ref": "#/nowhere"
+    }
+  },
+  {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false,
+      "$defs": {}
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "schema": {
+      "$defs": {
+        "N": {
+          "type": "object",
+          "properties": {
+            "next": {
+              "$ref": "#/$defs/N"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "$ref": "#/$defs/N"
+    },
+    "type": "object",
+    "back": {
+      "type": "object",
+      "properties": {
+        "next": {
+          "type": "object",
+          "properties": {
+            "next": {
+              "$ref": "#/$defs/N"
+            }
+          },
+          "additionalProperties": false,
+          "$defs": {
+            "N": {
+              "type": "object",
+              "properties": {
+                "next": {
+                  "$ref": "#/$defs/N"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "schema": {},
+    "type": "untyped",
+    "back": {}
+  },
+  {
+    "schema": true,
+    "type": "untyped",
+    "back": true
+  },
+  {
+    "schema": {
+      "type": "frog"
+    },
+    "type": "untyped",
+    "back": {
+      "type": "frog"
+    }
+  },
+  {
+    "schema": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "type": "string",
+    "back": {
+      "type": "string"
+    }
+  }
+]
