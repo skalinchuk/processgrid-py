@@ -66,7 +66,7 @@ Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and e
 | `architecture` | import-linter | the import rules of [docs/architecture.md](docs/architecture.md#dependency-direction): the core imports nothing else of the package and nothing that reaches outside the process; ports import only the core; adapters and the runtime never import the command line |
 | `tests` | pytest with coverage | line coverage of the core at least 90 %, and branch coverage at least 90 %, each on its own |
 | `compatibility` | pytest | the unit, property and gate-script tests pass on the interpreter `UV_PYTHON` names (default: `.python-version`), and fail when that interpreter is not the one running; no gate that measures |
-| `property` | Hypothesis | every property holds |
+| `property` | Hypothesis | every property holds on at least 2,000 examples (`HYPOTHESIS_PROFILE`, default `verify`; derandomized on CI) |
 | `api` | griffe | no breaking change of the public API without a major version bump |
 | `build` | uv build | wheel and source distribution written to `dist/`; the wheel imports as `processgrid` |
 | `mutation` | mutmut, on the core only | score at least `mutation-min-score` (100 %: every mutant killed); a timeout fails |

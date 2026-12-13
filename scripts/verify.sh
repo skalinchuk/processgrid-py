@@ -56,7 +56,11 @@ check_compatibility() {
   run pytest tests/unit tests/property tests/scripts tests/corpus -p no:cacheprovider
 }
 
-check_property() { run pytest tests/property --hypothesis-show-statistics; }
+# The property tests, each property on at least 2,000 examples (the "verify" profile of
+# tests/property/conftest.py, derandomized on CI); HYPOTHESIS_PROFILE names another profile.
+check_property() {
+  HYPOTHESIS_PROFILE="${HYPOTHESIS_PROFILE:-verify}" run pytest tests/property --hypothesis-show-statistics
+}
 
 # The data vendored from the pinned specification release (src/processgrid/_spec/) and the models
 # generated from it (src/processgrid/core/model/_generated.py) are what the release archive gives:
