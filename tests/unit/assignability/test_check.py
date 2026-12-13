@@ -463,6 +463,23 @@ def test_formats_are_opaque() -> None:
     decided_no({"type": "string", "format": "uuid"}, {"type": "string", "maxLength": 36})
 
 
+@pytest.mark.parametrize(
+    ("text", "valid"),
+    [
+        ("2016-12-31T23:59:60Z", True),
+        ("2017-01-01T08:59:60+09:00", True),
+        ("2026-03-02T12:34:60Z", False),
+        ("2026-03-15T23:59:60Z", False),
+    ],
+)
+def test_a_listed_leap_second_is_checked_against_the_format(text: str, valid: bool) -> None:
+    target: JsonObject = {"type": "string", "format": "date-time"}
+    if valid:
+        yes({"const": text}, target)
+    else:
+        assert decided_no({"const": text}, target).counterexample == text
+
+
 def test_lengths_alone() -> None:
     yes({"type": "string", "minLength": 2, "maxLength": 3}, {"type": "string", "maxLength": 3})
     yes({"type": "string", "minLength": 2}, {"type": "string", "minLength": 2})

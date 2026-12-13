@@ -144,6 +144,23 @@ def test_a_format_is_asserted() -> None:
     assert "'2026-02-30' is not a date" in diagnostic.message
 
 
+LEAP_SECONDS = {
+    "2016-12-31T23:59:60Z": True,
+    "2017-01-01T08:59:60+09:00": True,
+    "2026-03-02T12:34:60Z": False,
+    "2026-03-15T23:59:60Z": False,
+}
+"""A leap second at an insertion, the same with an offset, and two that are none."""
+
+
+@pytest.mark.parametrize(("text", "valid"), LEAP_SECONDS.items())
+def test_a_leap_second_is_a_date_time_only_at_the_end_of_a_month_in_utc(
+    text: str, valid: bool
+) -> None:
+    check = checker({"type": "string", "format": "date-time"})
+    assert check(text) == ([] if valid else [("PGS015", "")])
+
+
 def test_a_pattern_has_the_profile_meaning() -> None:
     check = checker({"type": "string", "pattern": "^\\d+$"})
     assert check("123") == []
