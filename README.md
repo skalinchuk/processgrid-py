@@ -70,7 +70,7 @@ Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and e
 | `api` | griffe | no breaking change of the public API without a major version bump |
 | `build` | uv build | wheel and source distribution written to `dist/`; the wheel imports as `processgrid` |
 | `mutation` | mutmut, on the core only, in shards | each shard scored on its own: at least `mutation-min-score` (100 %: every mutant that is not skipped killed); a timeout fails; locally only the modules changed against the default branch unless a shard or `--all` is named |
-| `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline; a benchmark without a baseline yet is reported and passes; a baseline entry whose benchmark is gone fails |
+| `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline; a benchmark without a baseline yet is reported and passes, except under `--require-baseline` (the nightly run), where it fails, as does a baseline that names no benchmark; a baseline entry whose benchmark is gone fails |
 
 The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gates]` of `pyproject.toml`. Reports (coverage, mutation score, benchmark results) are written to `reports/`. CI runs `mutation` and `benchmark` nightly and the other checks on every change.
 
@@ -105,7 +105,7 @@ The baseline is never measured on a local machine: it is imported from the resul
    The import measures nothing. It writes the lowest ratio of each benchmark over the files and records the run id and the file names as the baseline's `source`. It fails, writing nothing, without a run id, without a file, on a file that is missing, empty or not a benchmark result, and on results that hold only the calibration.
 4. Commit `benchmarks/baseline.json` with the change that explains it.
 
-A benchmark that the baseline does not name yet (a new one, or every one before the first import) is measured and reported as "no baseline yet" and does not fail; it gets its baseline from the next import. A benchmark that the baseline names and that is no longer measured fails the check until it is removed from the baseline, with the change that removes the benchmark. The benchmarks measure the evaluation of a checked expression, a decision of assignability and the canonical JSON of a document, each against the calibration loop.
+A benchmark that the baseline does not name yet (a new one, or every one before the first import) is measured and reported as "no baseline yet", each on its own line, and their count is a line of its own; a baseline that names no benchmark at all is reported on a line that says nothing is compared. Locally that does not fail: the benchmark gets its baseline from the next import. The nightly run passes `--require-baseline` (`scripts/verify.sh benchmark --require-baseline`), under which an empty baseline, or a benchmark it does not name, fails the check without measuring again; the results are uploaded as the `benchmark-results` artefact before the job ends, so the nightly stays red, with the results to import, until the maintainer imports a baseline from them. A benchmark that the baseline names and that is no longer measured fails the check until it is removed from the baseline, with the change that removes the benchmark. The benchmarks measure the evaluation of a checked expression, a decision of assignability and the canonical JSON of a document, each against the calibration loop.
 
 ### Mutation testing
 

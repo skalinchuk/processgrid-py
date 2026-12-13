@@ -111,3 +111,44 @@ def test_an_import_that_cannot_write_the_baseline_fails(tmp_path: Path) -> None:
     assert lines[-2].startswith("benchmark: FAIL: cannot write the baseline")
     assert lines[-1] == "benchmark: FAIL"
     assert BASELINE.read_bytes() == before
+
+
+def test_an_unknown_argument_after_require_baseline_fails() -> None:
+    run = benchmark("--require-baseline", "--import-baseline")
+    assert run.returncode == 1
+    lines = run.stdout.strip().splitlines()
+    assert lines[0].startswith("unknown argument '--import-baseline'")
+    assert lines[-1] == "benchmark: FAIL"
+
+
+def with_empty_baseline(*arguments: str) -> subprocess.CompletedProcess[str]:
+    """Measure and compare, three attempts at most, against a baseline that names nothing."""
+    before = BASELINE.read_bytes()
+    try:
+        BASELINE.write_text(json.dumps({"benchmarks": {}}), encoding="utf-8")
+        return benchmark(*arguments, attempts="3")
+    finally:
+        BASELINE.write_bytes(before)
+
+
+def test_a_required_baseline_that_names_nothing_fails_without_measuring_again() -> None:
+    run = with_empty_baseline("--require-baseline")
+    assert run.returncode == 1, run.stdout
+    lines = run.stdout.strip().splitlines()
+    assert lines[-2].startswith("benchmark: FAIL: the baseline names no benchmark; ")
+    assert lines[-1] == "benchmark: FAIL"
+    assert "measuring again" not in run.stdout
+    # The results are kept for the upload that the nightly run makes after the failure.
+    assert (ROOT / "reports" / "benchmark-1.json").is_file()
+    assert not (ROOT / "reports" / "benchmark-2.json").exists()
+
+
+def test_a_baseline_that_names_nothing_passes_locally_and_says_so() -> None:
+    run = with_empty_baseline()
+    assert run.returncode == 0, run.stdout
+    lines = run.stdout.strip().splitlines()
+    assert lines[-3].startswith(
+        "benchmark: the baseline names no benchmark, so nothing is compared"
+    )
+    assert lines[-2].endswith(" with no baseline yet")
+    assert lines[-1] == "benchmark: PASS"

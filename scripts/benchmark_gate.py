@@ -4,6 +4,9 @@ Usage:
 
 * ``benchmark_gate.py RESULT.json [RESULT.json ...]`` compares the JSON files written by
   ``pytest --benchmark-json``, one file per attempt, with the baseline;
+* ``benchmark_gate.py --require-baseline RESULT.json [RESULT.json ...]`` compares them too, and
+  fails when the baseline names no benchmark or does not name one that was measured: the nightly
+  run passes it, so that it stays red until a baseline is imported;
 * ``benchmark_gate.py --import RUN_ID RESULT.json [RESULT.json ...]`` replaces the baseline with
   the results of the hosted nightly run ``RUN_ID`` (the files of its ``benchmark-results``
   artefact, downloaded), and records the run as the baseline's source. It measures nothing.
@@ -26,12 +29,18 @@ the nightly run measures on the machine the gate compares against.
 A benchmark and the baseline need not name the same benchmarks:
 
 * a benchmark that the baseline does not name yet is measured and reported as "no baseline yet",
-  and does not fail: its baseline comes with the next import from a nightly run;
+  each on its own line and their count on a line of its own, and does not fail: its baseline
+  comes with the next import from a nightly run. With ``--require-baseline`` it fails, and so does
+  a baseline that names no benchmark at all;
 * a benchmark that the baseline names and that was not measured in every attempt fails, until it
   is measured again or removed from the baseline with the change that removes it.
 
-The baseline may name no benchmark at all (before the first import); every attempt must still
-measure at least one benchmark besides the calibration.
+Without ``--require-baseline`` the baseline may name no benchmark at all (before the first
+import), which is reported on a line of its own; every attempt must still measure at least one
+benchmark besides the calibration.
+
+The exit code is 0 when the gate passes, 3 when it fails because a required baseline is missing,
+which measuring again cannot change, and 1 when it fails otherwise.
 """
 
 import json
@@ -44,6 +53,10 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "benchmarks" / "baseline.json"
 CALIBRATION = "test_calibration"
 RUN_ID = re.compile(r"^[1-9][0-9]*$")
+REQUIRE = "--require-baseline"
+NO_BASELINE = 3
+"""The exit code of a comparison that fails because a required baseline is missing."""
+IMPORT_HINT = "import a baseline from a nightly run: scripts/verify.sh benchmark --import-baseline"
 
 
 class BenchmarkGateError(Exception):
@@ -98,12 +111,23 @@ def load_baseline(path: Path) -> dict[str, float]:
 
 
 def compare(
-    baseline: dict[str, float], attempts: list[dict[str, float]], limit: float
-) -> tuple[list[str], list[str]]:
-    """Compare every attempt with the baseline; return the report lines and the failures."""
+    baseline: dict[str, float],
+    attempts: list[dict[str, float]],
+    limit: float,
+    *,
+    require: bool = False,
+) -> tuple[list[str], list[str], list[str]]:
+    """Compare every attempt with the baseline.
+
+    Return the report lines, the failures of measurement and the failures of a baseline that
+    ``require`` asks for and that is missing.
+    """
     best = best_ratios(attempts)
     lines: list[str] = []
     failures: list[str] = []
+    missing: list[str] = []
+    if require and not baseline:
+        missing.append("the baseline names no benchmark")
     for name in sorted(baseline.keys() | best.keys()):
         if name not in best or any(name not in ratios for ratios in attempts):
             failures.append(
@@ -114,6 +138,8 @@ def compare(
         shown = ", ".join(f"{ratios[name]:.4f}" for ratios in attempts)
         if name not in baseline:
             lines.append(f"  {name}: {shown}, no baseline yet")
+            if require:
+                missing.append(f"{name}: no baseline yet")
             continue
         changes = [ratios[name] / baseline[name] - 1 for ratios in attempts]
         change = min(changes)
@@ -121,7 +147,7 @@ def compare(
         lines.append(f"  {name}: {shown} vs {baseline[name]:.4f} (best {change:+.1%}) {verdict}")
         if change > limit:
             failures.append(f"{name}: {change:+.1%} exceeds {limit:.0%} in every attempt")
-    return lines, failures
+    return lines, failures, missing
 
 
 def import_baseline(path: Path, run: str, files: list[Path]) -> str:
@@ -159,26 +185,35 @@ def main(argv: list[str], baseline_path: Path = BASELINE) -> int:
     if not argv:
         print(__doc__)
         return 2
+    require = argv[0] == REQUIRE
+    files = argv[1:] if require else argv
     try:
         if argv[0] == "--import":
             run = argv[1] if len(argv) > 1 else ""
             print(import_baseline(baseline_path, run, [Path(arg) for arg in argv[2:]]))
             return 0
-        if argv[0].startswith("-"):
-            raise BenchmarkGateError(f"unknown option {argv[0]}; see --import")
-        attempts = [attempt_ratios(Path(arg)) for arg in argv]
+        if not files:
+            raise BenchmarkGateError("no result file given")
+        if files[0].startswith("-"):
+            raise BenchmarkGateError(f"unknown option {files[0]}; see --import and {REQUIRE}")
+        attempts = [attempt_ratios(Path(arg)) for arg in files]
         baseline = load_baseline(baseline_path)
     except (BenchmarkGateError, OSError) as error:
         print(f"benchmark: FAIL: {error}")
         return 1
     limit = threshold()
-    lines, failures = compare(baseline, attempts, limit)
+    lines, failures, missing = compare(baseline, attempts, limit, require=require)
     print("\n".join(lines))
-    if failures:
-        print(f"benchmark: FAIL: {'; '.join(failures)}")
-        return 1
+    if failures or missing:
+        hint = [IMPORT_HINT] if missing else []
+        print(f"benchmark: FAIL: {'; '.join(failures + missing + hint)}")
+        return NO_BASELINE if missing else 1
     measured = best_ratios(attempts)
     new = sorted(measured.keys() - baseline.keys())
+    if not baseline:
+        print(f"benchmark: the baseline names no benchmark, so nothing is compared; {IMPORT_HINT}")
+    elif new:
+        print(f"benchmark: {len(new)} benchmark(s) with no baseline yet are not compared")
     print(
         f"benchmark: PASS: {len(measured)} benchmark(s) measured, {len(measured) - len(new)}"
         f" within {limit:.0%} of the baseline, {len(new)} with no baseline yet"
