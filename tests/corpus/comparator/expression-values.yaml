@@ -185,6 +185,7 @@ entries:
         count: 2
       type:
         type: object
+        additionalProperties: true
     actual:
       outcome: value
       value:
@@ -192,9 +193,10 @@ entries:
         name: a
       type:
         type: object
+        additionalProperties: true
     verdict: pass
     section: Comparing JSON values
-    reason: Objects are equal when they have the same members with equal values, whatever the order of the members.
+    reason: Objects are equal when they have the same members with equal values, whatever the order of the members. The types are open records, since a type is a schema of the type profile and an object schema of the profile states `additionalProperties`.
 
   - id: expression-value-object-extra-member
     type: expression
@@ -204,6 +206,7 @@ entries:
         name: a
       type:
         type: object
+        additionalProperties: true
     actual:
       outcome: value
       value:
@@ -211,9 +214,10 @@ entries:
         count: 2
       type:
         type: object
+        additionalProperties: true
     verdict: fail
     section: Comparing JSON values
-    reason: Objects are equal only with the same member names, and the yielded object has one more.
+    reason: Objects are equal only with the same member names, and the yielded object has one more. The types are open records, since a type is a schema of the type profile and an object schema of the profile states `additionalProperties`.
 
   - id: expression-value-array-order-matters
     type: expression
@@ -265,6 +269,7 @@ entries:
             scores: [2, 0.5]
       type:
         type: object
+        additionalProperties: true
     actual:
       outcome: value
       value:
@@ -273,9 +278,10 @@ entries:
             id: 1.0
       type:
         type: object
+        additionalProperties: true
     verdict: pass
     section: Comparing JSON values
-    reason: Equality applies at every depth, so the numbers in nested arrays and objects compare mathematically and member order is ignored.
+    reason: Equality applies at every depth, so the numbers in nested arrays and objects compare mathematically and member order is ignored. The types are open records, since a type is a schema of the type profile and an object schema of the profile states `additionalProperties`.
 
   - id: expression-value-string-composed-not-equal-to-decomposed
     type: expression
