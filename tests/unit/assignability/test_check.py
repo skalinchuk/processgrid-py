@@ -136,6 +136,64 @@ def test_a_recursive_target_union_is_assumed_in_typed() -> None:
     yes(source, target)
 
 
+ARRAYS: JsonObject = {"type": "array", "items": {"$ref": "#/$defs/D"}}
+"""Arrays of arrays of arrays, down to the empty array: no string at any depth."""
+
+
+def test_an_item_made_for_missing_items_is_not_the_array_it_stands_in() -> None:
+    # The ``{}`` of the source's items must not reuse the assumption made for the array itself.
+    target: JsonObject = {"$ref": "#/$defs/D", "$defs": {"D": ARRAYS}}
+    verdict = decided_no({"type": "array"}, target)
+    assert (verdict.source_pointer, verdict.target_pointer) == ("", "/$defs/D")
+    inline: JsonObject = {**ARRAYS, "$defs": {"D": ARRAYS}}
+    decided_no({"type": "array"}, inline)
+    source: JsonObject = {"$ref": "#/$defs/A", "$defs": {"A": {"type": "array"}}}
+    verdict = decided_no(source, {"type": "array", "items": {"$ref": "#"}})
+    assert (verdict.source_pointer, verdict.target_pointer) == ("/$defs/A", "")
+
+
+def test_recursive_arrays_are_still_assignable() -> None:
+    source: JsonObject = {
+        "$ref": "#/$defs/S",
+        "$defs": {"S": {**ARRAYS, "items": {"$ref": "#/$defs/S"}}},
+    }
+    yes(source, {"$ref": "#/$defs/D", "$defs": {"D": ARRAYS}})
+    yes(source, {"type": "array", "items": {"$ref": "#"}})
+    yes({"type": "array", "items": {"$ref": "#"}}, {"$ref": "#/$defs/D", "$defs": {"D": ARRAYS}})
+
+
+def test_a_narrowed_property_is_not_the_property_it_narrows() -> None:
+    # ``u`` compares ``kind`` narrowed to "a" with the tag of TA; ``w`` must still compare the
+    # whole ``kind``, "a" or "b", with it, and fail on "b".
+    kinds = record({"kind": {"type": "string", "enum": ["a", "b"]}}, "kind")
+
+    def by_tag(tag: str) -> JsonObject:
+        return record({"kind": {"$ref": f"#/$defs/K{tag}"}}, "kind")
+
+    source: JsonObject = {
+        **record({"u": {"$ref": "#/$defs/R"}, "w": {"$ref": "#/$defs/R"}}, "u", "w"),
+        "$defs": {"R": kinds},
+    }
+    either: JsonObject = {"anyOf": [{"$ref": "#/$defs/TA"}, {"$ref": "#/$defs/TB"}]}
+
+    def target(w: JsonObject) -> JsonObject:
+        return {
+            **record({"u": either, "w": w}, "u", "w"),
+            "$defs": {
+                "TA": by_tag("a"),
+                "TB": by_tag("b"),
+                "Ka": {"type": "string", "const": "a"},
+                "Kb": {"type": "string", "const": "b"},
+            },
+        }
+
+    verdict = decided_no(source, target({"$ref": "#/$defs/TA"}))
+    assert verdict.counterexample == "b"
+    pointers = (verdict.source_pointer, verdict.target_pointer)
+    assert pointers == ("/$defs/R/properties/kind", "/$defs/Ka")
+    yes(source, target(either))
+
+
 def test_a_position_that_is_not_a_schema_is_named_on_its_side() -> None:
     document: JsonObject = {"x": [STRING], "y": STRING}
     assert assignable(Type(document, "/x"), Type(document, "/y")) == NotAssignable(

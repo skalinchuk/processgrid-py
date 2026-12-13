@@ -3,7 +3,8 @@
 A position is named by its JSON pointer. The comparison also makes positions of its own that no
 document holds — the schema ``{}`` of an item that ``items`` leaves out, the key schema of a map,
 the source narrowed to one value of a discriminator — each named by the pointer of the place it
-stands for.
+stands for. A made position keeps in its key what it was made as, so that it never shares a key,
+and with it an assumption, with the schema of the document at the same pointer.
 """
 
 from dataclasses import dataclass
@@ -33,6 +34,8 @@ class Node:
     """A schema at ``pointer`` in ``document``; ``narrowed`` fixes properties to one value each.
 
     ``in_source`` says on which side of the comparison the position is, for the verdict.
+    ``made`` is ``None`` for a schema of the document; for one the comparison makes, it is empty
+    for ``{}`` and holds the value of a narrowed property.
     """
 
     document: JsonValue
@@ -40,12 +43,17 @@ class Node:
     schema: JsonObject
     in_source: bool
     narrowed: tuple[tuple[str, JsonValue], ...] = ()
+    made: tuple[object, ...] | None = None
 
     @property
-    def key(self) -> tuple[int, str, tuple[tuple[str, object], ...]]:
-        """Return the identity of the position: its document, its pointer and its narrowing."""
+    def key(self) -> tuple[object, ...]:
+        """Return the identity of the position: document, pointer, narrowing and made schema.
+
+        Two positions with the same key hold the same schema, so an assumption made for one
+        holds for the other.
+        """
         narrowing = tuple((name, identity(value)) for name, value in self.narrowed)
-        return (id(self.document), self.pointer, narrowing)
+        return (id(self.document), self.pointer, narrowing, self.made)
 
     def undecided(self, reason: str) -> UndecidedError:
         """Return the error that stops the comparison at this position."""
@@ -68,16 +76,17 @@ class Node:
             value = _at(value, token)
         return self.at(value, pointer)
 
-    def made(self, schema: JsonObject) -> "Node":
-        """Return a schema the comparison makes, standing at this position."""
-        return Node(self.document, self.pointer, schema, self.in_source)
+    def anything(self) -> "Node":
+        """Return the schema ``{}`` the comparison makes, standing at this position."""
+        return Node(self.document, self.pointer, {}, self.in_source, made=())
 
     def property(self, name: str) -> "Node":
         """Return the position of the property ``name``; a narrowed property is its one value."""
         for narrowed, value in self.narrowed:
             if narrowed == name:
                 pointer = child(child(self.pointer, "properties"), name)
-                return Node(self.document, pointer, {"const": value}, self.in_source)
+                made = (identity(value),)
+                return Node(self.document, pointer, {"const": value}, self.in_source, made=made)
         return self.child("properties", name)
 
     def narrow(self, name: str, value: JsonValue) -> "Node":

@@ -113,7 +113,7 @@ def _key_schema(node: Node) -> Node:
     names = node.schema.get("propertyNames")
     if isinstance(names, dict):
         return node.child("propertyNames")
-    return node.made({})
+    return node.anything()
 
 
 def _advance(walk: Walk, reply: Verdict | None) -> Request | Verdict:
@@ -532,7 +532,7 @@ def _item(node: Node, prefix: int, index: int) -> Node:
         return node.child("prefixItems", index)
     if "items" in node.schema:
         return node.child("items")
-    return node.made({})
+    return node.anything()
 
 
 def _root(position: Type, *, in_source: bool) -> Node:

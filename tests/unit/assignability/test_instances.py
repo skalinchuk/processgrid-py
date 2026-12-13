@@ -174,13 +174,28 @@ def test_a_narrowed_position() -> None:
     assert narrowed.key == root.narrow("k", "a").key
     assert root.narrow("k", True).key != root.narrow("k", 1).key
     assert root.narrow("k", 1).key == root.narrow("k", Decimal("1.0")).key
-    assert root.made({}).schema == {}
-    assert root.made({}).pointer == "/x"
-    for derived in [root.made({}), narrowed, narrowed.property("k")]:
+    assert root.anything().schema == {}
+    assert root.anything().pointer == "/x"
+    for derived in [root.anything(), narrowed, narrowed.property("k")]:
         assert derived.document is document
         assert derived.in_source is True
     target_side = Node(document, "", document, in_source=False).narrow("k", "a").property("k")
     assert target_side.in_source is False
+
+
+def test_a_made_position_has_a_key_of_its_own() -> None:
+    document: JsonObject = {"type": "array", "properties": {"k": {"enum": ["a", "b"]}}}
+    root = Node(document, "", document, in_source=True)
+    assert root.anything().key != root.key
+    assert root.anything().key == root.anything().key
+    assert root.anything().key == root.narrow("k", "a").anything().key
+    member = root.child("properties", "k")
+    fixed = root.narrow("k", "a").property("k")
+    assert fixed.pointer == member.pointer
+    assert fixed.key != member.key
+    assert fixed.key != root.narrow("k", "b").property("k").key
+    assert fixed.key == root.narrow("k", "a").property("k").key
+    assert fixed.key != root.anything().key
 
 
 def test_the_key_names_the_document_object() -> None:
