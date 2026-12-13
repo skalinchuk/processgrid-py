@@ -4,6 +4,8 @@ Every expression case of the pinned specification (``cases/``, copied unchanged 
 that expects a value, an absent value or an evaluation error is run here.
 """
 
+import decimal
+import itertools
 import json
 import time
 from collections.abc import Mapping
@@ -505,6 +507,43 @@ def test_equality(first: CelValue, second: CelValue, expected: bool) -> None:
 )
 def test_the_edges_of_arithmetic_and_order(text: str, value: JsonValue) -> None:
     assert evaluated(text) == value
+
+
+CONTEXT_FREE: list[tuple[str, JsonValue]] = [
+    ("string(duration('1.23456789s'))", "1.23456789s"),
+    ("string(duration('1.000000001h'))", "3600.0000036s"),
+    ("string(duration('2562047.788015215999h'))", "9223372036.854777596s"),
+    ("string(duration('0.123456789123456789123456789123456789123456789m'))", "7.407407347s"),
+    ("string(1.23456789)", "1.23456789"),
+    ("string(123456789012345.67)", "123456789012345.67"),
+    ("string(1.2345678901234566e-7)", "1.2345678901234566e-7"),
+    ("string(1.0e21)", "1e+21"),
+    ("string(100.0)", "100"),
+    ("1.23456789 * 3.0", Decimal("3.7037036699999994")),
+    ("input.price * 1.000000001", Decimal("2.5000000025")),
+    ("double('1.2345678901234567')", Decimal("1.2345678901234567")),
+    ("int('9223372036854775807')", 9223372036854775807),
+    ("'${input.price}'", "${input.price}"),
+]
+"""Results whose digits a decimal context of the caller would change if the evaluator used it."""
+
+CONTEXTS = [
+    decimal.Context(prec=prec, rounding=rounding, traps=traps)
+    for prec, rounding, traps in itertools.product(
+        (3, 28, 100),
+        (decimal.ROUND_DOWN, decimal.ROUND_HALF_EVEN, decimal.ROUND_UP, decimal.ROUND_CEILING),
+        ([], [decimal.Inexact, decimal.Rounded]),
+    )
+]
+
+
+@pytest.mark.parametrize(("text", "value"), CONTEXT_FREE, ids=plain)
+def test_a_result_does_not_depend_on_the_decimal_context(text: str, value: JsonValue) -> None:
+    for context in CONTEXTS:
+        with decimal.localcontext(context):
+            result = evaluated(text)
+            assert not isinstance(result, Absent | Failed), (text, context)
+            assert same_json(result, value), (text, context)
 
 
 NAN = "(0.0 / 0.0)"

@@ -6,12 +6,15 @@ profile declares (``PGX301`` to ``PGX310``). And neither the checker nor the eva
 any input: text of any shape, in any form, with values of the declared types or of none.
 """
 
+import decimal
+
 from hypothesis import event, given
 from hypothesis import strategies as st
 from tests.property.strategies import (
     any_json,
     arbitrary_expressions,
     checked_inputs,
+    decimal_contexts,
     expressions,
     input_types,
     instances,
@@ -19,8 +22,8 @@ from tests.property.strategies import (
 )
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.cel import Checked, Failed, Form, check, evaluate
-from processgrid.core.diagnostics import ABSENT
+from processgrid.core.cel import Checked, Failed, Form, Value, check, evaluate
+from processgrid.core.diagnostics import ABSENT, Absent
 from processgrid.core.schema.types import Type
 
 EVALUATION_ERRORS = frozenset(f"PGX{number}" for number in range(301, 311))
@@ -75,3 +78,33 @@ def test_the_checker_and_the_evaluator_never_raise(
     else:
         event("rejected")
         assert checked.diagnostics, expression
+
+
+def _outcome(schema: JsonObject, expression: str, value: JsonValue) -> object:
+    """Return what checking and evaluating gives, in a form that compares the digits exactly."""
+    checked = check(expression, {"input": Type(schema)}, form="expression")
+    if not isinstance(checked, Checked):
+        return checked.diagnostics
+    result: Value | Absent | Failed = evaluate(checked, {"input": value})
+    return checked.schema(), result if isinstance(result, Failed) else _exact(result)
+
+
+def _exact(value: JsonValue | Absent) -> object:
+    """Return ``value`` with each number written out, so that ``1.0`` and ``1`` stay apart."""
+    if isinstance(value, list):
+        return [_exact(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _exact(item) for key, item in value.items()}
+    if isinstance(value, decimal.Decimal | bool | int):
+        return (type(value).__name__, str(value))
+    return value
+
+
+@given(checked_inputs(), decimal_contexts)
+def test_the_result_does_not_depend_on_the_decimal_context(
+    drawn: tuple[JsonObject, str, JsonValue], context: decimal.Context
+) -> None:
+    schema, expression, value = drawn
+    expected = _outcome(schema, expression, value)
+    with decimal.localcontext(context):
+        assert _outcome(schema, expression, value) == expected, (expression, value)

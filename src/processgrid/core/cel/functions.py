@@ -9,7 +9,7 @@ import datetime
 import math
 import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import MAX_EMAX, MIN_EMIN, ROUND_DOWN, Context, Decimal
 
 from processgrid.core.schema.regex import compile_portable
 from processgrid.core.schema.regex_syntax import NotPortableError
@@ -48,6 +48,18 @@ _TIMESTAMP = re.compile(
 )
 _DURATION = re.compile(r"-?(?:[0-9]+(?:\.[0-9]+)?(?:h|ms|m|s|us|ns))+")
 _DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(h|ms|m|s|us|ns)")
+_PRODUCT = Context(
+    prec=40,  # pragma: no mutate - any precision that keeps the 34 integer digits is the same
+    rounding=ROUND_DOWN,
+    Emin=MIN_EMIN,
+    Emax=MAX_EMAX,
+    traps=[],
+)
+"""The context of the product of a number of a duration and its unit, whatever the caller's.
+
+The product is below 10**34 (the longest duration in hours, in nanoseconds), so 40 digits rounded
+down lose only digits of its fraction, which ``int`` truncates in any case.
+"""
 _UNITS = {
     "h": 3600 * NANOS,
     "m": 60 * NANOS,
@@ -107,10 +119,10 @@ def parse_duration(text: str) -> Duration | None:
         number = Decimal(written)
         # A number that is still beyond the longest duration in nanoseconds once its fraction of
         # a nanosecond is truncated is out of range in every unit; it is refused before it is
-        # multiplied, which could overflow the decimal context.
+        # multiplied, which would make an integer of every one of its digits.
         if number >= MAX_DURATION + 1:  # pragma: no mutate - '>' gives None at the bound too
             return None
-        total += int(number * _UNITS[unit])
+        total += int(_PRODUCT.multiply(number, _UNITS[unit]))
     return duration_in_range(-total if text.startswith("-") else total)
 
 
@@ -150,10 +162,15 @@ def format_double(value: float) -> str:  # noqa: PLR0911 - one return for each f
     sign = "-" if repr(value).startswith("-") else ""
     if math.isinf(value):
         return sign + "Infinity"
-    exact = Decimal(repr(abs(value))).normalize()
-    digits = "".join(str(digit) for digit in exact.as_tuple().digits)
-    exponent = exact.as_tuple().exponent
+    # The digits of the shortest form, read exactly: normalize() would round to the caller's
+    # decimal context.
+    written = Decimal(repr(abs(value))).as_tuple()
+    exponent = written.exponent
     assert isinstance(exponent, int)  # noqa: S101 - a finite number has an integer exponent
+    digits = "".join(map(str, written.digits))
+    significant = digits.rstrip("0")
+    exponent += len(digits) - len(significant)
+    digits = significant
     k = len(digits)
     n = k + exponent
     if n > 21 or n <= -6:
