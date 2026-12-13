@@ -79,20 +79,29 @@ def _closing_brace(text: str, start: int) -> int | None:
     return None
 
 
-def _expression(text: str, start: int, end: int, problems: list[Problem]) -> Expr | None:
-    """Parse the expression ``text[start:end]``, recording its problems; ``None`` on an error."""
+def _expression(
+    text: str, start: int, end: int, problems: list[Problem], *, standalone: bool = False
+) -> Expr | None:
+    """Parse the expression ``text[start:end]``, recording its problems; ``None`` on an error.
+
+    The length limit counts every code point of an expression on its own, its surrounding
+    whitespace included; of an embedded one, only what lies between that whitespace.
+    """
     inner = text[start:end]
+    first, last = start, end
     start += len(inner) - len(inner.lstrip(_WHITESPACE))
     end -= len(inner) - len(inner.rstrip(_WHITESPACE))
-    if end - start > MAX_LENGTH:
+    if not standalone:
+        first, last = start, end
+    length = last - first
+    if length > MAX_LENGTH:
         problems.append(
             Problem(
                 "PGX005",
-                Span(start, end),
-                f"The expression is {end - start} code points long; at most {MAX_LENGTH} are "
-                "allowed.",
+                Span(first, last),
+                f"The expression is {length} code points long; at most {MAX_LENGTH} are allowed.",
                 expected=MAX_LENGTH,
-                actual=end - start,
+                actual=length,
             )
         )
         return None
@@ -159,7 +168,7 @@ def read(text: str, form: Form) -> Reading:
     """Divide ``text`` by its ``form`` and parse its expressions."""
     problems: list[Problem] = []
     if form == "expression":
-        expr = _expression(text, 0, len(text), problems)
+        expr = _expression(text, 0, len(text), problems, standalone=True)
         return Reading(None if expr is None else Whole(expr), tuple(problems))
     parts = _divide(text, problems)
     if parts is None:

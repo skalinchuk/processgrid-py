@@ -19,6 +19,7 @@ admit nothing, which those properties allow.
 """
 
 import copy
+import decimal
 import functools
 from decimal import Decimal
 
@@ -839,6 +840,51 @@ def pairs(draw: st.DrawFn) -> tuple[JsonObject, JsonObject]:  # noqa: PLR0911 - 
 _SPEC_FILES: dict[str, JsonValue] = {}
 
 
+_UNORDERED = frozenset({"enum", "required", "anyOf", "oneOf", "type"})
+"""The keywords whose lists mean the same in any order."""
+
+
+@st.composite
+def permuted(draw: st.DrawFn, value: JsonValue) -> JsonValue:
+    """Draw ``value`` with the lists and objects whose order means nothing in another order.
+
+    The members of every object, and the lists of ``enum``, ``required``, ``anyOf``, ``oneOf``
+    and ``type``, are drawn in any order; the items of ``prefixItems`` and other data keep theirs.
+    """
+    if isinstance(value, list):
+        return [draw(permuted(item)) for item in value]
+    if not isinstance(value, dict):
+        return value
+    names = draw(st.permutations(list(value)))
+    result: JsonObject = {}
+    for name in names:
+        member = draw(permuted(value[name])) if name not in ("const", "enum") else value[name]
+        if name in _UNORDERED and isinstance(member, list):
+            member = draw(st.permutations(member))
+        result[name] = member
+    return result
+
+
+decimal_contexts: st.SearchStrategy[decimal.Context] = st.builds(
+    decimal.Context,
+    prec=st.integers(min_value=1, max_value=100),
+    rounding=st.sampled_from(
+        [
+            decimal.ROUND_CEILING,
+            decimal.ROUND_DOWN,
+            decimal.ROUND_FLOOR,
+            decimal.ROUND_HALF_DOWN,
+            decimal.ROUND_HALF_EVEN,
+            decimal.ROUND_HALF_UP,
+            decimal.ROUND_UP,
+            decimal.ROUND_05UP,
+        ]
+    ),
+    traps=st.just([decimal.Inexact, decimal.Rounded]) | st.just([]),
+)
+"""Decimal contexts a caller may have set, which no result of the core may depend on."""
+
+
 def validator(*schemas: JsonValue) -> tuple[SchemaSet, list[str]]:
     """Return the specification's schemas with ``schemas`` beside them, and the path of each."""
     if not _SPEC_FILES:
@@ -903,9 +949,12 @@ def input_types(draw: st.DrawFn) -> tuple[JsonObject, dict[str, list[str]]]:
     return schema, paths
 
 
+_DURATIONS = ["1.23456789s", "0.1234567891234567891234m", "2562047.788015215999h", "-1.5h3us"]
+"""Durations whose nanoseconds a product rounded to a decimal context would change."""
+
 _LITERALS: dict[str, st.SearchStrategy[str]] = {
     "int": st.sampled_from(["0", "1", "-1", "7", "9223372036854775807", "-9223372036854775807"]),
-    "double": st.sampled_from(["0.0", "1.5", "-2.25", "1e300", "0.1"]),
+    "double": st.sampled_from(["0.0", "1.5", "-2.25", "1e300", "0.1", "1.23456789012345"]),
     "string": st.sampled_from(["''", "'a'", "'ab-Z'", "'é'", "'12'", "'x y'"]),
     "bool": st.sampled_from(["true", "false"]),
     "list_int": st.sampled_from(["[]", "[1, 2, 3]", "[0]"]),
@@ -969,6 +1018,7 @@ def _expressions(
                 | sub("int").map(lambda e: f"string({e})")
                 | sub("double").map(lambda e: f"string({e})")
                 | sub("string").map(lambda e: f"{e}.lowerAscii()")
+                | st.sampled_from(_DURATIONS).map(lambda e: f"string(duration('{e}'))")
                 | st.tuples(sub("list_string"), sub("int")).map(lambda t: f"{t[0]}[{t[1]}]")
             )
         case "bool":

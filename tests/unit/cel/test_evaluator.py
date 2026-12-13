@@ -4,6 +4,8 @@ Every expression case of the pinned specification (``cases/``, copied unchanged 
 that expects a value, an absent value or an evaluation error is run here.
 """
 
+import decimal
+import itertools
 import json
 import time
 from collections.abc import Mapping
@@ -35,7 +37,7 @@ from processgrid.core.cel.types import (
     Union,
     Untyped,
 )
-from processgrid.core.diagnostics import ABSENT, Absent
+from processgrid.core.diagnostics import ABSENT, Absent, Span
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.schema.types import Type
 
@@ -322,7 +324,7 @@ def test_a_value_converts_by_its_type(value: JsonValue, found: PType, expected: 
         ({"qty": 1}, ITEM),
         ({"sku": "x", "other": 1}, ITEM),
         ({"sku": 1}, ITEM),
-        ({"sku": "x", "more": Decimal("NaN")}, OPEN),
+        ({"more": Decimal("9007199254740993.5")}, OPEN),
         ([], TAGGED),
         ({"k": "c"}, TAGGED),
         ({"k": 1}, TAGGED),
@@ -507,6 +509,89 @@ def test_the_edges_of_arithmetic_and_order(text: str, value: JsonValue) -> None:
     assert evaluated(text) == value
 
 
+CONTEXT_FREE: list[tuple[str, JsonValue]] = [
+    ("string(duration('1.23456789s'))", "1.23456789s"),
+    ("string(duration('1.000000001h'))", "3600.0000036s"),
+    ("string(duration('2562047.788015215999h'))", "9223372036.854777596s"),
+    ("string(duration('0.123456789123456789123456789123456789123456789m'))", "7.407407347s"),
+    ("string(1.23456789)", "1.23456789"),
+    ("string(123456789012345.67)", "123456789012345.67"),
+    ("string(1.2345678901234566e-7)", "1.2345678901234566e-7"),
+    ("string(1.0e21)", "1e+21"),
+    ("string(100.0)", "100"),
+    ("1.23456789 * 3.0", Decimal("3.7037036699999994")),
+    ("input.price * 1.000000001", Decimal("2.5000000025")),
+    ("double('1.2345678901234567')", Decimal("1.2345678901234567")),
+    ("int('9223372036854775807')", 9223372036854775807),
+    ("'${input.price}'", "${input.price}"),
+]
+"""Results whose digits a decimal context of the caller would change if the evaluator used it."""
+
+CONTEXTS = [
+    decimal.Context(prec=prec, rounding=rounding, traps=traps)
+    for prec, rounding, traps in itertools.product(
+        (3, 28, 100),
+        (decimal.ROUND_DOWN, decimal.ROUND_HALF_EVEN, decimal.ROUND_UP, decimal.ROUND_CEILING),
+        ([], [decimal.Inexact, decimal.Rounded]),
+    )
+]
+
+
+@pytest.mark.parametrize(("text", "value"), CONTEXT_FREE, ids=plain)
+def test_a_result_does_not_depend_on_the_decimal_context(text: str, value: JsonValue) -> None:
+    for context in CONTEXTS:
+        with decimal.localcontext(context):
+            result = evaluated(text)
+            assert not isinstance(result, Absent | Failed), (text, context)
+            assert same_json(result, value), (text, context)
+
+
+NAN = "(0.0 / 0.0)"
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        *((f"{NAN} {op} 1.0", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"1.0 {op} {NAN}", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"{NAN} {op} {NAN}", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"{NAN} {op} 1", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"1 {op} {NAN}", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+    ],
+    ids=plain,
+)
+def test_nan_is_in_no_order_and_equal_to_nothing(text: str, value: bool) -> None:
+    assert evaluated(text) is value
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("1 <= 1", True),
+        ("1 <= 2", True),
+        ("2 <= 1", False),
+        ("1 >= 1", True),
+        ("2 >= 1", True),
+        ("1 >= 2", False),
+        ("1.5 <= 1.5", True),
+        ("2.5 <= 1.5", False),
+        ("1.5 >= 2.5", False),
+        ("'a' <= 'a'", True),
+        ("'b' <= 'a'", False),
+        ("'a' >= 'b'", False),
+        ("'b' >= 'a'", True),
+        ("duration('1s') <= duration('1s')", True),
+        ("duration('2s') <= duration('1s')", False),
+        ("duration('1s') >= duration('2s')", False),
+        ("timestamp('2024-01-01T00:00:00Z') >= timestamp('2024-01-01T00:00:00Z')", True),
+        ("timestamp('2024-01-02T00:00:00Z') <= timestamp('2024-01-01T00:00:00Z')", False),
+    ],
+    ids=plain,
+)
+def test_the_inclusive_orders(text: str, value: bool) -> None:
+    assert evaluated(text) is value
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -528,14 +613,64 @@ def test_a_function_that_the_checker_did_not_accept_is_an_internal_error() -> No
         evaluate(unknown, {})
 
 
-def test_a_value_of_no_known_type_converts_as_json() -> None:
-    converted = convert([Decimal("1.5"), {"n": Decimal("2.5")}], Untyped(Type({})))
-    assert converted == [1.5, {"n": 2.5}]
+def test_a_value_of_no_known_type_is_kept_as_it_is() -> None:
+    inner: JsonValue = {"n": Decimal("9007199254740993.5"), "m": [10**30]}
+    value: JsonValue = [Decimal("1.5"), inner]
+    converted = convert(value, Untyped(Type({})))
+    assert converted == value
     assert isinstance(converted, list)
     first, second = converted
-    assert type(first) is float
+    assert type(first) is Decimal
     assert isinstance(second, dict)
-    assert type(second["n"]) is float
+    assert type(second["n"]) is Decimal
+    assert second["m"] == [10**30]
+    # A copy: the result of an evaluation never shares a list or an object with its input.
+    assert converted is not value
+    assert second is not inner
+
+
+EXTRA: JsonValue = {
+    "sku": "x",
+    "big": Decimal("9007199254740993.5"),
+    "tiny": Decimal("1e-400"),
+    "huge": Decimal("1e400"),
+    "whole": 123456789012345678901234567890,
+    "nested": {"deeper": [Decimal("0.1000000000000000000001"), {"n": Decimal("-2.5e-30")}]},
+}
+"""An open object with undeclared members that a binary64 number would not keep exactly."""
+
+
+@pytest.mark.parametrize("text", ["input", "true ? input : input", "[input][0]", "{'o': input}"])
+def test_the_undeclared_members_of_an_open_object_are_kept_exactly(text: str) -> None:
+    schema: JsonObject = {
+        "type": "object",
+        "properties": {"sku": {"type": "string"}},
+        "required": ["sku"],
+        "additionalProperties": True,
+    }
+    checked = check(text, {"input": Type(schema)})
+    assert isinstance(checked, Checked)
+    result = evaluate(checked, {"input": EXTRA})
+    found = result["o"] if isinstance(result, dict) and "o" in result else result
+    assert not isinstance(found, Absent | Failed)
+    assert same_json(found, EXTRA), found
+    assert found == EXTRA
+
+
+def test_undeclared_members_compare_on_one_number_line() -> None:
+    schema: JsonObject = {"type": "object", "properties": {}, "additionalProperties": True}
+    variables = {"a": Type(schema), "b": Type(schema)}
+    checked = check("a == b", variables)
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"a": {"x": 1}, "b": {"x": Decimal("1.0")}}) is True
+    assert evaluate(checked, {"a": {"x": [Decimal("2.5")]}, "b": {"x": [Decimal("2.50")]}}) is True
+    assert (
+        evaluate(
+            checked,
+            {"a": {"x": Decimal("9007199254740993")}, "b": {"x": Decimal("9007199254740992")}},
+        )
+        is False
+    )
 
 
 def test_a_member_reading_an_optional_field_of_a_union_is_absent() -> None:
@@ -620,3 +755,252 @@ def test_a_string_of_many_digits_is_out_of_range_for_int(digits: str) -> None:
 )
 def test_a_string_of_many_digits_in_range_is_an_int(digits: str, value: int) -> None:
     assert evaluated("int(input.id)", with_variable("input", with_input("id", digits))) == value
+
+
+def test_an_object_with_a_tuple_it_does_not_read_is_passed_on_whole() -> None:
+    record: JsonObject = {
+        "type": "object",
+        "properties": {
+            "t": {
+                "type": "array",
+                "prefixItems": [{"type": "string"}],
+                "items": {"type": "integer"},
+            },
+            "n": {"type": "integer"},
+        },
+        "required": ["t", "n"],
+        "additionalProperties": False,
+    }
+    value: JsonValue = {"t": ["a", 3], "n": 1}
+    for text in ("input", "input.n + 1"):
+        checked = check(text, {"input": Type(record)})
+        assert isinstance(checked, Checked), text
+    whole = check("input", {"input": Type(record)})
+    assert isinstance(whole, Checked)
+    assert evaluate(whole, {"input": value}) == value
+
+
+def outcome(text: str, schema: JsonValue, value: JsonValue, form: Form = "expression") -> object:
+    """Return the value of ``text`` over ``input`` of ``schema``, or the code of its error."""
+    checked = check(text, {"input": Type(schema)}, form=form)
+    assert isinstance(checked, Checked), checked
+    result = evaluate(checked, {"input": value})
+    if isinstance(result, Failed):
+        (diagnostic,) = result.diagnostics
+        return diagnostic.code
+    return result
+
+
+RECORD: JsonObject = {
+    "type": "object",
+    "properties": {
+        "n": {"type": "integer", "minimum": 10, "maximum": 20, "multipleOf": 2},
+        "x": {"type": "number", "exclusiveMinimum": 0},
+        "s": {"type": "string", "const": "a", "enum": ["a", "b"]},
+        "e": {"type": "string", "enum": ["p", "q"], "maxLength": 0},
+        "d": {"type": "string", "format": "date"},
+        "p": {"type": "string", "pattern": "^[a-z]+$"},
+        "l": {"type": "array", "items": {"$ref": "#/$defs/small"}, "maxItems": 2},
+        "m": {"type": "object", "additionalProperties": {"type": "integer"}, "maxProperties": 1},
+    },
+    "required": ["n"],
+    "additionalProperties": False,
+    "$defs": {"small": {"type": "integer", "maximum": 3}},
+}
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ({"n": 12}, True),
+        ({"n": 20, "x": Decimal("0.5"), "s": "a", "d": "2024-02-29", "p": "abc"}, True),
+        ({"n": 12, "l": [1, 3], "m": {"k": 1}}, True),
+        ({"n": 5}, False),
+        ({"n": 22}, False),
+        ({"n": 13}, False),
+        ({"n": Decimal("12.0")}, True),
+        ({"n": 12, "x": 0}, False),
+        ({"n": 12, "s": "b"}, False),
+        ({"n": 12, "e": "p"}, False),
+        ({"n": 12, "d": "2023-02-29"}, False),
+        ({"n": 12, "p": "ab1"}, False),
+        ({"n": 12, "l": [1, 4]}, False),
+        ({"n": 12, "l": [1, 2, 3]}, False),
+        ({"n": 12, "m": {"k": 1, "j": 2}}, False),
+    ],
+    ids=str,
+)
+def test_a_scope_value_must_be_valid_against_its_declared_schema(
+    value: JsonValue, valid: bool
+) -> None:
+    for text in ("input.n", "input.n + 1", "has(input.x)"):
+        result = outcome(text, RECORD, value)
+        assert (result != "PGX306") is valid, (text, result)
+    assert outcome("${ input.n }", RECORD, value, "member") == outcome("input.n", RECORD, value)
+
+
+def test_a_value_out_of_its_bounds_is_pgx306() -> None:
+    assert outcome("input", {"type": "integer", "minimum": 10}, 5) == "PGX306"
+    assert outcome("input", {"type": "integer", "minimum": 10}, 10) == 10
+    assert outcome("input", {"type": "string", "const": "a", "enum": ["a", "b"]}, "b") == "PGX306"
+    assert outcome("input", {"type": "string", "const": "a", "enum": ["a", "b"]}, "a") == "a"
+    assert outcome("input", {"type": "string", "enum": ["a", "b"]}, "c") == "PGX306"
+
+
+def test_a_value_is_validated_where_the_variable_is_first_read_only() -> None:
+    variables = {
+        "input": Type({"type": "integer", "minimum": 10}),
+        "other": Type({"type": "integer"}),
+    }
+    checked = check("other + 1", variables)
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"input": 5, "other": 1}) == 2
+    short = check("false && input > 0", variables)
+    assert isinstance(short, Checked)
+    assert evaluate(short, {"input": 5, "other": 1}) is False
+
+
+def test_a_schema_that_holds_no_document_of_its_own() -> None:
+    document: JsonValue = [{"type": "integer", "maximum": 3}]
+    checked = check("input", {"input": Type(document, "/0")})
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"input": 3}) == 3
+    failed = evaluate(checked, {"input": 4})
+    assert isinstance(failed, Failed)
+    assert failed.diagnostics[0].code == "PGX306"
+
+
+def test_a_schema_at_a_pointer_that_must_be_escaped() -> None:
+    document: JsonValue = {
+        "type": "object",
+        "properties": {"a/b %c~": {"type": "integer", "maximum": 3}},
+        "required": ["a/b %c~"],
+        "additionalProperties": False,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.test/x",
+    }
+    position = Type(document, "/properties/a~1b %c~0")
+    assert outcome("input", position.schema, 3) == 3
+    checked = check("input", {"input": position})
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"input": 3}) == 3
+    failed = evaluate(checked, {"input": 4})
+    assert isinstance(failed, Failed)
+    assert failed.diagnostics[0].code == "PGX306"
+
+
+def test_a_root_with_its_own_identifier_resolves_its_references_within_it() -> None:
+    document: JsonObject = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.test/root",
+        "type": "array",
+        "items": {"$ref": "#/$defs/small"},
+        "$defs": {"small": {"type": "integer", "maximum": 3, "multipleOf": 3}},
+    }
+    assert outcome("input", document, [0, 3]) == [0, 3]
+    assert outcome("input", document, [1]) == "PGX306"
+    assert outcome("input", document, [6]) == "PGX306"
+
+
+def test_a_schema_whose_references_do_not_resolve_admits_nothing() -> None:
+    record: JsonObject = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}, "t": {"$ref": "#/$defs/missing"}},
+        "required": ["n"],
+        "additionalProperties": False,
+    }
+    assert outcome("input.n", record, {"n": 1}) == 1
+    assert outcome("input.n", record, {"n": 1, "t": 2}) == "PGX306"
+    endless: JsonObject = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}, "t": {"$ref": "#/$defs/a"}},
+        "required": ["n"],
+        "additionalProperties": False,
+        "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}},
+    }
+    assert outcome("input.n", endless, {"n": 1, "t": 2}) == "PGX306"
+
+
+@pytest.mark.parametrize(
+    ("schema", "value", "expected"),
+    [
+        ({"type": "number", "const": 9007199254740993}, 9007199254740993, "PGX306"),
+        ({"type": "number", "enum": [9007199254740993, 1]}, 9007199254740993, "PGX306"),
+        (
+            {"type": "number", "enum": [9007199254740993, 9007199254740992]},
+            9007199254740993,
+            Decimal("9007199254740992.0"),
+        ),
+        ({"type": "number", "maximum": Decimal("0.1")}, Decimal("0.1"), Decimal("0.1")),
+        (
+            {"type": "number", "exclusiveMinimum": Decimal("0.1")},
+            Decimal("0.10000000000000000001"),
+            "PGX306",
+        ),
+        ({"type": "number", "multipleOf": Decimal("0.3")}, Decimal("0.3"), Decimal("0.3")),
+        (
+            {"type": "array", "items": {"type": "number", "const": 9007199254740993}},
+            [9007199254740993],
+            "PGX306",
+        ),
+        ({"type": "integer", "const": 9007199254740993}, 9007199254740993, 9007199254740993),
+    ],
+    ids=str,
+)
+def test_a_number_its_schema_no_longer_admits_once_converted_to_double_is_pgx306(
+    schema: JsonObject, value: JsonValue, expected: object
+) -> None:
+    assert outcome("input", schema, value) == expected
+
+
+def test_the_counterexample_of_a_double_that_leaves_its_const() -> None:
+    schema: JsonObject = {"type": "number", "const": 9007199254740993}
+    checked = check("input", {"input": Type(schema)})
+    assert isinstance(checked, Checked)
+    failed = evaluate(checked, {"input": 9007199254740993})
+    assert isinstance(failed, Failed)
+    (diagnostic,) = failed.diagnostics
+    assert (diagnostic.code, diagnostic.span) == ("PGX306", Span(0, 5))
+    assert diagnostic.message == (
+        "The value of 'input' does not match its schema once its numbers are converted to double."
+    )
+    assert outcome("input", {"type": "number", "const": 9007199254740992}, 9007199254740992) == (
+        Decimal("9007199254740992.0")
+    )
+
+
+def test_a_number_that_changes_but_stays_admitted_is_converted() -> None:
+    exact = Decimal("0.30000000000000000001")
+    assert outcome("input", {"type": "number"}, exact) == Decimal("0.3")
+    assert outcome("input", {"type": "number", "minimum": Decimal("0.3")}, exact) == Decimal("0.3")
+    assert (
+        outcome("input", {"type": "number", "exclusiveMinimum": Decimal("0.3")}, exact) == "PGX306"
+    )
+
+
+@pytest.mark.parametrize(
+    ("schema", "value"),
+    [
+        ({"type": "integer"}, True),
+        ({"type": "integer"}, "1"),
+        ({"type": "integer", "multipleOf": 2}, "2"),
+        ({"type": "number"}, False),
+        ({"type": "integer"}, Decimal("1.5")),
+    ],
+    ids=[
+        "true-for-integer",
+        "string-for-integer",
+        "string-with-a-step",
+        "false-for-number",
+        "fraction-for-integer",
+    ],
+)
+def test_a_value_of_another_kind_than_its_schema_is_pgx306(
+    schema: JsonObject, value: JsonValue
+) -> None:
+    assert outcome("input", schema, value) == "PGX306"
+
+
+def test_a_format_that_is_not_a_name_asserts_nothing() -> None:
+    assert outcome("input", {"type": "string", "format": ["date"]}, "x") == "x"
+    assert outcome("input", {"type": "string", "format": "nonsense"}, "x") == "x"

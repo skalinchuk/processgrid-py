@@ -30,6 +30,7 @@ from processgrid.core.cel.parser import parse
 from processgrid.core.cel.templates import Form
 from processgrid.core.cel.types import BOOL, STRING
 from processgrid.core.cel.types import INT as COUNT_TYPE
+from processgrid.core.diagnostics import Span
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.schema.types import Type
 
@@ -759,3 +760,133 @@ def test_the_facts_kept_past_a_mistake_are_only_those_that_hold(
     text: str, found: list[str]
 ) -> None:
     assert narrowing_codes(text) == found
+
+
+# --- Types that differ only in the order their schemas list things ------------------------------
+
+XY: JsonObject = {"type": "string", "enum": ["x", "y"]}
+YX: JsonObject = {"type": "string", "enum": ["y", "x"]}
+VARIANT_A: JsonObject = {
+    "type": "object",
+    "properties": {"kind": {"type": "string", "const": "a"}, "n": {"type": "integer"}},
+    "required": ["kind", "n"],
+    "additionalProperties": False,
+}
+VARIANT_B: JsonObject = {
+    "type": "object",
+    "properties": {"kind": {"type": "string", "const": "b"}, "s": {"type": "string"}},
+    "required": ["kind", "s"],
+    "additionalProperties": False,
+}
+AB_UNION: JsonObject = {"oneOf": [VARIANT_A, VARIANT_B]}
+BA: list[JsonValue] = [VARIANT_B, VARIANT_A]
+BA_UNION: JsonObject = {"anyOf": BA}
+
+
+def _within(kind: str, schema: JsonObject) -> JsonObject:
+    match kind:
+        case "map":
+            return {"type": "object", "additionalProperties": schema}
+        case "list":
+            return {"type": "array", "items": schema}
+        case "object":
+            return {
+                "type": "object",
+                "properties": {"f": schema},
+                "required": ["f"],
+                "additionalProperties": False,
+            }
+        case _:
+            return schema
+
+
+@pytest.mark.parametrize("kind", ["plain", "map", "list", "object"])
+@pytest.mark.parametrize(
+    ("first", "second"), [(XY, YX), (AB_UNION, BA_UNION)], ids=["enum", "union"]
+)
+def test_a_conditional_joins_types_listed_in_another_order(
+    kind: str, first: JsonObject, second: JsonObject
+) -> None:
+    variables = {"a": Type(_within(kind, first)), "b": Type(_within(kind, second))}
+    for text in ("true ? a : b", "false ? b : a", "a == b", "[a, b]", "{'p': a, 'q': b}"):
+        assert isinstance(check(text, variables), Checked), text
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (
+            {"type": ["string", "null"], "enum": ["x", "y", None]},
+            {"type": ["null", "string"], "enum": [None, "y", "x"]},
+        ),
+        ({"oneOf": [VARIANT_A, VARIANT_B, {"type": "null"}]}, {"anyOf": [{"type": "null"}, *BA]}),
+    ],
+    ids=["enum", "union"],
+)
+def test_a_conditional_joins_nullable_types_listed_in_another_order(
+    first: JsonObject, second: JsonObject
+) -> None:
+    assert isinstance(check("true ? a : b", {"a": Type(first), "b": Type(second)}), Checked)
+
+
+def test_a_conditional_still_refuses_different_enumerations_and_variants() -> None:
+    other_enum: JsonObject = {"type": "string", "enum": ["x", "z"]}
+    variables = {
+        "a": Type(_within("map", XY)),
+        "b": Type(_within("map", other_enum)),
+        "u": Type(AB_UNION),
+        "v": Type({"oneOf": [VARIANT_A, {**VARIANT_B, "required": ["kind"]}]}),
+    }
+    for text in ("true ? a : b", "true ? u : v"):
+        result = check(text, variables)
+        assert isinstance(result, Rejected), text
+        assert [d.code for d in result.diagnostics] == ["PGX208"], text
+
+
+# --- Tuples ---------------------------------------------------------------------------------------
+
+TUPLE: JsonObject = {
+    "type": "array",
+    "prefixItems": [{"type": "string"}],
+    "items": {"type": "integer"},
+}
+
+
+@pytest.mark.parametrize("text", ["input[0]", "input[1] + 1", "size(input)", "input"])
+def test_reading_a_tuple_is_pgx217_where_it_is_read(text: str) -> None:
+    result = check(text, {"input": Type(TUPLE)})
+    assert isinstance(result, Rejected), text
+    (diagnostic,) = result.diagnostics
+    start = text.index("input")
+    assert (diagnostic.code, diagnostic.span) == ("PGX217", Span(start, start + 5)), text
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        TUPLE,
+        {**TUPLE, "items": False},
+        {"type": "array", "prefixItems": [{"type": "integer"}], "items": {"type": "integer"}},
+        {"type": "array", "prefixItems": [], "items": {"type": "integer"}},
+    ],
+)
+def test_a_tuple_field_is_pgx217_where_it_is_read(schema: JsonObject) -> None:
+    record: JsonObject = {
+        "type": "object",
+        "properties": {"t": schema, "n": {"type": "integer"}},
+        "required": ["t", "n"],
+        "additionalProperties": False,
+    }
+    result = check("input.n + input.t[1]", {"input": Type(record)})
+    assert isinstance(result, Rejected)
+    (diagnostic,) = result.diagnostics
+    text = "input.n + input.t[1]"
+    assert (diagnostic.code, diagnostic.span) == ("PGX217", Span(10, 17)), text
+    assert diagnostic.actual == "/properties/t"
+    assert isinstance(check("input.n + 1", {"input": Type(record)}), Checked)
+
+
+def test_a_tuple_that_is_not_read_is_no_error() -> None:
+    assert isinstance(
+        check("other + 1", {"input": Type(TUPLE), "other": Type({"type": "integer"})}), Checked
+    )

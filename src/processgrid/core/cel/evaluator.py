@@ -60,12 +60,25 @@ from processgrid.core.cel.types import (
     PType,
     Union,
 )
+from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import ABSENT, Absent, Diagnostic, Span
 
 type CelValue = (
-    bool | int | float | str | Timestamp | Duration | list[CelValue] | dict[str, CelValue] | None
+    bool
+    | int
+    | float
+    | Decimal
+    | str
+    | Timestamp
+    | Duration
+    | list[CelValue]
+    | dict[str, CelValue]
+    | None
 )
-"""A value at run time: a ``double`` is a ``float``, a list a ``list`` and a map a ``dict``."""
+"""A value at run time: a ``double`` is a ``float``, a list a ``list`` and a map a ``dict``.
+
+A ``Decimal`` is a number of a member that an open object does not declare, kept as it is written.
+"""
 
 type Value = JsonValue
 """The value of an expression, as JSON data: a ``double`` is a ``Decimal`` of its shortest form."""
@@ -136,7 +149,7 @@ def _text(value: CelValue) -> str:
 def _to_json(value: CelValue, span: Span) -> JsonValue:
     """Convert a value of CEL to JSON data (``PGX307`` for a number that is not finite)."""
     match value:
-        case bool() | int() | str() | None:
+        case bool() | int() | Decimal() | str() | None:
             return value
         case float():
             if not math.isfinite(value):
@@ -164,13 +177,11 @@ class MismatchError(Exception):
 
 
 def _generic(value: JsonValue) -> CelValue:
-    """Convert a JSON value of no known schema: a member that an open object does not declare."""
+    """Keep a JSON value of no known type as it is: a member that an open object does not declare.
+
+    It cannot be read, only passed on with its object, so its numbers stay exact.
+    """
     match value:
-        case Decimal():
-            number = float(value)
-            if not math.isfinite(number):
-                raise MismatchError
-            return number
         case list():
             return [_generic(item) for item in value]
         case dict():
@@ -279,8 +290,8 @@ def equal(first: CelValue, second: CelValue) -> bool:
     """Equality of CEL: lists by element, maps by key, numbers on one number line."""
     if isinstance(first, bool) or isinstance(second, bool):
         return type(first) is type(second) and first == second
-    if isinstance(first, int | float):
-        return isinstance(second, int | float) and first == second
+    if isinstance(first, int | float | Decimal):
+        return isinstance(second, int | float | Decimal) and first == second
     if isinstance(first, list):
         return (
             isinstance(second, list)
@@ -292,23 +303,31 @@ def equal(first: CelValue, second: CelValue) -> bool:
     return type(first) is type(second) and first == second
 
 
-def _less(first: CelValue, second: CelValue) -> bool:
+def _less(first: CelValue, second: CelValue, *, inclusive: bool = False) -> bool:
+    """Whether ``first`` comes before ``second``, or is equal to it when ``inclusive``.
+
+    The inclusive order is not the negation of the strict one: NaN is in no order, as in CEL.
+    """
     if isinstance(first, Timestamp | Duration):
         assert isinstance(second, Timestamp | Duration)  # noqa: S101 - the checker allowed one type
-        return first.nanos < second.nanos
+        return _before(first.nanos, second.nanos, inclusive=inclusive)
     if isinstance(first, str):
         assert isinstance(second, str)  # noqa: S101 - the checker allowed one type
-        return first < second
+        return first <= second if inclusive else first < second
     assert isinstance(first, int | float)  # noqa: S101 - the checker allowed only numbers here
     assert isinstance(second, int | float)  # noqa: S101 - the checker allowed only numbers here
-    return first < second
+    return _before(first, second, inclusive=inclusive)
+
+
+def _before(first: float, second: float, *, inclusive: bool) -> bool:
+    return first <= second if inclusive else first < second
 
 
 _ORDER: dict[str, Callable[[CelValue, CelValue], bool]] = {
     "<": _less,
     ">": lambda a, b: _less(b, a),
-    "<=": lambda a, b: not _less(b, a),
-    ">=": lambda a, b: not _less(a, b),
+    "<=": lambda a, b: _less(a, b, inclusive=True),
+    ">=": lambda a, b: _less(b, a, inclusive=True),
 }
 
 
@@ -354,14 +373,30 @@ class _Evaluator:
         if name not in self.converted:
             if name not in self.values:
                 raise _fail("PGX306", expr.span, f"The variable '{name}' has no value.")
+            value = self.values[name]
+            mismatch = _fail(
+                "PGX306", expr.span, f"The value of '{name}' does not match its schema."
+            )
+            # The type keeps the kind of each value only; the schema asserts the rest.
+            declared = Declared(self.checked.variables[name])
+            if not declared.admits(value):
+                raise mismatch
             try:
-                self.converted[name] = convert(self.values[name], self.checked.types[name])
+                converted = convert(value, self.checked.types[name])
             except MismatchError:
+                raise mismatch from None
+            # A number converted to the nearest double may no longer be one the schema admits,
+            # as 9007199254740993 under const: 9007199254740993 becomes 9007199254740992.
+            # The converted numbers are finite: the span, that of PGX307, is never used.
+            back = _to_json(converted, expr.span)  # pragma: no mutate - see above
+            if back != value and not declared.admits(back):
                 raise _fail(
                     "PGX306",
                     expr.span,
-                    f"The value of '{name}' does not match its schema.",
-                ) from None
+                    f"The value of '{name}' does not match its schema once its numbers are "
+                    "converted to double.",
+                )
+            self.converted[name] = converted
         return self.converted[name]
 
     def member(self, expr: Expr, operand: CelValue, name: str, span: Span) -> CelValue:

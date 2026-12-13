@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from processgrid.core._json import JsonValue
+from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel.types import (
     BOOL,
     DOUBLE,
@@ -286,6 +286,34 @@ def test_sameness_ignores_the_order_of_fields() -> None:
     assert not same(AB, AB.narrowed(frozenset({"a"})))
 
 
+def test_sameness_ignores_the_order_of_enumerations_and_variants() -> None:
+    xy, yx = Enum(("x", "y")), Enum(("y", "x"))
+    ba = Union("k", (("b", B), ("a", A)))
+    pairs: list[tuple[PType, PType]] = [(xy, yx), (AB, ba)]
+    for first, second in pairs:
+        assert same(first, second)
+        assert same(second, first)
+        assert same(ListOf(first), ListOf(second))
+        assert same(MapOf(first), MapOf(second))
+        assert same(Nullable(first), Nullable(second))
+        assert same(
+            Object((("f", Field(first, required=True)),)),
+            Object((("f", Field(second, required=True)),)),
+        )
+        assert common(first, second) == first
+        assert common(MapOf(first), MapOf(second)) == MapOf(first)
+    assert same(Enum(("x", "y", "x")), xy)
+    assert not same(xy, Enum(("x",)))
+    assert not same(Enum(("x",)), xy)
+    assert not same(xy, Enum(("x", "z")))
+    assert not same(ba, Union("j", ba.variants))
+    assert not same(ba, Union("k", (("b", A), ("a", B))))
+    assert not same(ba, Union("k", (("b", B),)))
+    assert not same(Union("k", (("b", B),)), ba)
+    assert same(ba.narrowed(frozenset({"a"})), AB.narrowed(frozenset({"a"})))
+    assert not same(ba.narrowed(frozenset({"a"})), AB.narrowed(frozenset({"b"})))
+
+
 def test_types_of_different_kinds_are_not_the_same_and_have_no_common_type() -> None:
     item = Object((("a", Field(INT, required=True)),))
     tagged = Union("k", (("x", Object((("k", Field(Enum(("x",)), required=True)),))),))
@@ -348,3 +376,32 @@ def test_exporting_a_whole_document_keeps_it() -> None:
         "$defs": {"A": {"type": "integer"}},
     }
     assert export(Type(document)) == document
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}},
+        {"type": "array", "prefixItems": [{"type": "integer"}], "items": {"type": "integer"}},
+        {"type": "array", "prefixItems": [{"type": "integer"}], "items": False},
+        {"type": "array", "prefixItems": [], "items": {"type": "integer"}},
+    ],
+)
+def test_a_tuple_has_no_type(schema: JsonObject) -> None:
+    position = Type(schema)
+    assert from_schema(position) == Untyped(position)
+    nullable_tuple = Type({**schema, "type": ["array", "null"]})
+    assert from_schema(nullable_tuple) == Untyped(nullable_tuple)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": ["array", "null"]},
+        {"type": ["null", "array"], "enum": [[1], None]},
+        {"type": ["array", "null"], "enum": [[1]]},
+    ],
+)
+def test_a_schema_without_a_type_has_none_with_null_beside_it(schema: JsonValue) -> None:
+    position = Type(schema)
+    assert from_schema(position) == Untyped(position)
