@@ -27,7 +27,13 @@ from processgrid.core.schema.assignability.patterns import (
     counterexample,
 )
 from processgrid.core.schema.assignability.positions import Node, UndecidedError, follow
-from processgrid.core.schema.assignability.values import json_equal, kind, to_json_number
+from processgrid.core.schema.assignability.values import (
+    MAX_EXPONENT,
+    TooLargeNumberError,
+    json_equal,
+    kind,
+    to_json_number,
+)
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import Assignable, NotAssignable, OverLimit, Verdict
 
@@ -550,6 +556,11 @@ def compare(source: Type, target: Type) -> Verdict:
         # ``None`` would be as false as ``False``: the mutants of this line are equivalent.
         end = _root(target, in_source=False)  # pragma: no mutate - see above
         return _Comparison().run(start, end)
+    except TooLargeNumberError:
+        return OverLimit(
+            f"a number of the comparison is 10 to the power {MAX_EXPONENT + 1} or more, or has "
+            f"more than {MAX_EXPONENT} decimal places: it is not compared exactly"
+        )
     except UndecidedError as error:
         if error.in_source:
             return NotAssignable(error.pointer, target.pointer, f"not decided: {error.reason}")

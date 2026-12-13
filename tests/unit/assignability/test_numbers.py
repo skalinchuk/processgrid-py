@@ -22,6 +22,9 @@ from processgrid.core.schema.assignability.bounds import (
     upper,
 )
 from processgrid.core.schema.assignability.values import (
+    MAX_EXPONENT,
+    TooLargeNumberError,
+    exact,
     identity,
     is_number,
     json_equal,
@@ -115,6 +118,43 @@ def test_a_number_is_written_exactly(value: Fraction, text: str) -> None:
     assert str(number) == text
     assert Fraction(number) == value
     assert isinstance(number, int) == (value.denominator == 1)
+
+
+@pytest.mark.parametrize(
+    ("number", "value"),
+    [
+        (Decimal("1e1000"), Fraction(10**1000)),
+        (Decimal("-9.5e1000"), Fraction(-95 * 10**999)),
+        (Decimal("1e-1000"), Fraction(1, 10**1000)),
+        (Decimal("-1.5e-999"), Fraction(-15, 10**1000)),
+        (Decimal("0.1"), Fraction(1, 10)),
+        (Decimal("0"), Fraction(0)),
+        (10**1001 - 1, Fraction(10**1001 - 1)),
+        (-(10**1001) + 1, Fraction(-(10**1001) + 1)),
+    ],
+)
+def test_numbers_up_to_the_limit_are_exact(number: int | Decimal, value: Fraction) -> None:
+    assert MAX_EXPONENT == 1000
+    assert exact(number) == value
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        Decimal("1e1001"),
+        Decimal("-1e1001"),
+        Decimal("9.99e1001"),
+        Decimal("1e-1001"),
+        Decimal("1.5e-1000"),
+        Decimal("1e50000000"),
+        Decimal("-1e-50000000"),
+        10**1001,
+        -(10**1001),
+    ],
+)
+def test_numbers_beyond_the_limit_are_not_computed(number: int | Decimal) -> None:
+    with pytest.raises(TooLargeNumberError):
+        exact(number)
 
 
 def test_counts_and_keywords() -> None:

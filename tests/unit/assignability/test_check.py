@@ -1,6 +1,7 @@
 """The steps of the assignability algorithm, its conservative cases and its limits."""
 
 import sys
+import time
 from decimal import Decimal
 
 import pytest
@@ -573,6 +574,30 @@ def test_a_large_lattice_is_compared_by_its_bounds() -> None:
 
 def array(**keywords: JsonValue) -> JsonObject:
     return {"type": "array", **keywords}
+
+
+def test_a_number_beyond_the_exponent_limit_is_over_the_limit() -> None:
+    def pair(exponent: int) -> tuple[JsonObject, JsonObject]:
+        low, high = Decimal(f"-1e{exponent}"), Decimal(f"1e{exponent}")
+        source: JsonObject = {
+            "type": "number",
+            "multipleOf": Decimal("0.1"),
+            "minimum": low,
+            "maximum": high,
+        }
+        return source, {"type": "number", "multipleOf": Decimal("0.05"), "minimum": low}
+
+    started = time.perf_counter()
+    verdict = answer(*pair(50_000_000))
+    assert time.perf_counter() - started < 2
+    assert verdict == OverLimit(
+        "a number of the comparison is 10 to the power 1001 or more, or has more than 1000 "
+        "decimal places: it is not compared exactly"
+    )
+    assert isinstance(answer(*pair(1001)), OverLimit)
+    yes(*pair(1000))
+    assert isinstance(answer({"const": Decimal("1e-1001")}, NUMBER), OverLimit)
+    assert isinstance(answer({"const": 10**1001}, INTEGER), OverLimit)
 
 
 def test_the_lengths_of_arrays() -> None:

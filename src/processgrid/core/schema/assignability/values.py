@@ -1,7 +1,9 @@
 """JSON values as assignability compares them: exact numbers, and equality as JSON data.
 
 Values are compared as JSON data: ``true`` is not ``1``, ``1`` is ``1.0``, and ``"1"`` is neither.
-Numbers are compared as the exact rationals they stand for, never as binary floating point.
+Numbers are compared as the exact rationals they stand for, never as binary floating point. The
+exact integers grow with the exponents of the numbers, so a number beyond ``MAX_EXPONENT`` stops
+the comparison: ``TooLargeNumberError``, which the comparison answers as over its limits.
 """
 
 from decimal import Decimal, localcontext
@@ -13,6 +15,19 @@ from processgrid.core._json import JsonValue
 type Number = int | Decimal
 """A JSON number as the core holds it."""
 
+MAX_EXPONENT = 1000
+"""The largest power of ten of a number compared exactly, and the most decimal places it has.
+
+It is the limit the profile's own check puts on the exponents it computes with exactly. Within it
+the exact integers have a few thousand digits at most, and every step of the comparison is quick.
+"""
+
+_TOO_LARGE = 10 ** (MAX_EXPONENT + 1)
+
+
+class TooLargeNumberError(Exception):
+    """A number is too large, or has too many decimal places, to be compared exactly."""
+
 
 def is_number(value: JsonValue) -> TypeGuard[Number]:
     """Tell whether ``value`` is a JSON number (a boolean is not)."""
@@ -20,7 +35,17 @@ def is_number(value: JsonValue) -> TypeGuard[Number]:
 
 
 def exact(number: Number) -> Fraction:
-    """Return the exact rational value of a JSON number."""
+    """Return the exact rational value of a JSON number.
+
+    A number of 10 to the power ``MAX_EXPONENT`` + 1 or more, or with more than ``MAX_EXPONENT``
+    decimal places, raises ``TooLargeNumberError``: its exact value is not computed.
+    """
+    if isinstance(number, Decimal):
+        places = len(number.as_tuple().digits) - 1 - number.adjusted()
+        if number.adjusted() > MAX_EXPONENT or places > MAX_EXPONENT:
+            raise TooLargeNumberError
+    elif abs(number) >= _TOO_LARGE:
+        raise TooLargeNumberError
     return Fraction(number)
 
 
