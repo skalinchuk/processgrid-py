@@ -21,7 +21,7 @@ from processgrid.core.schema.verdict import Assignable, NotAssignable
 
 CASES = Path(__file__).parent / "cases"
 PREFIX = "validation-assignability-"
-EXPECTED_CASES = 251
+EXPECTED_CASES = 253
 
 
 @dataclass(frozen=True)
