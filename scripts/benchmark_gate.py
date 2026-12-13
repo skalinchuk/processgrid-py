@@ -39,11 +39,16 @@ Without ``--require-baseline`` the baseline may name no benchmark at all (before
 import), which is reported on a line of its own; every attempt must still measure at least one
 benchmark besides the calibration.
 
+Only a positive finite number is a measurement: a time, a ratio and a baseline entry that is
+zero, negative, not a number or infinite fails the gate, naming the benchmark, whether it is
+measured, imported or compared.
+
 The exit code is 0 when the gate passes, 3 when it fails because a required baseline is missing,
 which measuring again cannot change, and 1 when it fails otherwise.
 """
 
 import json
+import math
 import re
 import sys
 import tomllib
@@ -63,6 +68,14 @@ class BenchmarkGateError(Exception):
     """The results or the baseline cannot be used."""
 
 
+def _measure(value: object) -> float | None:
+    """Return ``value`` as a positive finite number, or None when it is not one."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number > 0 else None
+
+
 def threshold() -> float:
     """Return the largest allowed relative slowdown, such as 0.05 for 5 %."""
     with (ROOT / "pyproject.toml").open("rb") as stream:
@@ -79,11 +92,23 @@ def attempt_ratios(path: Path) -> dict[str, float]:
     except (KeyError, TypeError, ValueError) as error:
         raise BenchmarkGateError(f"{path} is not a benchmark result: {error!r}") from error
     reference = times.pop(CALIBRATION, None)
-    if reference is None or reference <= 0:
-        raise BenchmarkGateError(f"no usable {CALIBRATION} result in {path}")
+    if reference is None or _measure(reference) is None:
+        raise BenchmarkGateError(f"no usable {CALIBRATION} result in {path}: {reference}")
     if not times:
         raise BenchmarkGateError(f"no benchmark besides the calibration was measured in {path}")
-    return {name: value / reference for name, value in sorted(times.items())}
+    ratios: dict[str, float] = {}
+    for name, value in sorted(times.items()):
+        if _measure(value) is None:
+            raise BenchmarkGateError(
+                f"{name} in {path}: the time {value} is not a positive finite number"
+            )
+        ratio = _measure(value / reference)
+        if ratio is None:
+            raise BenchmarkGateError(
+                f"{name} in {path}: the ratio {value} / {reference} is not a positive finite number"
+            )
+        ratios[name] = ratio
+    return ratios
 
 
 def best_ratios(attempts: list[dict[str, float]]) -> dict[str, float]:
@@ -107,6 +132,12 @@ def load_baseline(path: Path) -> dict[str, float]:
         raise BenchmarkGateError(
             f"the baseline {path} is not an object of benchmarks: {error!r}"
         ) from error
+    wrong = [f"{name}: {value}" for name, value in recorded.items() if _measure(value) is None]
+    if wrong:
+        raise BenchmarkGateError(
+            f"the baseline {path} has ratios that are not positive finite numbers: "
+            + ", ".join(wrong)
+        )
     return recorded
 
 
@@ -133,6 +164,17 @@ def compare(
             failures.append(
                 f"{name}: in the baseline but not measured in every attempt"
                 " (remove it from the baseline with the change that removes it)"
+            )
+            continue
+        unusable = [
+            ratio
+            for ratio in (*(r[name] for r in attempts), baseline.get(name, 1.0))
+            if _measure(ratio) is None
+        ]
+        if unusable:
+            failures.append(
+                f"{name}: the ratios {', '.join(map(str, unusable))} are not positive finite"
+                " numbers"
             )
             continue
         shown = ", ".join(f"{ratios[name]:.4f}" for ratios in attempts)
