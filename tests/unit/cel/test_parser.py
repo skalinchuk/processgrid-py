@@ -1016,6 +1016,43 @@ def test_nesting_is_stopped_where_it_goes_too_deep() -> None:
     )
 
 
+EMPTY_INNERMOST: list[Callable[[int], str]] = [
+    lambda n: "[" * n + "]" * n,
+    lambda n: "{'a': " * (n - 1) + "{}" + "}" * (n - 1),
+    lambda n: "[" * (n - 1) + "{}" + "]" * (n - 1),
+    lambda n: "f(" * (n - 1) + "g()" + ")" * (n - 1),
+]
+
+
+@pytest.mark.parametrize("make", EMPTY_INNERMOST, ids=plain)
+def test_an_empty_literal_or_call_at_the_limit_has_the_depth_1(make: Callable[[int], str]) -> None:
+    assert depth(parse(make(32)).expr) == 32
+    problem = error(make(33))
+    assert (problem.code, problem.expected, problem.actual) == ("PGX005", 32, 33)
+    assert problem.message == (
+        "The expression is nested more than 32 deep; at most 32 levels are allowed."
+    )
+
+
+def test_a_node_with_parts_at_the_limit_is_stopped_with_the_depth_it_proves() -> None:
+    problem = error("a[" * 32 + "1" + "]" * 32)
+    assert (problem.code, problem.span, problem.actual) == ("PGX005", Span(63, 64), 33)
+    assert depth(parse("a[" * 31 + "1" + "]" * 31).expr) == 32
+    call = error("f(" * 31 + "g(1)" + ")" * 31)
+    assert (call.code, call.span, call.actual) == ("PGX005", Span(62, 63), 33)
+    member = error("x.f(" * 31 + "x.g()" + ")" * 31)
+    assert (member.code, member.span, member.actual) == ("PGX005", Span(126, 127), 33)
+    assert member.message == call.message == problem.message
+    assert problem.message == (
+        "The expression is nested more than 32 deep; at most 32 levels are allowed."
+    )
+    for opening, closing in (("{'a': ", "}"), ("[", "]")):
+        literal = error(opening * 32 + "1" + closing * 32)
+        assert (literal.code, literal.actual) == ("PGX005", 33)
+        assert literal.span == Span(len(opening) * 31, len(opening) * 31 + 1)
+        assert literal.message == problem.message
+
+
 def test_the_depth_of_a_tree() -> None:
     assert depth(Ident("a")) == 1
     assert depth(Unary("-", Literal("int", 1))) == 2
