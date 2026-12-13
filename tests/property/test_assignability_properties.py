@@ -200,14 +200,10 @@ _NARROWED_TARGET = _two_members(
     },
 )
 
-_UNSOUND = "the engine still decides this pair as assignable"
-
 
 @given(pairs_with_an_instance())
-@example(({"type": "array"}, _RECURSIVE_ARRAY, [1])).xfail(raises=AssertionError, reason=_UNSOUND)
-@example((_SHARED_SOURCE, _NARROWED_TARGET, {"u": {"kind": "a"}, "w": {"kind": "b"}})).xfail(
-    raises=AssertionError, reason=_UNSOUND
-)
+@example(({"type": "array"}, _RECURSIVE_ARRAY, [1]))
+@example((_SHARED_SOURCE, _NARROWED_TARGET, {"u": {"kind": "a"}, "w": {"kind": "b"}}))
 def test_every_instance_of_an_assignable_source_validates_against_the_target(
     pair: tuple[JsonObject, JsonObject, JsonValue],
 ) -> None:
