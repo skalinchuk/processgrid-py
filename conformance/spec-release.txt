@@ -9,4 +9,4 @@
 # empty. PROCESSGRID_SPEC_ARCHIVE=<file> makes it use a local copy of the archive instead of `url`.
 version=0.2.0
 url=https://github.com/skalinchuk/processgrid-spec/releases/download/v0.2.0/processgrid-spec-0.2.0.tar.gz
-sha256=3730ceaeb43b2731f4fb1959b7baaa371d0ddd8c38eec518a79efcecf5d81d59
+sha256=44aa7f3beca49e5dd7f39b69f2ffaad717fa95e9d548bfaaee8a57e5928d8533

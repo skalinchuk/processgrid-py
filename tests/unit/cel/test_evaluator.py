@@ -52,16 +52,6 @@ def plain(value: object) -> str | None:
 
 
 CASES = Path(__file__).parent / "cases"
-SPEC_INCONSISTENT = {
-    "expression-extension-distinct-objects": (
-        "the elements of the list literal have no common type (int and double), so the profile "
-        "requires PGX208"
-    ),
-    "expression-extension-lower-ascii": (
-        "the case keeps 'T' upper case, but lowerAscii maps every A-Z to a-z"
-    ),
-}
-"""Cases whose expectation contradicts the profile's text (reported to the specification)."""
 
 
 def load(path: Path) -> dict[str, JsonValue]:
@@ -110,16 +100,7 @@ def cases() -> list[Path]:
 
 
 def params() -> list[object]:
-    return [
-        pytest.param(
-            path,
-            id=path.stem,
-            marks=pytest.mark.xfail(strict=True, reason=SPEC_INCONSISTENT[path.stem]),
-        )
-        if path.stem in SPEC_INCONSISTENT
-        else pytest.param(path, id=path.stem)
-        for path in cases()
-    ]
+    return [pytest.param(path, id=path.stem) for path in cases()]
 
 
 def test_the_cases_are_found() -> None:
@@ -141,16 +122,6 @@ def test_a_case_gives_its_value_or_its_error(path: Path) -> None:
         case _:
             assert isinstance(result, Failed)
             assert expect["code"] in [diagnostic.code for diagnostic in result.diagnostics]
-
-
-def test_what_the_profile_gives_where_a_case_contradicts_it() -> None:
-    distinct = load(CASES / "expression-extension-distinct-objects.yaml")
-    assert run(distinct) == "rejected"
-    lower = load(CASES / "expression-extension-lower-ascii.yaml")
-    expect = lower["expect"]
-    assert isinstance(expect, dict)
-    assert expect["value"] == "ab-z ÉTÉ"
-    assert run(lower) == "ab-z ÉtÉ"
 
 
 # --- The semantics, one by one -------------------------------------------------------------------

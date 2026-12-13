@@ -59,11 +59,13 @@ expression-evaluation-value-outside-type-fraction-for-integer
 expression-evaluation-value-outside-type-missing-required-field
 expression-evaluation-value-outside-type-string-for-number
 expression-extension-distinct
+expression-extension-distinct-objects
 expression-extension-greatest-and-least-of-lists
 expression-extension-greatest-and-least-readings
 expression-extension-greatest-ints
 expression-extension-greatest-single
 expression-extension-least-doubles
+expression-extension-lower-ascii
 expression-extension-lower-ascii-enum
 expression-extension-slice
 expression-extension-slice-empty

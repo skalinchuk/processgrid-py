@@ -38,13 +38,6 @@ PARSER_CODES = frozenset(
     {f"PGX00{n}" for n in range(1, 10)}
     | {"PGX101", "PGX102", "PGX103", "PGX106", "PGX107", "PGX109", "PGX110", "PGX116", "PGX118"}
 )
-SPEC_INCONSISTENT = frozenset({"expression-extension-distinct-objects"})
-"""Cases whose expectation contradicts the profile's text (reported to the specification).
-
-``[{'a': 1}, {'a': 1.0}, {'a': 2}].distinct()`` expects a value, but the elements of the list
-literal have no common type by "Operators and calls" (``int`` and ``double`` have none), so the
-text requires ``PGX208``.
-"""
 
 
 def load(path: Path) -> dict[str, JsonValue]:
@@ -120,10 +113,6 @@ def test_a_case_with_a_static_error_gets_its_code(path: Path) -> None:
 def test_a_case_with_a_value_passes_the_checker(path: Path) -> None:
     case = load(path)
     result = case_check(case)
-    if path.stem in SPEC_INCONSISTENT:
-        assert isinstance(result, Rejected)
-        assert [d.code for d in result.diagnostics] == ["PGX208"]
-        return
     assert isinstance(result, Checked)
 
 
@@ -136,8 +125,6 @@ def test_the_schema_of_each_case_with_a_value() -> None:
     equal: list[str] = []
     different: list[str] = []
     for path in cases({"value", "absent"}):
-        if path.stem in SPEC_INCONSISTENT:
-            continue
         case = load(path)
         result = case_check(case)
         assert isinstance(result, Checked)
@@ -147,7 +134,7 @@ def test_the_schema_of_each_case_with_a_value() -> None:
         (equal if schema == expect["type"] else different).append(path.stem)
         print(f"{path.stem}: {schema!r} expected {expect['type']!r}")
     print(f"{len(equal)} equal as JSON data, {len(different)} different: {different}")
-    assert (len(equal), different) == (201, [])
+    assert (len(equal), different) == (202, [])
 
 
 # --- Variables of the tests ----------------------------------------------------------------------
