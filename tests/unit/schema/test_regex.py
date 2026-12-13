@@ -7,6 +7,7 @@ import pytest
 from processgrid.core.schema.regex import (
     ANY_BUT_LINE_TERMINATORS,
     DIGITS,
+    MAX_GROUP_DEPTH,
     SPACE,
     WORD,
     _Parser,  # pyright: ignore[reportPrivateUsage] - the guard against a parser that is stuck
@@ -481,3 +482,154 @@ def test_a_parser_that_makes_no_progress_is_stopped() -> None:
     parser.peek()
     with pytest.raises(RuntimeError, match=r"^the parser of patterns makes no progress$"):
         parser.peek()
+
+
+# --- Nesting and counts: no pattern makes the reader or the compiler fail ------------------------
+
+NESTINGS = {
+    "plain": ("(", "a", ")"),
+    "non-capturing": ("(?:", "a", ")"),
+    "repeated": ("(?:", "a", ")*"),
+    "optional": ("(", "a", ")?"),
+    "alternatives": ("(a|", "b", ")"),
+    "repeated alternatives": ("(?:a|", "b", "){1,3}"),
+}
+
+
+def nested(kind: str, depth: int) -> str:
+    opening, middle, closing = NESTINGS[kind]
+    return opening * depth + middle + closing * depth
+
+
+@pytest.mark.parametrize("kind", sorted(NESTINGS))
+def test_groups_nested_to_the_limit_are_read_and_compiled(kind: str) -> None:
+    assert MAX_GROUP_DEPTH == 100
+    compiled = compile_portable("^" + nested(kind, MAX_GROUP_DEPTH) + "$")
+    assert compiled.search("b" if kind.endswith("alternatives") else "a")
+    assert not compiled.search("x")
+
+
+@pytest.mark.parametrize("kind", sorted(NESTINGS))
+@pytest.mark.parametrize("depth", [MAX_GROUP_DEPTH + 1, 1000, 100_000])
+def test_groups_nested_beyond_the_limit_are_refused(kind: str, depth: int) -> None:
+    opening = NESTINGS[kind][0]
+    with pytest.raises(NotPortableError) as raised:
+        parse_portable(nested(kind, depth))
+    assert raised.value.position == MAX_GROUP_DEPTH * len(opening)
+    assert raised.value.reason == (
+        "groups are nested more than 100 deep, more than this engine supports"
+    )
+
+
+def test_the_depth_counts_open_groups_only() -> None:
+    side_by_side = "(a)" * (MAX_GROUP_DEPTH + 1)
+    assert compile_portable(side_by_side).search("a" * (MAX_GROUP_DEPTH + 1))
+    closed_then_nested = "(a)" + nested("plain", MAX_GROUP_DEPTH)
+    assert compile_portable(closed_then_nested).search("aa")
+
+
+def test_the_python_pattern_grows_with_the_pattern_not_with_its_nesting() -> None:
+    for kind in NESTINGS:
+        short = len(compile_portable(nested(kind, 10)).python)
+        long = len(compile_portable(nested(kind, 20)).python)
+        assert long - short == short - len(compile_portable(nested(kind, 0)).python), kind
+    assert to_python(Repeat(CharSet(((0x61, 0x61),)), 0, None)) == "(?:[\\U00000061]){0,}"
+    assert to_python(Repeat(CharSet(((0x61, 0x61),)), 2, 7)) == "(?:[\\U00000061]){2,7}"
+
+
+BEYOND_RE = 4294967295
+"""The first count Python's ``re`` refuses in one quantifier."""
+
+
+def test_a_count_up_to_the_limit_of_re_is_written_once() -> None:
+    assert compile_portable(f"a{{{BEYOND_RE - 1}}}").python.count("U00000061") == 1
+    assert compile_portable(f"a{{{BEYOND_RE - 1},}}").python.count("U00000061") == 1
+    assert compile_portable(f"a{{0,{BEYOND_RE - 1}}}").python.count("U00000061") == 1
+    assert compile_portable(f"^a{{{BEYOND_RE}}}$").python.count("U00000061") == 3
+    assert not compile_portable(f"a{{{BEYOND_RE}}}").search("aaa")
+    assert compile_portable(f"^a{{0,{BEYOND_RE}}}$").search("aaa")
+    assert not compile_portable(f"^a{{{BEYOND_RE},}}$").search("aaa")
+    item = "(?:[\\U00000061])"
+    most = BEYOND_RE - 1
+    assert compile_portable(f"a{{{BEYOND_RE},}}").python == (
+        f"(?:{item}{{{most}}}){{1}}{item}{{1}}{item}*"
+    )
+    assert compile_portable(f"a{{2,{BEYOND_RE}}}").python == (
+        f"{item}{{2}}{item}{{0,{BEYOND_RE - 2}}}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "offset"),
+    [
+        (f"(a{{{BEYOND_RE}}}){{{BEYOND_RE}}}", 15),
+        (f"(a{{{BEYOND_RE},}}){{2,{BEYOND_RE}}}", 16),
+        (f"((a{{{BEYOND_RE}}})b){{{BEYOND_RE},}}", 18),
+        (f"((a{{{BEYOND_RE}}})b*){{{BEYOND_RE}}}", 19),
+        (f"((a{{{BEYOND_RE}}}|c)b?){{{BEYOND_RE}}}", 21),
+        (f"((a{{0,{BEYOND_RE}}})|b)c{{0}}(d){{{BEYOND_RE}}}(e{{{BEYOND_RE}}})+", -1),
+        (f"(a{{{BEYOND_RE - 1}}}){{{BEYOND_RE}}}", -1),
+        (f"(a{{{BEYOND_RE}}}){{{BEYOND_RE - 1}}}", -1),
+        (f"(a{{{BEYOND_RE - 1},}}){{{BEYOND_RE}}}", -1),
+    ],
+)
+def test_a_count_beyond_re_does_not_repeat_another(pattern: str, offset: int) -> None:
+    if offset < 0:
+        assert compile_portable(pattern).python
+        return
+    with pytest.raises(NotPortableError) as raised:
+        parse_portable(pattern)
+    assert raised.value.position == offset
+    assert raised.value.reason == (
+        "a repetition counted beyond 4294967294 repeats another one,"
+        " which this engine does not support"
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "read"),
+    [
+        ("0", 0),
+        ("000", 0),
+        ("007", 7),
+        ("1" + "0" * 18, 10**18),
+        (str(2**63 - 1), 2**63 - 1),
+        (str(2**63), 2**63),
+        (str(2**63 + 1), 2**63),
+        ("9" * 19, 2**63),
+        ("1" + "0" * 19, 2**63),
+        ("9" * 5000, 2**63),
+    ],
+)
+def test_a_count_no_string_can_reach_is_bounded(count: str, read: int) -> None:
+    assert parse_portable(f"a{{{count}}}") == Seq((Repeat(CharSet(((0x61, 0x61),)), read, read),))
+    assert parse_portable(f"a{{0,{count}}}") == Seq((Repeat(CharSet(((0x61, 0x61),)), 0, read),))
+    assert not compile_portable(f"^a{{{count}}}$").search("a" * 8) or read == 8
+
+
+@pytest.mark.parametrize(
+    ("bounds", "reason"),
+    [
+        ("05,3", "the quantifier asks for 5 to 3 repetitions"),
+        (
+            "1" + "0" * 20 + "," + "9" * 20,
+            "the quantifier asks for 1" + "0" * 20 + " to " + "9" * 20 + " repetitions",
+        ),
+        ("9" * 30 + "," + "9" * 29 + "8", None),
+        ("19,2", None),
+    ],
+)
+def test_counts_are_compared_as_written(bounds: str, reason: str | None) -> None:
+    low, high = bounds.split(",")
+    if reason is None:
+        reason = f"the quantifier asks for {low.lstrip('0')} to {high} repetitions"
+    with pytest.raises(NotPortableError) as raised:
+        parse_portable(f"a{{{bounds}}}")
+    assert (raised.value.position, raised.value.reason) == (1, reason)
+
+
+@pytest.mark.parametrize(
+    "bounds", ["0005,5", "9" * 30 + "," + "9" * 30, "2,19", "1" + "0" * 20 + "," + "2" + "0" * 20]
+)
+def test_counts_in_order_are_accepted(bounds: str) -> None:
+    assert parse_portable(f"a{{{bounds}}}") is not None

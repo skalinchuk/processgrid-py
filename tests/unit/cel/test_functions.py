@@ -1,6 +1,7 @@
 """Timestamps, durations, the text of a double, the ASCII case functions and the patterns of CEL."""
 
 import math
+import time
 
 import pytest
 
@@ -230,3 +231,33 @@ def test_a_search_is_unanchored_with_the_profile_meaning() -> None:
 def test_a_search_with_a_pattern_outside_the_subset_raises() -> None:
     with pytest.raises(NotPortableError):
         search(r"(a)\1", "aa")
+
+
+@pytest.mark.parametrize(
+    ("text", "nanos"),
+    [
+        (f"{MAX_DURATION}ns", MAX_DURATION),
+        (f"{MAX_DURATION}.999ns", MAX_DURATION),
+        (f"-{MAX_DURATION}ns", -MAX_DURATION),
+        ("0" * 100_000 + "1s", NANOS),
+    ],
+)
+def test_a_duration_at_the_edge_of_the_range(text: str, nanos: int) -> None:
+    assert parse_duration(text) == Duration(nanos)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{MAX_DURATION + 1}ns",
+        f"{MAX_DURATION + 1}h",
+        "9" * 100 + "ns",
+        "9" * 1_000_000 + "s",
+        "1" + "0" * 1_000_000 + ".5ms",
+        "1ns" + "9" * 1_000_000 + "h",
+    ],
+)
+def test_a_duration_of_any_magnitude_is_refused_promptly(text: str) -> None:
+    started = time.perf_counter()
+    assert parse_duration(text) is None
+    assert time.perf_counter() - started < 1

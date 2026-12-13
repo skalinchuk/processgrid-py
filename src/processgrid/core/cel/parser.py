@@ -8,8 +8,8 @@ the same expression. ``??`` is parsed as a binary operator for the checker to re
 
 The parser keeps its own recursion shallow. A run of opening parentheses is read in a loop, since
 parentheses are not nodes and may nest as deep as the length of the expression allows; every
-other construct that the parser enters is a node, so that entering more than ``MAX_DEPTH`` of them
-proves the expression too deep and ends parsing with ``PGX005``.
+other construct that the parser enters is a node, so that a node entered with more than
+``MAX_DEPTH`` levels proved, its own parts counted, ends parsing with ``PGX005``.
 """
 
 from dataclasses import dataclass
@@ -178,17 +178,23 @@ class _Parser:
             actual=token.text,
         )
 
-    def enter(self, token: Token) -> None:
-        """Enter a node: one more level of nesting below the expression being read."""
+    def enter(self, token: Token, *, parts: bool = True) -> None:
+        """Enter a node: one more level of nesting below the expression being read.
+
+        ``parts``: whether a part of the node follows, one level further down; a list or map
+        literal without elements and a call without receiver or arguments have none, and the
+        profile gives them the depth 1.
+        """
         self.level += 1
-        if self.level >= MAX_DEPTH:
+        found = self.level + 1 if parts else self.level
+        if found > MAX_DEPTH:
             raise syntax(
                 "PGX005",
                 Span(token.start, token.end),
                 f"The expression is nested more than {MAX_DEPTH} deep; at most {MAX_DEPTH} levels "
                 "are allowed.",
                 expected=MAX_DEPTH,
-                actual=self.level + 1,
+                actual=found,
             )
 
     def leave(self) -> None:
@@ -430,10 +436,10 @@ class _Parser:
     def arguments(self, name: Token, start: int) -> tuple[Expr, ...]:
         """``( [ExprList] )`` after a function name; ``=>`` in place of a comma is ``PGX106``.
 
-        ``start`` is where the call begins, its receiver included.
+        ``start`` is where the call begins, its receiver included: before the name when it has one.
         """
         self.advance()
-        self.enter(name)
+        self.enter(name, parts=start < name.start or not self.at(")"))
         args: list[Expr] = []
         arrow: Span | None = None
         if not self.at(")"):
@@ -554,7 +560,7 @@ class _Parser:
 
     def list_literal(self) -> Expr:
         start = self.advance()
-        self.enter(start)
+        self.enter(start, parts=not self.at("]"))
         elements: list[Expr] = []
         while not self.at("]"):
             elements.append(self.expression())
@@ -567,7 +573,7 @@ class _Parser:
 
     def map_literal(self) -> Expr:
         start = self.advance()
-        self.enter(start)
+        self.enter(start, parts=not self.at("}"))
         entries: list[tuple[Expr, Expr]] = []
         keys: set[str] = set()
         while not self.at("}"):

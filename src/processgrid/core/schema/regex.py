@@ -60,9 +60,29 @@ _RESERVED_DOUBLES = frozenset("&~|")
 _SURROGATES = (0xD800, 0xDFFF)
 _ASCII_END = 0x7F
 
-# The largest count written in one quantifier for ``re``, which refuses counts from 2**32 - 1
-# on. A larger count is written as nested repetitions that accept the same strings.
-_MAX_RE_COUNT = 65535  # pragma: no mutate - any count re takes gives the same strings
+MAX_GROUP_DEPTH = 100
+"""The deepest nesting of groups this engine reads; the profile sets no limit.
+
+``re`` compiles a pattern by recursion, and fails on groups nested a few hundred deep; a deeper
+pattern is refused with ``NotPortableError`` when it is read, rather than failing where it is used.
+"""
+
+# The largest count ``re`` takes in one quantifier: it refuses counts from 2**32 - 1 on. A larger
+# count is written as nested repetitions that accept the same strings, which repeats the item.
+_MAX_RE_COUNT = 2**32 - 2
+
+# More code points than any string holds: the length of a ``str`` is at most ``sys.maxsize``, which
+# is 2**63 - 1 at most. A larger count is read as this one, which no string can reach either, so
+# the pattern accepts the same strings, and the nested repetitions that write it stay shallow.
+_UNREACHABLE_COUNT = 2**63
+_UNREACHABLE_DIGITS = len(str(_UNREACHABLE_COUNT))
+
+
+def _counted(digits: str) -> int:
+    """Return the count that ``digits``, without leading zeros, write, bounded as above."""
+    if len(digits) > _UNREACHABLE_DIGITS:
+        return _UNREACHABLE_COUNT
+    return min(int(digits), _UNREACHABLE_COUNT)
 
 
 def _is_surrogate(code_point: int) -> bool:
@@ -81,8 +101,27 @@ class _Atom:
     code_point: int | None
 
 
+@dataclass(slots=True)
+class _Group:
+    """A group being read (``opened`` the offset of its ``(``; ``None``: the whole pattern).
+
+    ``options`` are its alternatives read so far, ``items`` the terms of the one being read, and
+    ``beyond_re`` whether it holds a repetition counted beyond ``re``.
+    """
+
+    opened: int | None
+    options: list[Seq] = field(default_factory=list[Seq])
+    items: list[Node] = field(default_factory=list[Node])
+    beyond_re: bool = False
+
+    def content(self) -> Node:
+        """Return the tree of the group: its one alternative, or the choice of them."""
+        options = [*self.options, Seq(tuple(self.items))]
+        return options[0] if len(options) == 1 else Alt(tuple(options))
+
+
 class _Parser:
-    """A recursive-descent reader of one pattern, by the grammar of the subset."""
+    """A reader of one pattern, by the grammar of the subset, with no recursion of its own."""
 
     def __init__(self, pattern: str) -> None:
         self.text = pattern
@@ -103,47 +142,66 @@ class _Parser:
     def fail(self, reason: str, position: int) -> NotPortableError:
         return NotPortableError(reason, position)
 
-    def pattern(self, group: int | None) -> Node:
-        """Read alternatives up to a ``)`` of the group opened at ``group``, or the end."""
-        options = [self.alternative()]
-        while self.peek() == "|":
-            self.at += 1
-            options.append(self.alternative())
-        char = self.peek()
-        if char is None:
-            if group is not None:
-                raise self.fail("a group is opened and never closed", group)
-        elif group is None:
-            # The only character that ends an alternative without ending the pattern is ")".
-            raise self.fail("a ')' closes no group", self.at)
-        return options[0] if len(options) == 1 else Alt(tuple(options))
+    def pattern(self) -> Node:
+        """Read the whole pattern; the groups still open are kept on a stack, not in calls."""
+        groups = [_Group(None)]
+        while True:
+            group = groups[-1]
+            char = self.peek()
+            if char is None:
+                if group.opened is not None:
+                    raise self.fail("a group is opened and never closed", group.opened)
+                return group.content()
+            if char == "|":
+                self.at += 1
+                group.options.append(Seq(tuple(group.items)))
+                group.items = []
+            elif char == ")":
+                if group.opened is None:
+                    # The only character that ends an alternative without ending the pattern.
+                    raise self.fail("a ')' closes no group", self.at)
+                self.at += 1
+                groups.pop()
+                self.term(groups[-1], group.content(), inner=group.beyond_re)
+            elif char == "(":
+                groups.append(self.group(len(groups)))
+            elif char in "^$":
+                self.anchor(group, char)
+            else:
+                self.term(group, self.atom(), inner=False)
 
-    def alternative(self) -> Seq:
-        items: list[Node] = []
-        while (char := self.peek()) is not None and char not in "|)":
-            items.append(self.term())
-        return Seq(tuple(items))
+    def anchor(self, group: "_Group", char: str) -> None:
+        self.at += 1
+        if self.peek() in _QUANTIFIERS:
+            raise self.fail(f"a quantifier follows the anchor '{char}'", self.at)
+        group.items.append(Start() if char == "^" else End())
 
-    def term(self) -> Node:
-        char = self.text[self.at]
-        if char in "^$":
-            self.at += 1
-            if self.peek() in _QUANTIFIERS:
-                raise self.fail(f"a quantifier follows the anchor '{char}'", self.at)
-            return Start() if char == "^" else End()
-        atom = self.atom()
+    def term(self, group: "_Group", atom: Node, *, inner: bool) -> None:
+        """Add ``atom`` and the quantifier after it, if any, to ``group``.
+
+        ``inner``: the atom is a group that holds a repetition counted beyond ``re``.
+        """
         if self.peek() not in _QUANTIFIERS:
-            return atom
+            group.items.append(atom)
+            group.beyond_re |= inner
+            return
+        quantified = self.at
         low, high = self.quantifier()
         if self.peek() in _QUANTIFIERS:
             raise self.fail("a quantifier follows another quantifier", self.at)
-        return Repeat(atom, low, high)
+        beyond = (low if high is None else high) > _MAX_RE_COUNT
+        if beyond and inner:
+            raise self.fail(
+                f"a repetition counted beyond {_MAX_RE_COUNT} repeats another one,"
+                " which this engine does not support",
+                quantified,
+            )
+        group.items.append(Repeat(atom, low, high))
+        group.beyond_re |= inner or beyond
 
     def atom(self) -> Node:
         char = self.text[self.at]
         position = self.at
-        if char == "(":
-            return self.group()
         if char == "[":
             return self.char_class()
         if char == ".":
@@ -162,8 +220,15 @@ class _Parser:
         self.at += 1
         return _single(ord(char))
 
-    def group(self) -> Node:
+    def group(self, depth: int) -> "_Group":
+        """Open the group at the ``(`` here, ``depth`` groups deep."""
         opened = self.at
+        if depth > MAX_GROUP_DEPTH:
+            raise self.fail(
+                f"groups are nested more than {MAX_GROUP_DEPTH} deep,"
+                " more than this engine supports",
+                opened,
+            )
         self.at += 1
         if self.peek() == "?":
             if self.peek(1) != ":":
@@ -172,9 +237,7 @@ class _Parser:
                     opened,
                 )
             self.at += 2
-        content = self.pattern(opened)
-        self.at += 1
-        return content
+        return _Group(opened)
 
     def quantifier(self) -> tuple[int, int | None]:
         char = self.text[self.at]
@@ -189,27 +252,31 @@ class _Parser:
             bounds = (0, 1)
         else:
             low = self.count(position)
-            high: int | None = low
+            high: str | None = low
             if self.peek() == ",":
                 self.at += 1
                 high = None if self.peek() == "}" else self.count(position)
             if self.peek() != "}":
                 raise self.fail("a '{' that is not a quantifier {m}, {m,} or {m,n}", position)
             self.at += 1
-            if high is not None and low > high:
+            # The counts are compared as they are written, before either is bounded.
+            if high is not None and (len(low), low) > (len(high), high):
                 raise self.fail(f"the quantifier asks for {low} to {high} repetitions", position)
-            bounds = (low, high)
+            bounds = (_counted(low), None if high is None else _counted(high))
         if self.peek() == "?":
             self.at += 1
         return bounds
 
-    def count(self, opened: int) -> int:
+    def count(self, opened: int) -> str:
+        """Read a count; return its digits without leading zeros."""
         begin = self.at
         while self.peek() in _DECIMAL_DIGITS:
             self.at += 1
         if self.at == begin:
             raise self.fail("a '{' that is not a quantifier {m}, {m,} or {m,n}", opened)
-        return int(self.text[begin : self.at])
+        # Only digits are read: stripping other characters as well strips the same ones.
+        significant = self.text[begin : self.at].lstrip("0")  # pragma: no mutate - see above
+        return significant or "0"
 
     def code_point_escape(self, letter: str, position: int) -> int | None:
         r"""Read the rest of a control, ``\x`` or ``\u`` escape; ``None`` if it is none of them."""
@@ -315,7 +382,7 @@ class _Parser:
 
 def parse_portable(pattern: str) -> Node:
     """Return the tree of ``pattern``; raise ``NotPortableError`` when it is outside the subset."""
-    return _Parser(pattern).pattern(None)
+    return _Parser(pattern).pattern()
 
 
 def _code_point(value: int) -> str:
@@ -348,26 +415,65 @@ def _at_most(item: str, count: int) -> str:
     return _at_most(f"(?:{item}{{0,{_MAX_RE_COUNT}}})", times) + f"{item}{{0,{rest}}}"
 
 
-def _repeat(node: Repeat) -> str:
-    item = f"(?:{to_python(node.item)})"
+def _repeat(node: Repeat, written: str) -> str:
+    """Write the repetition of the item ``written``, once whenever ``re`` takes the counts.
+
+    Writing the item more than once doubles the size of the pattern at each level of nesting, so
+    only a count beyond ``re`` is written that way, and the parser keeps such counts from nesting.
+    """
+    item = f"(?:{written})"
     if node.high is None:
+        if node.low <= _MAX_RE_COUNT:
+            return f"{item}{{{node.low},}}"
         return _exactly(item, node.low) + f"{item}*"
+    if node.high <= _MAX_RE_COUNT:
+        return f"{item}{{{node.low},{node.high}}}"
     return _exactly(item, node.low) + _at_most(item, node.high - node.low)
 
 
-def to_python(node: Node) -> str:
-    """Return a pattern that ``re.search`` matches as the profile matches ``node``."""
-    if isinstance(node, CharSet):
-        return _char_set(node.intervals)
-    if isinstance(node, Start):
-        return "\\A"
-    if isinstance(node, End):
-        return "\\Z"
+def _parts(node: Seq | Alt | Repeat) -> "tuple[Node, ...]":
     if isinstance(node, Seq):
-        return "".join(to_python(item) for item in node.items)
+        return node.items
     if isinstance(node, Alt):
-        return "(?:" + "|".join(to_python(option) for option in node.options) + ")"
-    return _repeat(node)
+        return node.options
+    return (node.item,)
+
+
+def _joined(node: Seq | Alt | Repeat, parts: list[str]) -> str:
+    if isinstance(node, Seq):
+        return "".join(parts)
+    if isinstance(node, Alt):
+        return "(?:" + "|".join(parts) + ")"
+    return _repeat(node, parts[0])
+
+
+def to_python(node: Node) -> str:
+    """Return a pattern that ``re.search`` matches as the profile matches ``node``.
+
+    The tree is walked in a list, not by recursion, so its depth costs no frames.
+    """
+    nodes = [node]
+    firsts: list[int] = []
+    # The list grows as it is read: the parts of the node at each index are appended to it, in
+    # order, from the index kept in ``firsts``; every part comes after the node it is part of.
+    for current in nodes:
+        firsts.append(len(nodes))
+        if isinstance(current, Seq | Alt | Repeat):
+            nodes.extend(_parts(current))
+    written: dict[int, str] = {}
+    for index in reversed(range(len(nodes))):
+        current = nodes[index]
+        if isinstance(current, CharSet):
+            written[index] = _char_set(current.intervals)
+        elif isinstance(current, Start):
+            written[index] = "\\A"
+        elif isinstance(current, End):
+            written[index] = "\\Z"
+        else:
+            first = firsts[index]
+            parts = [written[part] for part in range(first, first + len(_parts(current)))]
+            written[index] = _joined(current, parts)
+    return written[0]
 
 
 @dataclass(frozen=True, slots=True)
