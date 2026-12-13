@@ -6,16 +6,22 @@ so the first failure is the answer.
 """
 
 from collections.abc import Generator
+from fractions import Fraction
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics.diagnostic import ABSENT, Absent
 from processgrid.core.schema.assignability.bounds import (
+    Numbers,
+    above,
+    below,
     count,
     declared,
     integral,
     lower,
     multiple_of,
     numbers,
+    off_step,
+    unlisted,
     upper,
 )
 from processgrid.core.schema.assignability.instances import literal_values, pattern_of, valid
@@ -30,6 +36,8 @@ from processgrid.core.schema.assignability.positions import Node, UndecidedError
 from processgrid.core.schema.assignability.values import (
     MAX_EXPONENT,
     TooLargeNumberError,
+    exact,
+    is_number,
     json_equal,
     kind,
     to_json_number,
@@ -221,7 +229,11 @@ class _Comparison:
             # Integers that a target's values could cover are enumerated by step 3 already.
             if name == "number":
                 return self._numbers(source, target)
-            return _no(source, target, f"the target lists its values; the source has more {name}")
+            reason = f"the target lists its values; the source has more {name}"
+            if name == "integer":
+                found = numbers(source.schema, integer=True)
+                return _no(source, target, reason, _unlisted(found, target.schema))
+            return _no(source, target, reason)
         names = declared(target.schema)
         if name in names or (name == "integer" and "number" in names):
             # Null and boolean, finite parts of the source, never reach a facet.
@@ -234,7 +246,19 @@ class _Comparison:
             # The step of an integral source is an integer: comparing it as numbers is the same.
             if integral(source.schema):
                 return self._numbers(source, target)
-            return _no(source, target, "the source admits numbers that are not integers")
+            # ``None`` would be as false as ``False``: the mutants of this line are equivalent.
+            found = numbers(source.schema, integer=False)  # pragma: no mutate - see above
+            fractional = (
+                off_step(found, Fraction(1))
+                if found.points is None
+                else next((point for point in found.points if point.denominator != 1), None)
+            )
+            return _no(
+                source,
+                target,
+                "the source admits numbers that are not integers",
+                ABSENT if fractional is None else to_json_number(fractional),
+            )
         return _no(source, target, f"the source admits {name} values; the target does not")
 
     def _select(
@@ -370,20 +394,23 @@ class _Comparison:
             return self._values(source, target, [to_json_number(p) for p in found.points])
         t = target.schema
         if literal_values(t) is not None:
-            return _no(source, target, "the target lists its values; the source has more numbers")
+            reason = "the target lists its values; the source has more numbers"
+            return _no(source, target, reason, _unlisted(found, t))
         low, high, t_low, t_high = found.low, found.high, lower(t), upper(t)
         if t_low is not None and (
             low is None
             or low.value < t_low.value
             or (low.value == t_low.value and t_low.open and not low.open)
         ):
-            return _no(source, target, "the source admits numbers below the target's lower bound")
+            reason = "the source admits numbers below the target's lower bound"
+            return _no(source, target, reason, to_json_number(below(found, t_low.value)))
         if t_high is not None and (
             high is None
             or high.value > t_high.value
             or (high.value == t_high.value and t_high.open and not high.open)
         ):
-            return _no(source, target, "the source admits numbers above the target's upper bound")
+            reason = "the source admits numbers above the target's upper bound"
+            return _no(source, target, reason, to_json_number(above(found, t_high.value)))
         # The specification combines the target's step with 1 for a target of integers; the source
         # reaching here then has an integer step, and the integers that are multiples of a/b are
         # the multiples of a, so the plain ``multipleOf`` gives the same answer.
@@ -394,7 +421,8 @@ class _Comparison:
         # the anchor is a point of the source's lattice, a multiple of its step, so that holds
         # whenever the steps divide.
         if found.step is None or (found.step / target_step).denominator != 1:
-            return _no(source, target, "the source admits numbers off the target's step")
+            off = to_json_number(off_step(found, target_step))
+            return _no(source, target, "the source admits numbers off the target's step", off)
         return _YES
 
     def _array(self, source: Node, target: Node) -> Walk:
@@ -487,6 +515,13 @@ class _Comparison:
                 if verdict != _YES:
                     return verdict
         return _YES
+
+
+def _unlisted(found: Numbers, target: JsonObject) -> JsonValue | Absent:
+    """Return a number of the source that a target listing its values does not list."""
+    listed = {exact(value) for value in literal_values(target) or [] if is_number(value)}
+    value = unlisted(found, listed)
+    return ABSENT if value is None else to_json_number(value)
 
 
 def _language(node: Node) -> Language:

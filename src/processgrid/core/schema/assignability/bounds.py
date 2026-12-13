@@ -4,9 +4,11 @@ Every keyword is the exact decimal it is written with; nothing is rounded to bin
 or to the precision of a decimal context.
 """
 
+import itertools
 import math
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.schema.assignability.values import exact, is_number
@@ -151,3 +153,92 @@ def numbers(schema: JsonObject, *, integer: bool) -> Numbers:
         if low.value == high.value:
             return Numbers(low, high, None, (low.value,))
     return Numbers(low, high, None, None)
+
+
+# Counterexamples: numbers of a source that a target rejects. Each function takes the numbers of a
+# source that are not listed (``points`` is ``None``), as the facet compares them: a lattice has a
+# closed bound at each end it has, and an interval has two distinct ends or fewer.
+
+
+def _negated(bound: Bound | None) -> Bound | None:
+    return None if bound is None else Bound(-bound.value, bound.open)
+
+
+def mirrored(found: Numbers) -> Numbers:
+    """Return the negations of the numbers ``found``: the lower bound becomes the upper."""
+    return Numbers(_negated(found.high), _negated(found.low), found.step, None)
+
+
+def below(found: Numbers, limit: Fraction) -> Fraction:
+    """Return a number of ``found`` below ``limit``, or ``limit`` when it is the closed lower end.
+
+    The source must have one: its lower end is below ``limit``, or on it and closed, or it has
+    none. A target whose lower bound is ``limit`` rejects that number, open or closed.
+    """
+    low, high = found.low, found.high
+    if low is not None and not low.open:
+        return low.value
+    ceiling = limit if high is None else min(limit, high.value)
+    if low is not None:
+        return (low.value + ceiling) / 2
+    if found.step is not None:
+        return (math.ceil(ceiling / found.step) - 1) * found.step
+    return ceiling - 1
+
+
+def above(found: Numbers, limit: Fraction) -> Fraction:
+    """Return a number of ``found`` above ``limit``, or ``limit`` as the closed upper end."""
+    return -below(mirrored(found), -limit)
+
+
+def off_step(found: Numbers, size: Fraction) -> Fraction:
+    """Return a number of ``found`` that is not a multiple of ``size``.
+
+    The source must have one: it has no step, or its step is not a multiple of ``size``. Two
+    numbers of the source closer than ``size`` and apart from each other are not both multiples.
+    """
+    low, high = found.low, found.high
+    if low is None and high is not None:
+        return -off_step(mirrored(found), size)
+    base = Fraction(0) if low is None else low.value
+    if found.step is not None:
+        candidates = (base, base + found.step)
+    else:
+        # Inside an interval: from above its lower end, two numbers less than ``size`` apart.
+        width = size if high is None else min(size, high.value - base)
+        candidates = (base + width / 4, base + width / 2)
+    near, far = candidates
+    return near if (near / size).denominator != 1 else far
+
+
+def _nth(found: Numbers, index: int) -> Fraction:
+    """Return the number ``index`` of ``found``, counted from an end: they are all distinct.
+
+    A lattice counts its points from its lower end, from its upper end without one, and from 0
+    without either; an interval counts inwards from an end, or the integers from 0 without one.
+    """
+    low, high, size = found.low, found.high, found.step
+    if size is not None:
+        if low is None and high is not None:
+            return high.value - index * size
+        return (Fraction(0) if low is None else low.value) + index * size
+    if low is not None and high is not None:
+        return low.value + (high.value - low.value) / (1 << (index + 1))
+    if low is not None:
+        return low.value + index + 1
+    if high is not None:
+        return high.value - index - 1
+    return Fraction(index)
+
+
+def unlisted(found: Numbers, listed: set[Fraction]) -> Fraction | None:
+    """Return a number of ``found`` that is not in ``listed``, or ``None`` when there is none.
+
+    The numbers are tried in turn from an end of the source; one of the first ``len(listed) + 1``
+    is not listed, unless a lattice with both ends runs out of points first.
+    """
+    # Only a lattice with both ends runs out of numbers: the others never pass the upper end.
+    end = found.high
+    sequence = map(partial(_nth, found), itertools.count())
+    within = itertools.takewhile(lambda value: end is None or value <= end.value, sequence)
+    return next((value for value in within if value not in listed), None)

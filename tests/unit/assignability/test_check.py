@@ -7,10 +7,12 @@ from decimal import Decimal
 import pytest
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics.diagnostic import ABSENT
+from processgrid.core.diagnostics.diagnostic import ABSENT, Absent
 from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.assignability.check import MAX_DEPTH, type_set
+from processgrid.core.schema.assignability.instances import valid
 from processgrid.core.schema.assignability.positions import Node
+from processgrid.core.schema.assignability.values import json_equal
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import Assignable, NotAssignable, OverLimit, Verdict
 
@@ -536,6 +538,102 @@ def test_numbers_that_are_not_assignable(
     assert reason in decided_no(source, target).reason
 
 
+def n(**facets: JsonValue) -> JsonObject:
+    return {"type": "number", **facets}
+
+
+def i(**facets: JsonValue) -> JsonObject:
+    return {"type": "integer", **facets}
+
+
+D = Decimal
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "expected"),
+    [
+        # Below the target's lower bound: the source's closed lower end, ...
+        (n(minimum=0), n(minimum=1), 0),
+        (n(minimum=1), n(exclusiveMinimum=1), 1),
+        # ... a point above its open lower end, below the target's and its own upper bound, ...
+        (n(exclusiveMinimum=0), n(minimum=2), 1),
+        (n(exclusiveMinimum=0, maximum=4), n(minimum=2), 1),
+        (n(exclusiveMinimum=0, exclusiveMaximum=1), n(minimum=4), D("0.5")),
+        # ... a point of its step below both, ...
+        (n(multipleOf=3, maximum=100), n(minimum=1), 0),
+        (n(multipleOf=3, maximum=-4), n(minimum=1), -9),
+        (n(multipleOf=3), n(exclusiveMinimum=3), 0),
+        (i(), n(minimum=1), 0),
+        # ... or a number below both.
+        (n(maximum=5), n(minimum=1), 0),
+        (n(exclusiveMaximum=0), n(minimum=1), -1),
+        # Above the target's upper bound, likewise.
+        (n(maximum=1), n(exclusiveMaximum=1), 1),
+        (n(maximum=2), n(maximum=1), 2),
+        (n(exclusiveMinimum=0, exclusiveMaximum=1), n(maximum=D("0.5")), D("0.75")),
+        (n(minimum=5), n(maximum=2), 6),
+        (n(multipleOf=3, minimum=0), n(maximum=1), 3),
+        (NUMBER, n(maximum=1), 2),
+        # Off the target's step: the source's first point, or the next, ...
+        (n(multipleOf=D("0.05")), n(multipleOf=D("0.1")), D("0.05")),
+        (n(multipleOf=D("0.05"), minimum=D("0.1")), n(multipleOf=D("0.1")), D("0.15")),
+        (n(multipleOf=D("0.05"), minimum=D("0.05")), n(multipleOf=D("0.1")), D("0.05")),
+        (n(multipleOf=D("0.05"), maximum=D("0.1")), n(multipleOf=D("0.1")), D("0.05")),
+        (i(minimum=0), n(multipleOf=2), 1),
+        (i(maximum=0), {"type": ["integer", "null"], "multipleOf": 2}, -1),
+        # ... or, without a step, a number less than the target's step above the lower end.
+        (NUMBER, n(multipleOf=D("0.1")), D("0.025")),
+        (n(minimum=0, maximum=D("0.02")), n(multipleOf=D("0.1")), D("0.005")),
+        (n(minimum=D("-0.025")), n(multipleOf=D("0.1")), D("0.025")),
+        (n(minimum=1, maximum=D("1.02")), n(multipleOf=D("0.1")), D("1.005")),
+        (n(maximum=1), n(multipleOf=1), D("0.75")),
+        # A number that is not an integer, into integers.
+        (NUMBER, INTEGER, D("0.25")),
+        (n(multipleOf=D("0.5"), minimum=1, maximum=2), INTEGER, D("1.5")),
+        (n(multipleOf=D("0.5"), minimum=0), INTEGER, D("0.5")),
+        # A number the target does not list.
+        (INTEGER, {"enum": [0, 1, 2]}, 3),
+        (i(maximum=1), {"enum": [1, 0, -1]}, -2),
+        (i(minimum=0, maximum=1000), {"enum": list(range(1000))}, 1000),
+        (INTEGER, {"enum": [True]}, 0),
+        (n(minimum=0), {"enum": [1, 2]}, 3),
+        (n(minimum=0), {"enum": [2]}, 1),
+        (n(minimum=0, maximum=1), {"enum": [2]}, D("0.5")),
+        (n(maximum=0), {"enum": [5]}, -1),
+        (i(minimum=5), {"enum": [5]}, 6),
+        (n(maximum=0), {"enum": [-1]}, -2),
+        (n(minimum=1, maximum=2), {"enum": [D("1.5")]}, D("1.25")),
+        (n(multipleOf=2, maximum=10), {"enum": [10]}, 8),
+        (NUMBER, {"const": 0}, 1),
+        (n(minimum=0, maximum=1), {"enum": [D("0.5"), D("0.25")]}, D("0.125")),
+        (n(multipleOf=D("0.5")), {"enum": [0, "x"]}, D("0.5")),
+    ],
+)
+def test_a_failure_of_numbers_has_a_counterexample(
+    source: JsonObject, target: JsonObject, expected: JsonValue
+) -> None:
+    found = decided_no(source, target).counterexample
+    assert not isinstance(found, Absent)
+    assert json_equal(found, expected), found
+    assert type(found) is type(expected)
+    assert valid(found, Node(source, "", source, in_source=True))
+    assert not valid(found, Node(target, "", target, in_source=False))
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        (n(multipleOf=D("0.5"), minimum=1, maximum=1), INTEGER),
+        (i(minimum=0, maximum=1000), {"enum": list(range(1001))}),
+        (i(minimum=-1000, maximum=0), {"enum": list(range(-1000, 1))}),
+    ],
+)
+def test_a_failure_of_numbers_without_a_counterexample(
+    source: JsonObject, target: JsonObject
+) -> None:
+    assert decided_no(source, target).counterexample is ABSENT
+
+
 def test_a_small_lattice_is_validated_point_by_point() -> None:
     source: JsonObject = {
         "type": "number",
@@ -842,9 +940,15 @@ TAGGED_UNION: JsonObject = {"anyOf": [tagged("a"), tagged("b")]}
         (
             INTEGER,
             {"enum": [1, 2]},
-            NotAssignable("", "", "the target lists its values; the source has more integer"),
+            NotAssignable("", "", "the target lists its values; the source has more integer", 0),
         ),
-        (NUMBER, INTEGER, NotAssignable("", "", "the source admits numbers that are not integers")),
+        (
+            NUMBER,
+            INTEGER,
+            NotAssignable(
+                "", "", "the source admits numbers that are not integers", Decimal("0.25")
+            ),
+        ),
         (
             STRING,
             NULL,
@@ -937,22 +1041,24 @@ TAGGED_UNION: JsonObject = {"anyOf": [tagged("a"), tagged("b")]}
         (
             NUMBER,
             {"enum": [1, Decimal("1.5")]},
-            NotAssignable("", "", "the target lists its values; the source has more numbers"),
+            NotAssignable("", "", "the target lists its values; the source has more numbers", 0),
         ),
         (
             NUMBER,
             {"type": "number", "minimum": 0},
-            NotAssignable("", "", "the source admits numbers below the target's lower bound"),
+            NotAssignable("", "", "the source admits numbers below the target's lower bound", -1),
         ),
         (
             NUMBER,
             {"type": "number", "maximum": 0},
-            NotAssignable("", "", "the source admits numbers above the target's upper bound"),
+            NotAssignable("", "", "the source admits numbers above the target's upper bound", 1),
         ),
         (
             NUMBER,
             {"type": "number", "multipleOf": 2},
-            NotAssignable("", "", "the source admits numbers off the target's step"),
+            NotAssignable(
+                "", "", "the source admits numbers off the target's step", Decimal("0.5")
+            ),
         ),
         (
             {"type": "array"},
