@@ -19,6 +19,7 @@ from processgrid.core.schema.assignability.bounds import (
     lower,
     numbers,
     step,
+    unlisted,
     upper,
 )
 from processgrid.core.schema.assignability.values import (
@@ -200,6 +201,17 @@ def test_a_long_coefficient_is_built_beyond_the_limit_of_int_text() -> None:
 def test_a_number_that_is_not_finite_has_no_significand(number: Decimal) -> None:
     with pytest.raises(ValueError, match=r"is not a finite number$"):
         significand(number)
+
+
+def test_a_number_that_is_not_listed_is_found_within_the_source() -> None:
+    lattice = Numbers(
+        Bound(Fraction(0), open=False), Bound(Fraction(2), open=False), Fraction(1), None
+    )
+    assert unlisted(lattice, {Fraction(0), Fraction(1)}) == 2
+    # Every point is listed: the numbers past the upper end are not the source's.
+    assert unlisted(lattice, {Fraction(0), Fraction(1), Fraction(2)}) is None
+    upward = Numbers(Bound(Fraction(0), open=False), None, Fraction(1), None)
+    assert unlisted(upward, {Fraction(0), Fraction(1), Fraction(2)}) == 3
 
 
 def test_counts_and_keywords() -> None:

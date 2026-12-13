@@ -289,16 +289,13 @@ class _Comparison:
                 return self._numbers(source, target)
             # ``None`` would be as false as ``False``: the mutants of this line are equivalent.
             found = numbers(source.schema, integer=False)  # pragma: no mutate - see above
-            fractional = (
-                off_step(found, Fraction(1))
-                if found.points is None
-                else next((point for point in found.points if point.denominator != 1), None)
-            )
+            # A number of the source off the step 1 when it has one; when every point it lists is
+            # an integer, the one found is not a counterexample, and ``_no`` gives none.
             return _no(
                 source,
                 target,
                 "the source admits numbers that are not integers",
-                ABSENT if fractional is None else to_json_number(fractional),
+                to_json_number(off_step(found, Fraction(1))),
             )
         return _no(source, target, f"the source admits {name} values; the target does not")
 
@@ -526,7 +523,8 @@ class _Comparison:
         values = target.child("additionalProperties")
         for name in _members(source.schema):
             if not valid(name, keys):
-                return _no(source, keys, f"the target's keys exclude {name!r}", name)
+                # A name is no instance of the record, so it is no counterexample.
+                return _no(source, keys, f"the target's keys exclude {name!r}")
             verdict = yield source.property(name), values
             if verdict != _YES:
                 return verdict

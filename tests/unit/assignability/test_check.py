@@ -750,6 +750,30 @@ def test_a_value_that_cannot_be_validated_is_no_counterexample() -> None:
     assert decided_no(accepted, {"type": "string", "minLength": 1}).counterexample == ""
 
 
+def test_a_number_source_with_only_integer_points_has_no_counterexample() -> None:
+    # Not integral by its type or step, so not assignable, though its one number is an integer.
+    verdict = decided_no({"type": "number", "minimum": 2, "maximum": 2}, INTEGER)
+    assert verdict.reason == "the source admits numbers that are not integers"
+    assert verdict.counterexample is ABSENT
+    halves: JsonObject = {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 2,
+        "multipleOf": Decimal("0.5"),
+    }
+    assert decided_no(halves, INTEGER).counterexample == Decimal("1.5")
+
+
+def test_a_counterexample_is_validated_through_the_references_of_its_position() -> None:
+    target: JsonObject = {
+        "anyOf": [{"$ref": "#/$defs/a"}, NULL],
+        "$defs": {"a": {"type": "string", "const": "a"}},
+    }
+    yes({"enum": ["a", None]}, target)
+    verdict = decided_no({"enum": ["a", "b"]}, target)
+    assert (verdict.counterexample, verdict.reason) == ("b", "the target rejects the value 'b'")
+
+
 def test_a_key_is_no_instance_of_its_map() -> None:
     # The key schema of a map without propertyNames stands at the pointer of the map.
     verdict = decided_no(a_map(INTEGER), a_map(INTEGER, {"pattern": "^a"}))
