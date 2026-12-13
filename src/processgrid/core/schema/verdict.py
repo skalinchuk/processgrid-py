@@ -4,6 +4,12 @@
 by an edge, or used by the expression checker), or ``OverLimit`` when it could not complete the
 decision within its resources (reported as ``PGV022``). An interrupted decision never answers
 ``Assignable``.
+
+The limits the specification fixes are part of the algorithm, not resources: a repetition in a
+pattern counted above 200, a comparison nested more than 256 levels deep and the other
+conservative cases answer ``NotAssignable`` with a reason that begins "not decided", as every
+engine answers them. Only the engine's own budgets (the states of the automata of patterns, the
+size of exact numbers, the interpreter's stack) give ``OverLimit``.
 """
 
 from dataclasses import dataclass
@@ -35,7 +41,10 @@ class NotAssignable:
 
 @dataclass(frozen=True, slots=True)
 class OverLimit:
-    """The decision was not completed within the resource limits: neither answer is given."""
+    """The decision ran out of the engine's own budgets: neither answer is given.
+
+    The limits of the specification's algorithm never give this: see the module's documentation.
+    """
 
     reason: str
 

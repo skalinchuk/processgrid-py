@@ -214,6 +214,19 @@ def test_the_repetition_limit_is_part_of_the_answer() -> None:
     )
 
 
+@pytest.mark.parametrize("pattern", ["^a{201}$", "a{0,201}", "(b|a{201,})", "^a{201}$|x"])
+def test_a_repetition_beyond_the_bound_is_not_decided_even_against_itself(pattern: str) -> None:
+    # The profile fixes this limit: its answer is "not assignable", reason "not decided", and
+    # never the engine's own over-limit answer, which only an exhausted budget of states gives.
+    schema: JsonObject = {"type": "string", "pattern": pattern}
+    verdict = assignable(Type(schema), Type({**schema}))
+    assert verdict == NotAssignable(
+        "", "", "not decided: a repetition of the pattern counts 201, more than 200"
+    )
+    at_the_bound: JsonObject = {"type": "string", "pattern": pattern.replace("201", "200")}
+    assert assignable(Type(at_the_bound), Type({**at_the_bound})) == Assignable()
+
+
 def test_an_automaton_too_large_is_over_the_limit() -> None:
     nested = language(side(f"^((a{{{MAX_REPETITION}}}){{{MAX_REPETITION}}})$"))
     assert MAX_REPETITION**2 > MAX_AUTOMATON_STATES
