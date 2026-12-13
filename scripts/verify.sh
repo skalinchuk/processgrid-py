@@ -174,8 +174,8 @@ check_mutation() {
     return 1
   }
   run mutmut results --all true >reports/mutation-results.txt || return 1
-  run python scripts/mutation_gate.py gate reports/mutation-results.txt reports/mutation-score.json \
-    "${patterns[@]}"
+  run python scripts/mutation_gate.py gate mutants reports/mutation-results.txt \
+    reports/mutation-score.json "${patterns[@]}"
 }
 
 # The default branch: the one the remote names, else main.

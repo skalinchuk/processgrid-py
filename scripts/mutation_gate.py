@@ -14,19 +14,26 @@ Usage:
   instead, so that a tree with no change to the core (the tip of the default branch, or a change
   to the documents alone) is still verified, and says so. It fails, naming the cause, on an
   unknown shard, on an argument it does not know, and when nothing is selected;
-* ``mutation_gate.py gate RESULTS SCORE.json PATTERN...`` reads the lines of
+* ``mutation_gate.py gate MUTANTS RESULTS SCORE.json PATTERN...`` reads the lines of
   ``mutmut results --all true`` (``    <mutant>: <status>``), keeps the mutants that the patterns
-  select, and scores each shard on its own: the killed mutants over the mutants that were not
-  skipped, in percent. It prints one verdict line per shard, with the number of
-  ``# pragma: no mutate`` exclusions in the shard's selected modules, and writes every shard's
-  counts to ``SCORE.json``.
+  select, reconciles them with the inventory of the mutants generated for this run, and scores
+  each shard on its own: the killed mutants over the mutants that were not skipped, in percent.
+  It prints one verdict line per shard, with the number of ``# pragma: no mutate`` exclusions in
+  the shard's selected modules, and writes every shard's counts to ``SCORE.json``.
+
+The inventory is in ``MUTANTS``, the working directory of ``mutmut run``: for every module it
+mutated, ``<path of the module>.meta`` names each mutant generated in it (``exit_code_by_key``).
+Every selected module must have its inventory, and every mutant in it a result; a module with
+none, or with mutants that have no result, fails the gate, naming the module and the count
+missing, and so does a result for a mutant that was not generated. A module in which no mutant
+was generated is reported as such, and recorded in ``SCORE.json`` under its shard.
 
 A shard fails when its score is below ``mutation-min-score`` in ``[tool.quality-gates]`` of
 ``pyproject.toml``, when none of its mutants was tested, when any mutant timed out, is suspicious,
 crashed the tests, is not covered by a test or was not checked, and when a ``# pragma: no mutate``
 in its modules gives no reason (a comment after the pragma, or a comment on the line before it).
-The gate fails when any shard fails, when the results hold no mutant the patterns select, and when
-a selected shard has no mutant in the results.
+The gate fails when any shard fails, when the results hold no mutant the patterns select, when
+a selected shard has no mutant in the results, and when the results and the inventory disagree.
 
 An equivalent mutant (one no test can tell from the original) is not excused by lowering the
 threshold: it is excluded at its line with ``# pragma: no mutate`` and a comment giving the reason.
@@ -40,7 +47,8 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -194,6 +202,7 @@ class ShardScore:
     counts: dict[str, int]
     pragmas: int
     unexplained: list[str]
+    without_mutants: list[str] = field(default_factory=list[str])
 
     @property
     def tested(self) -> int:
@@ -260,8 +269,63 @@ def pragmas(modules: list[Path], root: Path = ROOT) -> tuple[int, list[str]]:
     return count, unexplained
 
 
-def score(results: dict[str, str], patterns: list[str], root: Path = ROOT) -> list[ShardScore]:
-    """Return the score of every shard that the patterns select, in the order of the shards."""
+def selected_modules(patterns: list[str], root: Path = ROOT) -> list[Path]:
+    """Return the mutated modules whose mutants the patterns select."""
+    return [m for m in _mutated(root) if pattern_of(m) in patterns]
+
+
+def inventory(mutants: Path, modules: list[Path]) -> dict[Path, list[str]]:
+    """Return the names of the mutants generated in each module, from mutmut's working directory.
+
+    mutmut writes ``<module>.meta`` under ``mutants`` for every module it mutates, its mutants
+    the keys of ``exit_code_by_key``, before it runs one; a missing or malformed file is refused.
+    """
+    found: dict[Path, list[str]] = {}
+    for module in modules:
+        meta = mutants / (module.as_posix() + ".meta")
+        if not meta.is_file():
+            raise GateError(f"no inventory of the mutants of {dotted(module)}: no {meta}")
+        try:
+            generated = json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"]
+            # items(), not iteration, so that a list in place of the object is refused.
+            found[module] = sorted(str(name) for name, _ in generated.items())
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
+            raise GateError(
+                f"the inventory {meta} is malformed (an object of exit_code_by_key"
+                f" expected): {error!r}"
+            ) from error
+    return found
+
+
+def reconcile(chosen: Mapping[str, str], generated: Mapping[Path, Sequence[str]]) -> list[str]:
+    """Return every disagreement of the selected results with the inventory; none if they agree."""
+    problems: list[str] = []
+    for module, names in generated.items():
+        missing = [name for name in names if name not in chosen]
+        if missing:
+            problems.append(
+                f"{dotted(module)}: {len(missing)} of {len(names)} mutants have no result"
+            )
+    known = {name for names in generated.values() for name in names}
+    unknown = sorted(name for name in chosen if name not in known)
+    if unknown:
+        problems.append(
+            f"{len(unknown)} result(s) for mutants not generated in this run, such as {unknown[0]}"
+        )
+    return problems
+
+
+def score(
+    results: dict[str, str],
+    patterns: list[str],
+    generated: Mapping[Path, Sequence[str]],
+    root: Path = ROOT,
+) -> list[ShardScore]:
+    """Return the score of every shard that the patterns select, in the order of the shards.
+
+    ``generated`` is the inventory of the selected modules (``inventory``); the results must hold
+    a result for each of its mutants, and for no other selected mutant.
+    """
     if not patterns:
         raise GateError("no pattern selects a mutant")
     chosen = {
@@ -269,9 +333,15 @@ def score(results: dict[str, str], patterns: list[str], root: Path = ROOT) -> li
         for name, status in results.items()
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
     }
+    modules = selected_modules(patterns, root)
+    absent = [dotted(m) for m in modules if m not in generated]
+    if absent:
+        raise GateError(f"no inventory of the mutants of {', '.join(absent)}")
+    problems = reconcile(chosen, {m: generated[m] for m in modules})
+    if problems:
+        raise GateError("the results do not match the mutants generated: " + "; ".join(problems))
     if not chosen:
         raise GateError(f"the results hold no mutant that {', '.join(patterns)} select")
-    modules = [m for m in _mutated(root) if pattern_of(m) in patterns]
     by_shard: dict[str, Counter[str]] = {}
     for module in modules:
         by_shard.setdefault(shard_of(module), Counter())
@@ -279,15 +349,21 @@ def score(results: dict[str, str], patterns: list[str], root: Path = ROOT) -> li
         by_shard.setdefault(shard_of_mutant(name, root), Counter())[status] += 1
     scores: list[ShardScore] = []
     for shard, counts in sorted(by_shard.items()):
-        count, unexplained = pragmas([m for m in modules if shard_of(m) == shard], root)
-        scores.append(ShardScore(shard, dict(counts), count, unexplained))
+        mine = [m for m in modules if shard_of(m) == shard]
+        count, unexplained = pragmas(mine, root)
+        empty = [dotted(m) for m in mine if not generated[m]]
+        scores.append(ShardScore(shard, dict(counts), count, unexplained, empty))
     return scores
 
 
-def gate(results_file: Path, score_file: Path, patterns: list[str], root: Path = ROOT) -> int:
+def gate(
+    mutants: Path, results_file: Path, score_file: Path, patterns: list[str], root: Path = ROOT
+) -> int:
     """Score the shards, write the scores, print a verdict per shard; return the exit code."""
     minimum = minimum_score(root)
-    scores = score(read_results(results_file.read_text(encoding="utf-8")), patterns, root)
+    generated = inventory(mutants, selected_modules(patterns, root))
+    results = read_results(results_file.read_text(encoding="utf-8"))
+    scores = score(results, patterns, generated, root)
     verdicts = [shard.verdict(minimum) for shard in scores]
     record = {
         "minimum": minimum,
@@ -297,11 +373,15 @@ def gate(results_file: Path, score_file: Path, patterns: list[str], root: Path =
                 "pragmas": shard.pragmas,
                 "tested": shard.tested,
                 **shard.counts,
+                "modules-without-mutants": shard.without_mutants,
             }
             for shard in scores
         },
     }
     score_file.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    for shard in scores:
+        for module in shard.without_mutants:
+            print(f"mutation: {shard.name}: no mutant was generated in {module}")
     for _, line in verdicts:
         print(line)
     failed = [shard.name for shard, (passed, _) in zip(scores, verdicts, strict=True) if not passed]
@@ -324,8 +404,8 @@ def main(argv: list[str], root: Path = ROOT) -> int:
                 print(f"mutation: mutating {what}", file=sys.stderr)
                 print("\n".join(patterns))
                 return 0
-            case ["gate", results, score_file, *patterns]:
-                return gate(Path(results), Path(score_file), patterns, root)
+            case ["gate", mutants, results, score_file, *patterns]:
+                return gate(Path(mutants), Path(results), Path(score_file), patterns, root)
             case _:
                 print(__doc__)
                 return 2

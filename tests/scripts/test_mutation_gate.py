@@ -1,5 +1,6 @@
 """The mutation gate selects shards of the core and counts only killed mutants as caught."""
 
+import fnmatch
 import json
 import os
 import re
@@ -12,13 +13,17 @@ import pytest
 
 from mutation_gate import (
     ROOT,
+    GateError,
     ShardScore,
     gate,
+    inventory,
     main,
     minimum_score,
+    pattern_of,
     read_results,
     score,
     select,
+    selected_modules,
     shards,
 )
 
@@ -269,6 +274,29 @@ RESULTS = """\
 """
 
 
+def generated_by(root: Path, text: str, patterns: list[str]) -> dict[Path, list[str]]:
+    """Return an inventory in which each selected module has the mutants of ``text`` it names."""
+    names = list(read_results(text))
+    return {
+        module: [name for name in names if fnmatch.fnmatchcase(name, pattern_of(module))]
+        for module in selected_modules(patterns, root)
+    }
+
+
+def write_inventory(mutants: Path, generated: dict[Path, list[str]]) -> Path:
+    """Write the inventory as mutmut does: ``<module>.meta`` with ``exit_code_by_key``."""
+    for module, names in generated.items():
+        meta = mutants / (module.as_posix() + ".meta")
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        meta.write_text(json.dumps({"exit_code_by_key": dict.fromkeys(names)}), encoding="utf-8")
+    return mutants
+
+
+def scored(root: Path, text: str, patterns: list[str]) -> list[ShardScore]:
+    """Score ``text`` against an inventory that has exactly the selected mutants it names."""
+    return score(read_results(text), patterns, generated_by(root, text, patterns), root)
+
+
 def test_read_results_takes_the_status_of_every_mutant() -> None:
     assert read_results("header\n" + RESULTS)["processgrid.core.schema.types.x_size__mutmut_2"] == (
         "not_checked"
@@ -278,7 +306,7 @@ def test_read_results_takes_the_status_of_every_mutant() -> None:
 
 def test_each_shard_is_scored_on_its_own_with_its_pragmas(repository: Path) -> None:
     patterns, _ = select(["--all"], repository)
-    scores = {shard.name: shard for shard in score(read_results(RESULTS), patterns, repository)}
+    scores = {shard.name: shard for shard in scored(repository, RESULTS, patterns)}
     assert scores["cel"].verdict(100) == (
         True,
         "mutation: cel: PASS: score 100.0 % (2/2 mutants killed), minimum 100 %; 1 pragma",
@@ -296,13 +324,15 @@ def test_each_shard_is_scored_on_its_own_with_its_pragmas(repository: Path) -> N
 
 def test_mutants_outside_the_selection_are_not_counted(repository: Path) -> None:
     patterns, _ = select(["--shard", "cel"], repository)
-    assert [shard.name for shard in score(read_results(RESULTS), patterns, repository)] == ["cel"]
+    assert [shard.name for shard in scored(repository, RESULTS, patterns)] == ["cel"]
 
 
 def test_a_selected_shard_without_a_mutant_fails(repository: Path) -> None:
     patterns, _ = select(["--shard", "cel", "--shard", "core"], repository)
-    results = read_results("    processgrid.core.cel.checker.x_check__mutmut_1: killed\n")
-    scores = score(results, patterns, repository)
+    # No mutant was generated in the modules of core: its shard has nothing to score.
+    scores = scored(
+        repository, "    processgrid.core.cel.checker.x_check__mutmut_1: killed\n", patterns
+    )
     assert scores[1].verdict(100) == (
         False,
         "mutation: core: FAIL: no mutant was tested; 0 pragmas",
@@ -310,10 +340,12 @@ def test_a_selected_shard_without_a_mutant_fails(repository: Path) -> None:
 
 
 def test_results_without_a_selected_mutant_fail(repository: Path) -> None:
-    with pytest.raises(Exception, match="the results hold no mutant"):
-        score(read_results(RESULTS), ["processgrid.core.digests.x*"], repository)
-    with pytest.raises(Exception, match="no pattern selects a mutant"):
-        score(read_results(RESULTS), [], repository)
+    with pytest.raises(GateError, match="the results hold no mutant"):
+        scored(repository, RESULTS, ["processgrid.core.digests.x*"])
+    with pytest.raises(GateError, match="the results hold no mutant"):
+        scored(repository, "", ["processgrid.core.cel.x*"])
+    with pytest.raises(GateError, match="no pattern selects a mutant"):
+        scored(repository, RESULTS, [])
 
 
 def test_a_pragma_without_a_reason_fails_its_shard(repository: Path) -> None:
@@ -323,7 +355,7 @@ def test_a_pragma_without_a_reason_fails_its_shard(repository: Path) -> None:
         "def parse(text):\n    return text  # pragma: no mutate\n",
     )
     patterns, _ = select(["--shard", "core"], repository)
-    (shard,) = score(read_results(RESULTS), patterns, repository)
+    (shard,) = scored(repository, RESULTS, patterns)
     passed, line = shard.verdict(100)
     assert not passed
     assert line.endswith("1 pragma; a pragma without a reason at src/processgrid/core/_json.py:2")
@@ -366,11 +398,24 @@ def test_gate_writes_every_shard_and_fails_when_one_fails(
     results, target = tmp_path / "results.txt", tmp_path / "score.json"
     results.write_text(RESULTS, encoding="utf-8")
     patterns, _ = select(["--all"], repository)
-    assert main(["gate", str(results), str(target), *patterns], repository) == 1
+    mutants = write_inventory(tmp_path / "mutants", generated_by(repository, RESULTS, patterns))
+    assert main(["gate", str(mutants), str(results), str(target), *patterns], repository) == 1
     record = json.loads(target.read_text(encoding="utf-8"))
-    assert record["shards"]["cel"] == {"score": 100.0, "pragmas": 1, "tested": 2, "killed": 2}
+    assert record["shards"]["cel"] == {
+        "score": 100.0,
+        "pragmas": 1,
+        "tested": 2,
+        "killed": 2,
+        "modules-without-mutants": ["processgrid.core.cel"],
+    }
     assert record["shards"]["schema"]["survived"] == 1
-    assert capsys.readouterr().out.splitlines()[-1] == "mutation: FAIL: 1 of 3 shard(s): schema"
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == [
+        "mutation: cel: no mutant was generated in processgrid.core.cel",
+        "mutation: core: no mutant was generated in processgrid.core",
+        "mutation: schema: no mutant was generated in processgrid.core.schema",
+    ]
+    assert lines[-1] == "mutation: FAIL: 1 of 3 shard(s): schema"
 
 
 def test_gate_passes_when_every_shard_passes(
@@ -379,10 +424,110 @@ def test_gate_passes_when_every_shard_passes(
     results, target = tmp_path / "results.txt", tmp_path / "score.json"
     results.write_text(RESULTS, encoding="utf-8")
     patterns, _ = select(["--shard", "cel", "--shard", "core"], repository)
-    assert gate(results, target, patterns, repository) == 0
+    mutants = write_inventory(tmp_path / "mutants", generated_by(repository, RESULTS, patterns))
+    assert gate(mutants, results, target, patterns, repository) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "mutation: PASS: 2 shard(s), every mutant that was not skipped killed"
     )
+
+
+LEXER = "processgrid.core.cel.lexer.xǁTokenǁdescribe__mutmut_1"
+EVALUATOR = [f"processgrid.core.cel.evaluator.x_evaluate__mutmut_{i}" for i in range(1, 986)]
+LEXER_AND_EVALUATOR = ["processgrid.core.cel.lexer.x*", "processgrid.core.cel.evaluator.x*"]
+
+
+def test_a_truncated_result_fails_naming_the_module_and_the_count_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lexer, evaluator = (Path(f"src/processgrid/core/cel/{n}.py") for n in ("lexer", "evaluator"))
+    mutants = write_inventory(tmp_path / "mutants", {lexer: [LEXER], evaluator: EVALUATOR})
+    results, target = tmp_path / "results.txt", tmp_path / "score.json"
+    # One genuine kill of the lexer; every row of the evaluator is missing.
+    results.write_text(f"    {LEXER}: killed\n", encoding="utf-8")
+    arguments = [str(mutants), str(results), str(target), *LEXER_AND_EVALUATOR]
+    assert main(["gate", *arguments]) == 1
+    assert capsys.readouterr().out.strip() == (
+        "mutation: FAIL: the results do not match the mutants generated:"
+        " processgrid.core.cel.evaluator: 985 of 985 mutants have no result"
+    )
+    assert not target.exists()
+    # The complete result passes the reconciliation.
+    rows = [f"    {LEXER}: killed", *(f"    {name}: killed" for name in EVALUATOR)]
+    results.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    assert main(["gate", *arguments]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "mutation: PASS: 1 shard(s), every mutant that was not skipped killed"
+    )
+
+
+def test_each_module_missing_results_is_named_with_its_count(repository: Path) -> None:
+    patterns, _ = select(["--all"], repository)
+    generated = generated_by(repository, RESULTS, patterns)
+    truncated = "\n".join(RESULTS.splitlines()[1:4]) + "\n"
+    with pytest.raises(GateError) as caught:
+        score(read_results(truncated), patterns, generated, repository)
+    assert str(caught.value) == (
+        "the results do not match the mutants generated:"
+        " processgrid.core.cel.checker: 1 of 2 mutants have no result;"
+        " processgrid.core.schema.types: 1 of 2 mutants have no result"
+    )
+
+
+def test_a_result_for_a_mutant_not_generated_fails(repository: Path) -> None:
+    patterns, _ = select(["--shard", "cel"], repository)
+    generated = generated_by(repository, RESULTS, patterns)
+    extra = RESULTS + "    processgrid.core.cel.checker.x_check__mutmut_9: killed\n"
+    with pytest.raises(GateError) as caught:
+        score(read_results(extra), patterns, generated, repository)
+    assert str(caught.value) == (
+        "the results do not match the mutants generated: 1 result(s) for mutants not generated"
+        " in this run, such as processgrid.core.cel.checker.x_check__mutmut_9"
+    )
+
+
+def test_a_selected_module_without_an_inventory_fails(repository: Path, tmp_path: Path) -> None:
+    patterns, _ = select(["--shard", "cel"], repository)
+    generated = generated_by(repository, RESULTS, patterns)
+    checker = Path("src/processgrid/core/cel/checker.py")
+    del generated[checker]
+    with pytest.raises(
+        GateError, match=r"^no inventory of the mutants of processgrid\.core\.cel\.checker$"
+    ):
+        score(read_results(RESULTS), patterns, generated, repository)
+    mutants = write_inventory(tmp_path / "mutants", generated)
+    with pytest.raises(
+        GateError, match=r"^no inventory of the mutants of processgrid\.core\.cel\.checker: no "
+    ):
+        inventory(mutants, selected_modules(patterns, repository))
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("{", "JSONDecodeError"),
+        ("[]", "TypeError"),
+        ('{"exit_code_by_key": []}', "AttributeError"),
+        ('{"exit_code_by_key": null}', "AttributeError"),
+        ("{}", "KeyError"),
+    ],
+)
+def test_a_malformed_inventory_fails(tmp_path: Path, text: str, reason: str) -> None:
+    module = Path("src/processgrid/core/cel/checker.py")
+    meta = tmp_path / "src/processgrid/core/cel/checker.py.meta"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(text, encoding="utf-8")
+    with pytest.raises(GateError, match=f"checker.py.meta is malformed .*: {reason}"):
+        inventory(tmp_path, [module])
+
+
+def test_an_inventory_lists_the_mutants_of_each_module(tmp_path: Path) -> None:
+    module = Path("src/processgrid/core/cel/checker.py")
+    names = [
+        "processgrid.core.cel.checker.x_check__mutmut_2",
+        "processgrid.core.cel.checker.x_check__mutmut_1",
+    ]
+    write_inventory(tmp_path, {module: names})
+    assert inventory(tmp_path, [module]) == {module: sorted(names)}
 
 
 def test_unknown_commands_print_the_usage(capsys: pytest.CaptureFixture[str]) -> None:
