@@ -1692,12 +1692,14 @@ class Checked:
 
     ``lenient`` is set for a whole value of the form ``member`` that is a plain path: a field on
     the path that is absent makes the value absent. ``fields`` are the selections and indexes that
-    read a field of an object or a union (by ``id``).
+    read a field of an object or a union (by ``id``). ``variables`` are the declared schemas of the
+    variables, and ``types`` their profile types.
     """
 
     shape: Shape
     result: Result
     types: Mapping[str, PType]
+    variables: Mapping[str, Type]
     lenient: bool
     fields: frozenset[int]
     pointer: str
@@ -1752,6 +1754,7 @@ def check(
         shape,
         result,
         checker.types,
+        variables,
         lenient,
         frozenset(checker.fields),
         pointer,

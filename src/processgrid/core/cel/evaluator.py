@@ -60,6 +60,7 @@ from processgrid.core.cel.types import (
     PType,
     Union,
 )
+from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import ABSENT, Absent, Diagnostic, Span
 
 type CelValue = (
@@ -372,14 +373,17 @@ class _Evaluator:
         if name not in self.converted:
             if name not in self.values:
                 raise _fail("PGX306", expr.span, f"The variable '{name}' has no value.")
+            value = self.values[name]
+            mismatch = _fail(
+                "PGX306", expr.span, f"The value of '{name}' does not match its schema."
+            )
+            # The type keeps the kind of each value only; the schema asserts the rest.
+            if not Declared(self.checked.variables[name]).admits(value):
+                raise mismatch
             try:
-                self.converted[name] = convert(self.values[name], self.checked.types[name])
+                self.converted[name] = convert(value, self.checked.types[name])
             except MismatchError:
-                raise _fail(
-                    "PGX306",
-                    expr.span,
-                    f"The value of '{name}' does not match its schema.",
-                ) from None
+                raise mismatch from None
         return self.converted[name]
 
     def member(self, expr: Expr, operand: CelValue, name: str, span: Span) -> CelValue:

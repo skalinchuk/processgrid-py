@@ -774,3 +774,144 @@ def test_an_object_with_a_tuple_it_does_not_read_is_passed_on_whole() -> None:
     whole = check("input", {"input": Type(record)})
     assert isinstance(whole, Checked)
     assert evaluate(whole, {"input": value}) == value
+
+
+def outcome(text: str, schema: JsonValue, value: JsonValue, form: Form = "expression") -> object:
+    """Return the value of ``text`` over ``input`` of ``schema``, or the code of its error."""
+    checked = check(text, {"input": Type(schema)}, form=form)
+    assert isinstance(checked, Checked), checked
+    result = evaluate(checked, {"input": value})
+    if isinstance(result, Failed):
+        (diagnostic,) = result.diagnostics
+        return diagnostic.code
+    return result
+
+
+RECORD: JsonObject = {
+    "type": "object",
+    "properties": {
+        "n": {"type": "integer", "minimum": 10, "maximum": 20, "multipleOf": 2},
+        "x": {"type": "number", "exclusiveMinimum": 0},
+        "s": {"type": "string", "const": "a", "enum": ["a", "b"]},
+        "e": {"type": "string", "enum": ["p", "q"], "maxLength": 0},
+        "d": {"type": "string", "format": "date"},
+        "p": {"type": "string", "pattern": "^[a-z]+$"},
+        "l": {"type": "array", "items": {"$ref": "#/$defs/small"}, "maxItems": 2},
+        "m": {"type": "object", "additionalProperties": {"type": "integer"}, "maxProperties": 1},
+    },
+    "required": ["n"],
+    "additionalProperties": False,
+    "$defs": {"small": {"type": "integer", "maximum": 3}},
+}
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ({"n": 12}, True),
+        ({"n": 20, "x": Decimal("0.5"), "s": "a", "d": "2024-02-29", "p": "abc"}, True),
+        ({"n": 12, "l": [1, 3], "m": {"k": 1}}, True),
+        ({"n": 5}, False),
+        ({"n": 22}, False),
+        ({"n": 13}, False),
+        ({"n": Decimal("12.0")}, True),
+        ({"n": 12, "x": 0}, False),
+        ({"n": 12, "s": "b"}, False),
+        ({"n": 12, "e": "p"}, False),
+        ({"n": 12, "d": "2023-02-29"}, False),
+        ({"n": 12, "p": "ab1"}, False),
+        ({"n": 12, "l": [1, 4]}, False),
+        ({"n": 12, "l": [1, 2, 3]}, False),
+        ({"n": 12, "m": {"k": 1, "j": 2}}, False),
+    ],
+    ids=str,
+)
+def test_a_scope_value_must_be_valid_against_its_declared_schema(
+    value: JsonValue, valid: bool
+) -> None:
+    for text in ("input.n", "input.n + 1", "has(input.x)"):
+        result = outcome(text, RECORD, value)
+        assert (result != "PGX306") is valid, (text, result)
+    assert outcome("${ input.n }", RECORD, value, "member") == outcome("input.n", RECORD, value)
+
+
+def test_a_value_out_of_its_bounds_is_pgx306() -> None:
+    assert outcome("input", {"type": "integer", "minimum": 10}, 5) == "PGX306"
+    assert outcome("input", {"type": "integer", "minimum": 10}, 10) == 10
+    assert outcome("input", {"type": "string", "const": "a", "enum": ["a", "b"]}, "b") == "PGX306"
+    assert outcome("input", {"type": "string", "const": "a", "enum": ["a", "b"]}, "a") == "a"
+    assert outcome("input", {"type": "string", "enum": ["a", "b"]}, "c") == "PGX306"
+
+
+def test_a_value_is_validated_where_the_variable_is_first_read_only() -> None:
+    variables = {
+        "input": Type({"type": "integer", "minimum": 10}),
+        "other": Type({"type": "integer"}),
+    }
+    checked = check("other + 1", variables)
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"input": 5, "other": 1}) == 2
+    short = check("false && input > 0", variables)
+    assert isinstance(short, Checked)
+    assert evaluate(short, {"input": 5, "other": 1}) is False
+
+
+def test_a_schema_that_holds_no_document_of_its_own() -> None:
+    document: JsonValue = [{"type": "integer", "maximum": 3}]
+    checked = check("input", {"input": Type(document, "/0")})
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"input": 3}) == 3
+    failed = evaluate(checked, {"input": 4})
+    assert isinstance(failed, Failed)
+    assert failed.diagnostics[0].code == "PGX306"
+
+
+def test_a_schema_at_a_pointer_that_must_be_escaped() -> None:
+    document: JsonValue = {
+        "type": "object",
+        "properties": {"a/b %c~": {"type": "integer", "maximum": 3}},
+        "required": ["a/b %c~"],
+        "additionalProperties": False,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.test/x",
+    }
+    position = Type(document, "/properties/a~1b %c~0")
+    assert outcome("input", position.schema, 3) == 3
+    checked = check("input", {"input": position})
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"input": 3}) == 3
+    failed = evaluate(checked, {"input": 4})
+    assert isinstance(failed, Failed)
+    assert failed.diagnostics[0].code == "PGX306"
+
+
+def test_a_root_with_its_own_identifier_resolves_its_references_within_it() -> None:
+    document: JsonObject = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.test/root",
+        "type": "array",
+        "items": {"$ref": "#/$defs/small"},
+        "$defs": {"small": {"type": "integer", "maximum": 3, "multipleOf": 3}},
+    }
+    assert outcome("input", document, [0, 3]) == [0, 3]
+    assert outcome("input", document, [1]) == "PGX306"
+    assert outcome("input", document, [6]) == "PGX306"
+
+
+def test_a_schema_whose_references_do_not_resolve_admits_nothing() -> None:
+    record: JsonObject = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}, "t": {"$ref": "#/$defs/missing"}},
+        "required": ["n"],
+        "additionalProperties": False,
+    }
+    assert outcome("input.n", record, {"n": 1}) == 1
+    assert outcome("input.n", record, {"n": 1, "t": 2}) == "PGX306"
+    endless: JsonObject = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}, "t": {"$ref": "#/$defs/a"}},
+        "required": ["n"],
+        "additionalProperties": False,
+        "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}},
+    }
+    assert outcome("input.n", endless, {"n": 1, "t": 2}) == "PGX306"
