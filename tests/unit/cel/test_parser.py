@@ -1081,8 +1081,6 @@ def test_the_parts_of_a_node_in_order() -> None:
 def test_the_length_limit() -> None:
     at_limit = "'" + "a" * (MAX_LENGTH - 2) + "'"
     assert read(at_limit, "expression").problems == ()
-    over = at_limit + " "
-    assert read("  " + at_limit + "  ", "expression").problems == ()
     problem = problems("x" * (MAX_LENGTH + 1))[0]
     assert (problem.code, problem.span, problem.expected, problem.actual) == (
         "PGX005",
@@ -1091,7 +1089,58 @@ def test_the_length_limit() -> None:
         MAX_LENGTH + 1,
     )
     assert problem.message == "The expression is 4097 code points long; at most 4096 are allowed."
-    assert read(over, "expression").problems == ()
+
+
+def literal_of(length: int) -> str:
+    """Return a string literal ``length`` code points long, its quotes included."""
+    return "'" + "a" * (length - 2) + "'"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(" ", ""), ("", " "), ("\t", "\n"), ("  ", "  "), ("\r\n", "")],
+    ids=repr,
+)
+def test_the_whitespace_around_an_expression_on_its_own_counts(before: str, after: str) -> None:
+    spare = MAX_LENGTH - len(before + after)
+    assert read(before + literal_of(spare) + after, "expression").problems == ()
+    text = before + literal_of(spare + 1) + after
+    (problem,) = read(text, "expression").problems
+    assert (problem.code, problem.span, problem.actual) == (
+        "PGX005",
+        Span(0, MAX_LENGTH + 1),
+        MAX_LENGTH + 1,
+    )
+
+
+@pytest.mark.parametrize(
+    "text", [" " * MAX_LENGTH + "1", "1" + " " * MAX_LENGTH, " " * 2048 + "1" + " " * 2048]
+)
+def test_whitespace_alone_takes_an_expression_on_its_own_over_the_limit(text: str) -> None:
+    (problem,) = read(text, "expression").problems
+    assert (problem.code, problem.span, problem.actual) == (
+        "PGX005",
+        Span(0, MAX_LENGTH + 1),
+        MAX_LENGTH + 1,
+    )
+    assert read(text.replace(" ", "", 1), "expression").problems == ()
+
+
+@pytest.mark.parametrize("form", ["manifest-string", "member"])
+@pytest.mark.parametrize(("before", "after"), [(" ", " "), ("\n  ", "\t"), (" " * 100, "")])
+def test_the_whitespace_around_an_embedded_expression_does_not_count(
+    form: Form, before: str, after: str
+) -> None:
+    for template in ("${%s}", "x ${%s} y"):
+        assert read(template % (before + literal_of(MAX_LENGTH) + after), form).problems == ()
+        text = template % (before + literal_of(MAX_LENGTH + 1) + after)
+        (problem,) = read(text, form).problems
+        start = text.index("${") + 2 + len(before)
+        assert (problem.code, problem.span, problem.actual) == (
+            "PGX005",
+            Span(start, start + MAX_LENGTH + 1),
+            MAX_LENGTH + 1,
+        )
 
 
 def test_the_length_limit_counts_code_points() -> None:
