@@ -387,7 +387,8 @@ class _Evaluator:
                 raise mismatch from None
             # A number converted to the nearest double may no longer be one the schema admits,
             # as 9007199254740993 under const: 9007199254740993 becomes 9007199254740992.
-            back = _to_json(converted, expr.span)
+            # The converted numbers are finite: the span, that of PGX307, is never used.
+            back = _to_json(converted, expr.span)  # pragma: no mutate - see above
             if back != value and not declared.admits(back):
                 raise _fail(
                     "PGX306",

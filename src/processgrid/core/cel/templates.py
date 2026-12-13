@@ -80,7 +80,7 @@ def _closing_brace(text: str, start: int) -> int | None:
 
 
 def _expression(
-    text: str, start: int, end: int, problems: list[Problem], *, embedded: bool = True
+    text: str, start: int, end: int, problems: list[Problem], *, standalone: bool = False
 ) -> Expr | None:
     """Parse the expression ``text[start:end]``, recording its problems; ``None`` on an error.
 
@@ -91,7 +91,7 @@ def _expression(
     first, last = start, end
     start += len(inner) - len(inner.lstrip(_WHITESPACE))
     end -= len(inner) - len(inner.rstrip(_WHITESPACE))
-    if embedded:
+    if not standalone:
         first, last = start, end
     length = last - first
     if length > MAX_LENGTH:
@@ -168,7 +168,7 @@ def read(text: str, form: Form) -> Reading:
     """Divide ``text`` by its ``form`` and parse its expressions."""
     problems: list[Problem] = []
     if form == "expression":
-        expr = _expression(text, 0, len(text), problems, embedded=False)
+        expr = _expression(text, 0, len(text), problems, standalone=True)
         return Reading(None if expr is None else Whole(expr), tuple(problems))
     parts = _divide(text, problems)
     if parts is None:

@@ -46,7 +46,9 @@ def _multiple_of(
     _validator: object, step: object, instance: object, _schema: object
 ) -> Iterator[ValidationError]:
     if _is_number(instance) and _is_number(step) and not is_multiple(instance, step):
-        yield ValidationError(f"{instance} is not a multiple of {step}")
+        yield ValidationError(
+            f"{instance} is not a multiple of {step}"
+        )  # pragma: no mutate - only validity is read
 
 
 def _pattern(
@@ -57,7 +59,9 @@ def _pattern(
         and isinstance(pattern, str)
         and not compile_portable(pattern).search(instance)
     ):
-        yield ValidationError(f"'{instance}' does not match '{pattern}'")
+        yield ValidationError(
+            f"'{instance}' does not match '{pattern}'"
+        )  # pragma: no mutate - only validity is read
 
 
 def _format(
@@ -65,7 +69,9 @@ def _format(
 ) -> Iterator[ValidationError]:
     asserted = FORMATS.get(name) if isinstance(name, str) else None
     if isinstance(instance, str) and asserted is not None and not asserted(instance):
-        yield ValidationError(f"'{instance}' is not a {name}")
+        yield ValidationError(
+            f"'{instance}' is not a {name}"
+        )  # pragma: no mutate - only validity is read
 
 
 _Validator = create(
@@ -98,7 +104,7 @@ class Declared:
         registry = Registry[Schema]().with_resource(
             _DOCUMENT, DRAFT202012.create_resource(contents)
         )
-        reference = f"{_DOCUMENT}#{quote(pointer, safe='/~')}"
+        reference = f"{_DOCUMENT}#{quote(pointer)}"
         self._validator = _Validator({"$ref": reference}, registry=registry)
 
     def admits(self, value: JsonValue) -> bool:

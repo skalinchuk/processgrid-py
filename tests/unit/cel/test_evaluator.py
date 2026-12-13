@@ -614,7 +614,8 @@ def test_a_function_that_the_checker_did_not_accept_is_an_internal_error() -> No
 
 
 def test_a_value_of_no_known_type_is_kept_as_it_is() -> None:
-    value: JsonValue = [Decimal("1.5"), {"n": Decimal("9007199254740993.5"), "m": [10**30]}]
+    inner: JsonValue = {"n": Decimal("9007199254740993.5"), "m": [10**30]}
+    value: JsonValue = [Decimal("1.5"), inner]
     converted = convert(value, Untyped(Type({})))
     assert converted == value
     assert isinstance(converted, list)
@@ -623,6 +624,9 @@ def test_a_value_of_no_known_type_is_kept_as_it_is() -> None:
     assert isinstance(second, dict)
     assert type(second["n"]) is Decimal
     assert second["m"] == [10**30]
+    # A copy: the result of an evaluation never shares a list or an object with its input.
+    assert converted is not value
+    assert second is not inner
 
 
 EXTRA: JsonValue = {
@@ -957,7 +961,9 @@ def test_the_counterexample_of_a_double_that_leaves_its_const() -> None:
     assert isinstance(failed, Failed)
     (diagnostic,) = failed.diagnostics
     assert (diagnostic.code, diagnostic.span) == ("PGX306", Span(0, 5))
-    assert "converted to double" in diagnostic.message
+    assert diagnostic.message == (
+        "The value of 'input' does not match its schema once its numbers are converted to double."
+    )
     assert outcome("input", {"type": "number", "const": 9007199254740992}, 9007199254740992) == (
         Decimal("9007199254740992.0")
     )
@@ -970,3 +976,31 @@ def test_a_number_that_changes_but_stays_admitted_is_converted() -> None:
     assert (
         outcome("input", {"type": "number", "exclusiveMinimum": Decimal("0.3")}, exact) == "PGX306"
     )
+
+
+@pytest.mark.parametrize(
+    ("schema", "value"),
+    [
+        ({"type": "integer"}, True),
+        ({"type": "integer"}, "1"),
+        ({"type": "integer", "multipleOf": 2}, "2"),
+        ({"type": "number"}, False),
+        ({"type": "integer"}, Decimal("1.5")),
+    ],
+    ids=[
+        "true-for-integer",
+        "string-for-integer",
+        "string-with-a-step",
+        "false-for-number",
+        "fraction-for-integer",
+    ],
+)
+def test_a_value_of_another_kind_than_its_schema_is_pgx306(
+    schema: JsonObject, value: JsonValue
+) -> None:
+    assert outcome("input", schema, value) == "PGX306"
+
+
+def test_a_format_that_is_not_a_name_asserts_nothing() -> None:
+    assert outcome("input", {"type": "string", "format": ["date"]}, "x") == "x"
+    assert outcome("input", {"type": "string", "format": "nonsense"}, "x") == "x"

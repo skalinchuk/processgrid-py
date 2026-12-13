@@ -168,7 +168,7 @@ def format_double(value: float) -> str:  # noqa: PLR0911 - one return for each f
     exponent = written.exponent
     assert isinstance(exponent, int)  # noqa: S101 - a finite number has an integer exponent
     digits = "".join(map(str, written.digits))
-    significant = digits.rstrip("0")
+    significant = digits.rstrip("0")  # pragma: no mutate - digits hold no other character
     exponent += len(digits) - len(significant)
     digits = significant
     k = len(digits)
