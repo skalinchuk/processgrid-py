@@ -2,7 +2,7 @@
 
 How the engine is built: its layers, which may depend on which, and where the conformance suite and the quality controls fit. The rules that enforce the layering are in [conventions.md](conventions.md#the-purity-of-the-core-and-the-import-rules).
 
-This document describes the structure as it is laid out today. Most packages are still empty: each has a docstring that states what it is for, and the import rules already apply to it. Until the first module lands, the package holds a sample function (an Adler-32 checksum in `processgrid.core.checksum`, and `processgrid.adapters.files`, which reads a file through it) that keeps every check exercised.
+This document describes the structure as it is laid out today. The core reads documents, writes canonical JSON, validates manifests against their schemas and the type profile, decides assignability, and checks and evaluates expressions; the other packages are still empty: each has a docstring that states what it is for, and the import rules already apply to it.
 
 ## The layers
 
@@ -78,4 +78,4 @@ The engine is tested against one pinned release of the ProcessGrid specification
 
 - [`scripts/verify.sh`](../scripts/verify.sh) holds every language-specific check: format, lint, types, architecture, tests with coverage of the core, compatibility with the other supported Python versions, property tests, the public-API diff, the build, mutation testing of the core and benchmarks. Each check runs the same locally and in CI; the list, with what each one gates, is in the [README](../README.md#checks).
 - The shared controls, common to every ProcessGrid engine, are in [`security/`](../security/README.md), [`release/`](../release/README.md) and [`conformance/`](../conformance/README.md), described together in [quality-controls.md](quality-controls.md).
-- The workflows in `.github/workflows/` only set up the toolchain and call those commands: `ci.yml` on every change, `nightly.yml` for mutation testing and benchmarks, `controls.yml` for the tests of the shared controls, `security.yml` and `forbidden-terms.yml` for the security controls, `commits.yml` for the commit messages, `conformance.yml` for the conformance and eval slots, and `release.yml` on a version tag pushed by a maintainer.
+- The workflows in `.github/workflows/` only set up the toolchain and call those commands: `ci.yml` on every change, `nightly.yml` for mutation testing, one job per shard of the core, and benchmarks, `controls.yml` for the tests of the shared controls, `security.yml` and `forbidden-terms.yml` for the security controls, `commits.yml` for the commit messages, `conformance.yml` for the conformance and eval slots, and `release.yml` on a version tag pushed by a maintainer.

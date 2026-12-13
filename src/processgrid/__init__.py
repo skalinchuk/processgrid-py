@@ -1,9 +1,8 @@
-"""A sample engine: a pure core and the adapters that connect it to the outside world.
+"""The Python engine of ProcessGrid: a pure core and the adapters that connect it to the world.
 
 The public API is what this module exports; the API check compares it with the last release.
+Nothing is exported yet: the modules of the core are used by their own names until the first
+release fixes the API.
 """
 
-from processgrid.adapters.files import checksum_file
-from processgrid.core.checksum import checksum
-
-__all__ = ["checksum", "checksum_file"]
+__all__: list[str] = []

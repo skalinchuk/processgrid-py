@@ -22,6 +22,16 @@ The baseline is ``benchmarks/baseline.json``; the threshold is ``benchmark-max-r
 ``[tool.quality-gates]`` of ``pyproject.toml``. An import writes the lowest ratio of each
 benchmark over the files as the new baseline. A baseline is never measured on a local machine:
 the nightly run measures on the machine the gate compares against.
+
+A benchmark and the baseline need not name the same benchmarks:
+
+* a benchmark that the baseline does not name yet is measured and reported as "no baseline yet",
+  and does not fail: its baseline comes with the next import from a nightly run;
+* a benchmark that the baseline names and that was not measured in every attempt fails, until it
+  is measured again or removed from the baseline with the change that removes it.
+
+The baseline may name no benchmark at all (before the first import); every attempt must still
+measure at least one benchmark besides the calibration.
 """
 
 import json
@@ -73,14 +83,17 @@ def best_ratios(attempts: list[dict[str, float]]) -> dict[str, float]:
 
 
 def load_baseline(path: Path) -> dict[str, float]:
-    """Return the ratio of each benchmark in the baseline at ``path``; fail when it has none."""
-    document = json.loads(path.read_text(encoding="utf-8"))
+    """Return the ratio of each benchmark in the baseline at ``path``, which may name none.
+
+    Fails when the file is not an object whose ``benchmarks`` is an object of numbers.
+    """
     try:
+        document = json.loads(path.read_text(encoding="utf-8"))
         recorded = {str(name): float(value) for name, value in document["benchmarks"].items()}
-    except (AttributeError, KeyError, TypeError, ValueError):
-        recorded = {}
-    if not recorded:
-        raise BenchmarkGateError(f"the baseline {path} holds no benchmark")
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise BenchmarkGateError(
+            f"the baseline {path} is not an object of benchmarks: {error!r}"
+        ) from error
     return recorded
 
 
@@ -93,14 +106,17 @@ def compare(
     failures: list[str] = []
     for name in sorted(baseline.keys() | best.keys()):
         if name not in best or any(name not in ratios for ratios in attempts):
-            failures.append(f"{name}: in the baseline but not measured in every attempt")
+            failures.append(
+                f"{name}: in the baseline but not measured in every attempt"
+                " (remove it from the baseline with the change that removes it)"
+            )
             continue
+        shown = ", ".join(f"{ratios[name]:.4f}" for ratios in attempts)
         if name not in baseline:
-            failures.append(f"{name}: measured but not in the baseline (refresh the baseline)")
+            lines.append(f"  {name}: {shown}, no baseline yet")
             continue
         changes = [ratios[name] / baseline[name] - 1 for ratios in attempts]
         change = min(changes)
-        shown = ", ".join(f"{ratios[name]:.4f}" for ratios in attempts)
         verdict = "slower" if change > limit else "ok"
         lines.append(f"  {name}: {shown} vs {baseline[name]:.4f} (best {change:+.1%}) {verdict}")
         if change > limit:
@@ -161,7 +177,12 @@ def main(argv: list[str], baseline_path: Path = BASELINE) -> int:
     if failures:
         print(f"benchmark: FAIL: {'; '.join(failures)}")
         return 1
-    print(f"benchmark: PASS: {len(baseline)} benchmark(s) within {limit:.0%} of the baseline")
+    measured = best_ratios(attempts)
+    new = sorted(measured.keys() - baseline.keys())
+    print(
+        f"benchmark: PASS: {len(measured)} benchmark(s) measured, {len(measured) - len(new)}"
+        f" within {limit:.0%} of the baseline, {len(new)} with no baseline yet"
+    )
     return 0
 
 

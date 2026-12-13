@@ -7,7 +7,7 @@ import pytest
 
 from benchmark_gate import CALIBRATION, main
 
-NAME = "test_checksum_16k"
+NAME = "test_cel_evaluation"
 
 
 def result(directory: Path, attempt: int, calibration: float, workload: float) -> str:
@@ -44,7 +44,10 @@ def test_a_healthy_retry_passes_after_a_slow_first_attempt(
     assert (
         capsys.readouterr()
         .out.strip()
-        .endswith("benchmark: PASS: 1 benchmark(s) within 5% of the baseline")
+        .endswith(
+            "benchmark: PASS: 1 benchmark(s) measured, 1 within 5% of the baseline,"
+            " 0 with no baseline yet"
+        )
     )
 
 
@@ -167,15 +170,53 @@ def calibration_only(directory: Path) -> str:
     return str(path)
 
 
-@pytest.mark.parametrize("document", [{"benchmarks": {}}, {"statistic": "min"}, []])
-def test_a_baseline_without_benchmarks_fails(
+@pytest.mark.parametrize(
+    "document", [{"statistic": "min"}, [], {"benchmarks": []}, {"benchmarks": {NAME: "fast"}}]
+)
+def test_a_baseline_that_is_not_an_object_of_benchmarks_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], document: object
 ) -> None:
     path = tmp_path / "baseline.json"
     path.write_text(json.dumps(document), encoding="utf-8")
     assert main([result(tmp_path, 1, 1.0, 2.0)], path) == 1
     out = capsys.readouterr().out.strip()
-    assert out.endswith(f"benchmark: FAIL: the baseline {path} holds no benchmark")
+    assert out.startswith(f"benchmark: FAIL: the baseline {path} is not an object of benchmarks")
+
+
+def test_a_benchmark_without_a_baseline_is_reported_and_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {}}), encoding="utf-8")
+    assert main([result(tmp_path, 1, 1.0, 2.0)], path) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        f"  {NAME}: 2.0000, no baseline yet",
+        "benchmark: PASS: 1 benchmark(s) measured, 0 within 5% of the baseline,"
+        " 1 with no baseline yet",
+    ]
+
+
+def test_a_benchmark_of_the_baseline_that_is_gone_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {NAME: 2.0, "test_gone": 1.0}}), encoding="utf-8")
+    assert main([result(tmp_path, 1, 1.0, 2.0)], path) == 1
+    out = capsys.readouterr().out.strip()
+    assert out.endswith(
+        "benchmark: FAIL: test_gone: in the baseline but not measured in every attempt"
+        " (remove it from the baseline with the change that removes it)"
+    )
+
+
+def test_a_baseline_that_cannot_be_read_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text("{", encoding="utf-8")
+    assert main([result(tmp_path, 1, 1.0, 2.0)], path) == 1
+    assert "is not an object of benchmarks" in capsys.readouterr().out
 
 
 def test_an_empty_baseline_and_a_calibration_only_attempt_fail(

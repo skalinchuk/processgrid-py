@@ -1,6 +1,5 @@
 {
   "statistic": "min / min(calibration)",
-  "benchmarks": {
-    "test_checksum_16k": 1.9147251401864214
-  }
+  "refresh": "scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...",
+  "benchmarks": {}
 }

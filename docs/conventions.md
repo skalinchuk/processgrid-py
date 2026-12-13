@@ -36,7 +36,9 @@ Enforced by: `scripts/verify.sh tests`.
 
 The core is mutation-tested, and every mutant that is not skipped is killed: the score threshold is 100 %, and a surviving mutant, a mutant that times out and a mutant no test covers each fail the check. A surviving mutant shows behaviour that no test pins down; the answer is a test. A mutant that no test can tell from the original (an equivalent mutant) is excluded at its line with `# pragma: no mutate` and a comment that says why it is equivalent. The threshold is never lowered to let a mutant through.
 
-Enforced by: `scripts/verify.sh mutation`, nightly in CI.
+The core is mutated in shards, one per sub-package and one for the modules directly in `processgrid.core`, and each shard is scored on its own and reports its count of pragmas. Before a change is proposed, `scripts/verify.sh mutation` mutates the modules of the core the change touches; `--shard <name>` and `--all` mutate more.
+
+Enforced by: `scripts/verify.sh mutation`, nightly in CI, one job per shard; a pragma without a reason fails its shard.
 
 ## Errors
 

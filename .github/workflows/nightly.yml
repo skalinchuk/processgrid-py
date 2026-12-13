@@ -1,6 +1,6 @@
-# Nightly: mutation testing of the core and benchmarks against the stored baseline. Each job
-# sets up the toolchain and calls scripts/verify.sh; the reports are kept as artefacts so the
-# mutation score and the benchmark results can be tracked over time.
+# Nightly: mutation testing of the core, shard by shard, and benchmarks against the stored
+# baseline. Each job sets up the toolchain and calls scripts/verify.sh; the reports are kept as
+# artefacts so the mutation scores and the benchmark results can be tracked over time.
 name: nightly
 
 on:
@@ -16,10 +16,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One job per shard of the core (scripts/mutation_gate.py shards; a test keeps this list equal
+  # to it), each scored on its own and gated at 100 % of the mutants that are not skipped.
   mutation:
-    name: Mutation testing
+    name: Mutation testing (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [canonical, cel, core, diagnostics, digests, documents, model, schema]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,15 +36,17 @@ jobs:
           enable-cache: true
       # The tests of schema validation check every example of the pinned specification release.
       - run: conformance/check.sh archive "$RUNNER_TEMP/spec.tar.gz"
-      - run: scripts/verify.sh mutation
+      - run: scripts/verify.sh mutation --shard "$SHARD"
         env:
           PROCESSGRID_SPEC_ARCHIVE: ${{ runner.temp }}/spec.tar.gz
+          SHARD: ${{ matrix.shard }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutation-score
+          name: mutation-score-${{ matrix.shard }}
           path: |
             reports/mutation-score.json
+            reports/mutation-results.txt
             reports/mutation.log
           if-no-files-found: error
           retention-days: 90

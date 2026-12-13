@@ -182,7 +182,7 @@ def test_each_kind_of_impurity_is_found(source: str, what: str) -> None:
         "import datetime\nx = datetime.date(2026, 1, 1)\n",
         "from datetime import timedelta\n",
         "import hashlib\nimport re\n",
-        "from processgrid.core import checksum\n",
+        "from processgrid.core import canonical\n",
         "from . import sibling\n",
         "timeline = 1\nx = timeline\n",
         "import osmosis\n",

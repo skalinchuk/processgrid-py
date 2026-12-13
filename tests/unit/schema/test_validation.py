@@ -138,6 +138,9 @@ def test_a_format_is_asserted() -> None:
     assert checker({"format": "date"})(7) == []
     assert checker({"type": "string", "format": "colour"})("x") == []
     assert checker({"type": "string", "format": 7})("x") == []
+    assert checker({"type": "string", "format": ["date"]})("x") == []
+    (diagnostic,) = with_schema({"format": "date"}).validate("2026-02-30", TEST_PATH)
+    assert "'2026-02-30' is not a date" in diagnostic.message
 
 
 def test_a_pattern_has_the_profile_meaning() -> None:
@@ -475,9 +478,11 @@ def test_a_manifest_is_validated_against_the_schema_of_its_kind() -> None:
 
 
 def test_every_kind_of_the_envelope_has_its_schema() -> None:
-    assert SPEC.kinds["EvalSuite"] == "schemas/eval-suite.schema.json"
-    assert SPEC.kinds["Process"] == "schemas/process.schema.json"
-    assert len(SPEC.kinds) == 9
+    # A set made here, not the shared one, so that the kinds are read while the test runs.
+    kinds = SchemaSet(FILES).kinds
+    assert kinds["EvalSuite"] == "schemas/eval-suite.schema.json"
+    assert kinds["Process"] == "schemas/process.schema.json"
+    assert len(kinds) == 9
 
 
 @pytest.mark.parametrize(
@@ -532,6 +537,7 @@ def test_a_type_position_is_found_in_items_and_through_references() -> None:
     schema |= {"type": "object", "properties": {"list": {"$ref": "#/$defs/types"}}}
     assert positions(schema, {"list": [{}, {}]}) == ("/list/0", "/list/1")
     assert positions({"items": TYPE}, {"0": {}}) == ()
+    assert positions({"items": {"properties": {"t": TYPE}}}, [{"t": {}}, {}]) == ("/0/t",)
     beside: JsonObject = {"$ref": "#/$defs/open", "properties": {"t": TYPE}}
     beside |= {"$defs": {"open": {"type": "object", "properties": {"u": TYPE}}}}
     assert positions(beside, {"t": {}, "u": {}}) == ("/u", "/t")

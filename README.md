@@ -6,7 +6,7 @@ Behaviour is defined by the specification and its conformance suite, never by th
 
 ## Status
 
-Pre-alpha. Nothing has been released and nothing is published to a package index. The package layout, the import rules and the quality checks are in place; the modules of the engine are still to be written. Until they are, the package holds a sample function (an Adler-32 checksum in the core and a file adapter that uses it) that keeps every check exercised.
+Pre-alpha. Nothing has been released and nothing is published to a package index. The package layout, the import rules and the quality checks are in place. The core reads manifest documents, writes canonical JSON, validates manifests against the schemas of the specification and the rules of its type profile, decides the assignability of types, and type-checks and evaluates expressions; static validation beyond that, the interpreter, the runtime and the command line are still to be written.
 
 ## Package layout
 
@@ -69,8 +69,8 @@ Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and e
 | `property` | Hypothesis | every property holds on at least 2,000 examples (`HYPOTHESIS_PROFILE`, default `verify`; derandomized on CI) |
 | `api` | griffe | no breaking change of the public API without a major version bump |
 | `build` | uv build | wheel and source distribution written to `dist/`; the wheel imports as `processgrid` |
-| `mutation` | mutmut, on the core only | score at least `mutation-min-score` (100 %: every mutant killed); a timeout fails |
-| `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline |
+| `mutation` | mutmut, on the core only, in shards | each shard scored on its own: at least `mutation-min-score` (100 %: every mutant that is not skipped killed); a timeout fails; locally only the modules changed against the default branch unless a shard or `--all` is named |
+| `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline; a benchmark without a baseline yet is reported and passes; a baseline entry whose benchmark is gone fails |
 
 The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gates]` of `pyproject.toml`. Reports (coverage, mutation score, benchmark results) are written to `reports/`. CI runs `mutation` and `benchmark` nightly and the other checks on every change.
 
@@ -105,21 +105,18 @@ The baseline is never measured on a local machine: it is imported from the resul
    The import measures nothing. It writes the lowest ratio of each benchmark over the files and records the run id and the file names as the baseline's `source`. It fails, writing nothing, without a run id, without a file, on a file that is missing, empty or not a benchmark result, and on results that hold only the calibration.
 4. Commit `benchmarks/baseline.json` with the change that explains it.
 
+A benchmark that the baseline does not name yet (a new one, or every one before the first import) is measured and reported as "no baseline yet" and does not fail; it gets its baseline from the next import. A benchmark that the baseline names and that is no longer measured fails the check until it is removed from the baseline, with the change that removes the benchmark. The benchmarks measure the evaluation of a checked expression, a decision of assignability and the canonical JSON of a document, each against the calibration loop.
+
 ### Mutation testing
 
-`mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel) and writes the score to `reports/mutation-score.json`. Only a killed mutant counts as caught: a surviving mutant, a mutant that timed out and a mutant no test covers each fail the check, whatever the score. A surviving mutant shows a behaviour of the core that no test pins down: add the test. If the mutant is equivalent (no test can tell it from the original), exclude it at its line with `# pragma: no mutate` and a comment that says why; the threshold stays at 100 %.
+`mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel) and scores each shard of the core on its own. A shard is a sub-package of `processgrid.core` that holds code (`canonical`, `cel`, `diagnostics`, `digests`, `documents`, `model`, `schema`), or `core` for the modules directly in `processgrid.core`; `scripts/mutation_gate.py shards` lists them.
 
-## Shared controls
+```sh
+scripts/verify.sh mutation                     # the modules of the core changed against the default branch
+scripts/verify.sh mutation --shard cel         # one shard (repeat --shard for more)
+scripts/verify.sh mutation --all               # every shard
+```
 
-Security, release, API-schema and conformance controls are common to every engine of ProcessGrid: see [docs/quality-controls.md](docs/quality-controls.md).
+Without an argument, the modules mutated are those that differ between the merge base of the default branch and the working tree: committed, staged, unstaged or new. The default branch is the one the remote names, else `main`; `MUTATION_BASE` names another. When no module of the core changed, the check fails and says so, so that it never passes having mutated nothing: name a shard or `--all`. The nightly workflow runs one job per shard, each with `--shard`.
 
-## Contributing, conduct and security
-
-- How to contribute, the commit style and the sign-off: [CONTRIBUTING.md](CONTRIBUTING.md).
-- Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-- Report a security problem privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
-- Coding agents: [AGENTS.md](AGENTS.md).
-
-## Licence
-
-Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Each shard prints its score, the killed mutants over those that were not skipped, and the number of `# pragma: no mutate` exclusions in its modules; the scores are written to `reports/mutation-score.json`. Only a killed mutant counts as caught: a surviving mutant, a mutant that timed out, one that was not checked and one no test covers each fail its shard, whatever the score. A surviving mutant shows a behaviour of the core that no test pins down: add the test. If the mutant is equivalent (no test can tell it from the original), exclude it at its line with `# pragma: no mutate` and a comment that says why, after the pragma or on the line before it; a pragma without one fails its shard. The threshold stays at 100 %.

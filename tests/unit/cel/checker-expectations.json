@@ -1571,6 +1571,58 @@
     ]
   },
   {
+    "expression": "input.id.startsWith(input.id)",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id.contains('(')",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id.matches('^[a-z]+$')",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "matches(input.id, '^[a-z]+$')",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id.matches('a(?=b)')",
+    "diagnostics": [
+      {
+        "code": "PGX212",
+        "span": {
+          "start": 17,
+          "end": 25
+        },
+        "message": "The pattern 'a(?=b)' is not a portable regular expression: '(?' begins a lookaround, a named group or flags, none of them portable (at offset 1)",
+        "actual": "a(?=b)"
+      }
+    ]
+  },
+  {
+    "expression": "matches(input.id, '(a')",
+    "diagnostics": [
+      {
+        "code": "PGX212",
+        "span": {
+          "start": 18,
+          "end": 22
+        },
+        "message": "The pattern '(a' is not a portable regular expression: a group is opened and never closed (at offset 0)",
+        "actual": "(a"
+      }
+    ]
+  },
+  {
     "expression": "input.id.matches(1)",
     "diagnostics": [
       {

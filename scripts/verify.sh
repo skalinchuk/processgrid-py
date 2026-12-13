@@ -6,6 +6,9 @@
 #   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
 #   scripts/verify.sh spec-data [archive]     # the vendored specification data and models against
 #                                     # the release archive (default: $PROCESSGRID_SPEC_ARCHIVE)
+#   scripts/verify.sh mutation [--all | --shard <name>...]
+#                                     # mutation testing of the changed modules of the core, of
+#                                     # every shard, or of the named shards
 #   scripts/verify.sh conformance-progress [--update]
 #                                     # the conformance cases listed as passing still pass; --update
 #                                     # adds the newly passing ones
@@ -131,17 +134,44 @@ print("wheel imports", processgrid.__name__, "with", len(files), "files of speci
       spec.spec_version(), "and", len(model.SCHEMAS), "schema models")
 '
 
-# Mutation testing of the core; the score is written to reports/mutation-score.json.
+# Mutation testing of the core, in shards: one per sub-package of processgrid.core that holds
+# code, and "core" for the modules directly in it (scripts/mutation_gate.py shards lists them).
+#
+#   scripts/verify.sh mutation                  # the modules of the core changed against the
+#                                               # default branch (MUTATION_BASE, default: the
+#                                               # remote's default branch, else main), committed
+#                                               # or not
+#   scripts/verify.sh mutation --shard <name>...  # the named shards, e.g. --shard cel
+#   scripts/verify.sh mutation --all            # every shard, as the nightly does shard by shard
+#
+# Each shard is scored on its own and prints its score and its count of "# pragma: no mutate"
+# exclusions; the scores are written to reports/mutation-score.json.
 check_mutation() {
   mkdir -p reports
+  local selection=("$@") patterns=() selected
+  if [ ${#selection[@]} -eq 0 ]; then
+    selection=(--changed "${MUTATION_BASE:-$(default_branch)}")
+  fi
+  selected="$(run python scripts/mutation_gate.py select "${selection[@]}")" || {
+    echo "$selected"
+    return 1
+  }
+  mapfile -t patterns <<<"$selected"
   rm -rf mutants
-  run mutmut run --max-children "${MUTATION_WORKERS:-2}" >reports/mutation.log 2>&1 || {
+  run mutmut run --max-children "${MUTATION_WORKERS:-2}" "${patterns[@]}" >reports/mutation.log 2>&1 || {
     tail -n 30 reports/mutation.log
     return 1
   }
-  run mutmut results
-  run mutmut export-cicd-stats >/dev/null
-  run python scripts/mutation_gate.py mutants/mutmut-cicd-stats.json reports/mutation-score.json
+  run mutmut results --all true >reports/mutation-results.txt || return 1
+  run python scripts/mutation_gate.py gate reports/mutation-results.txt reports/mutation-score.json \
+    "${patterns[@]}"
+}
+
+# The default branch: the one the remote names, else main.
+default_branch() {
+  local remote
+  remote="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || remote=""
+  echo "${remote:-main}"
 }
 
 # Benchmarks against benchmarks/baseline.json. A measurement is repeated (up to

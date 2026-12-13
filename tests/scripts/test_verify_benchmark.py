@@ -34,7 +34,7 @@ def nightly_result(directory: Path) -> str:
     report = {
         "benchmarks": [
             {"name": "test_calibration", "stats": {"min": 1.0}},
-            {"name": "test_checksum_16k", "stats": {"min": 1.9}},
+            {"name": "test_cel_evaluation", "stats": {"min": 1.9}},
         ]
     }
     path.write_text(json.dumps(report), encoding="utf-8")
@@ -74,7 +74,7 @@ def test_an_import_writes_the_baseline_from_the_results_alone() -> None:
         f"benchmark: baseline imported from nightly run {RUN}: 1 file(s), 1 benchmark(s)",
         "benchmark: PASS",
     ]
-    assert document["benchmarks"] == {"test_checksum_16k": 1.9}
+    assert document["benchmarks"] == {"test_cel_evaluation": 1.9}
     assert document["source"]["nightly-run"] == RUN
     assert kept
 
