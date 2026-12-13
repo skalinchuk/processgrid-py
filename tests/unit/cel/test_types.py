@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from processgrid.core._json import JsonValue
+from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel.types import (
     BOOL,
     DOUBLE,
@@ -376,3 +376,32 @@ def test_exporting_a_whole_document_keeps_it() -> None:
         "$defs": {"A": {"type": "integer"}},
     }
     assert export(Type(document)) == document
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}},
+        {"type": "array", "prefixItems": [{"type": "integer"}], "items": {"type": "integer"}},
+        {"type": "array", "prefixItems": [{"type": "integer"}], "items": False},
+        {"type": "array", "prefixItems": [], "items": {"type": "integer"}},
+    ],
+)
+def test_a_tuple_has_no_type(schema: JsonObject) -> None:
+    position = Type(schema)
+    assert from_schema(position) == Untyped(position)
+    nullable_tuple = Type({**schema, "type": ["array", "null"]})
+    assert from_schema(nullable_tuple) == Untyped(nullable_tuple)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": ["array", "null"]},
+        {"type": ["null", "array"], "enum": [[1], None]},
+        {"type": ["array", "null"], "enum": [[1]]},
+    ],
+)
+def test_a_schema_without_a_type_has_none_with_null_beside_it(schema: JsonValue) -> None:
+    position = Type(schema)
+    assert from_schema(position) == Untyped(position)

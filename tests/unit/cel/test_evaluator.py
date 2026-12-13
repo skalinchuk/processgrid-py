@@ -705,3 +705,26 @@ def test_a_string_of_many_digits_is_out_of_range_for_int(digits: str) -> None:
 )
 def test_a_string_of_many_digits_in_range_is_an_int(digits: str, value: int) -> None:
     assert evaluated("int(input.id)", with_variable("input", with_input("id", digits))) == value
+
+
+def test_an_object_with_a_tuple_it_does_not_read_is_passed_on_whole() -> None:
+    record: JsonObject = {
+        "type": "object",
+        "properties": {
+            "t": {
+                "type": "array",
+                "prefixItems": [{"type": "string"}],
+                "items": {"type": "integer"},
+            },
+            "n": {"type": "integer"},
+        },
+        "required": ["t", "n"],
+        "additionalProperties": False,
+    }
+    value: JsonValue = {"t": ["a", 3], "n": 1}
+    for text in ("input", "input.n + 1"):
+        checked = check(text, {"input": Type(record)})
+        assert isinstance(checked, Checked), text
+    whole = check("input", {"input": Type(record)})
+    assert isinstance(whole, Checked)
+    assert evaluate(whole, {"input": value}) == value

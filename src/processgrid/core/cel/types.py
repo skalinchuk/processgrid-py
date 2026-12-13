@@ -234,14 +234,18 @@ class _Mapper:
         others = [kind for kind in kinds if kind != "null"]
         if len(kinds) != 2 or len(others) != 1 or not isinstance(others[0], str):
             return Untyped(position)
+        # A schema without a type has none with null beside it either: read, it is PGX217.
         listed = _listed(schema)
         if listed is None:
-            return nullable(self._single(position, schema, others[0], None))
+            single = self._single(position, schema, others[0], None)
+            return single if isinstance(single, Untyped) else nullable(single)
         values: list[JsonValue] = [value for value in listed if value is not None]
         if not values:
             return NULL
         single = self._single(position, schema, others[0], values)
-        return single if len(values) == len(listed) else nullable(single)
+        if isinstance(single, Untyped) or len(values) == len(listed):
+            return single
+        return nullable(single)
 
     def _alternatives(self, position: Type, keyword: str, branches: list[JsonValue]) -> PType:
         nulls = [i for i, branch in enumerate(branches) if _is_null_branch(branch)]
@@ -305,9 +309,12 @@ class _Mapper:
                 return Untyped(position)
 
     def _array(self, position: Type, schema: JsonObject) -> PType:
+        # A tuple, with prefixItems, has no type: items says nothing of the positions before it.
+        if "prefixItems" in schema:
+            return Untyped(position)
         if "items" in schema:
             return ListOf(self.map(position.child("items")))
-        if "prefixItems" not in schema and schema.get("maxItems") == 0:
+        if schema.get("maxItems") == 0:
             return EmptyList()
         return Untyped(position)
 

@@ -30,6 +30,7 @@ from processgrid.core.cel.parser import parse
 from processgrid.core.cel.templates import Form
 from processgrid.core.cel.types import BOOL, STRING
 from processgrid.core.cel.types import INT as COUNT_TYPE
+from processgrid.core.diagnostics import Span
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.schema.types import Type
 
@@ -840,3 +841,52 @@ def test_a_conditional_still_refuses_different_enumerations_and_variants() -> No
         result = check(text, variables)
         assert isinstance(result, Rejected), text
         assert [d.code for d in result.diagnostics] == ["PGX208"], text
+
+
+# --- Tuples ---------------------------------------------------------------------------------------
+
+TUPLE: JsonObject = {
+    "type": "array",
+    "prefixItems": [{"type": "string"}],
+    "items": {"type": "integer"},
+}
+
+
+@pytest.mark.parametrize("text", ["input[0]", "input[1] + 1", "size(input)", "input"])
+def test_reading_a_tuple_is_pgx217_where_it_is_read(text: str) -> None:
+    result = check(text, {"input": Type(TUPLE)})
+    assert isinstance(result, Rejected), text
+    (diagnostic,) = result.diagnostics
+    start = text.index("input")
+    assert (diagnostic.code, diagnostic.span) == ("PGX217", Span(start, start + 5)), text
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        TUPLE,
+        {**TUPLE, "items": False},
+        {"type": "array", "prefixItems": [{"type": "integer"}], "items": {"type": "integer"}},
+        {"type": "array", "prefixItems": [], "items": {"type": "integer"}},
+    ],
+)
+def test_a_tuple_field_is_pgx217_where_it_is_read(schema: JsonObject) -> None:
+    record: JsonObject = {
+        "type": "object",
+        "properties": {"t": schema, "n": {"type": "integer"}},
+        "required": ["t", "n"],
+        "additionalProperties": False,
+    }
+    result = check("input.n + input.t[1]", {"input": Type(record)})
+    assert isinstance(result, Rejected)
+    (diagnostic,) = result.diagnostics
+    text = "input.n + input.t[1]"
+    assert (diagnostic.code, diagnostic.span) == ("PGX217", Span(10, 17)), text
+    assert diagnostic.actual == "/properties/t"
+    assert isinstance(check("input.n + 1", {"input": Type(record)}), Checked)
+
+
+def test_a_tuple_that_is_not_read_is_no_error() -> None:
+    assert isinstance(
+        check("other + 1", {"input": Type(TUPLE), "other": Type({"type": "integer"})}), Checked
+    )
