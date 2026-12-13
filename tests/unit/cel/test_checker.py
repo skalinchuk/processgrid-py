@@ -95,8 +95,8 @@ def static_cases() -> list[Path]:
 
 
 def test_the_cases_are_found() -> None:
-    assert len(cases({"type-error"})) == 111
-    assert len(static_cases()) == 77
+    assert len(cases({"type-error"})) == 115
+    assert len(static_cases()) == 79
     assert len(cases({"value", "absent"})) == 202
 
 

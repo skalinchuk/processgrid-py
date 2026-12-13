@@ -104,7 +104,7 @@ def tree(text: str) -> Expr:
 
 
 def test_the_cases_with_a_syntax_error_are_found() -> None:
-    assert len(syntax_cases()) == 34
+    assert len(syntax_cases()) == 36
 
 
 @pytest.mark.parametrize("path", syntax_cases(), ids=lambda path: path.stem)
