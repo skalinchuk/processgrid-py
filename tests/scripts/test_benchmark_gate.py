@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from benchmark_gate import CALIBRATION, main
+from benchmark_gate import CALIBRATION, IMPORT_HINT, NO_BASELINE, REQUIRE, main
 
 NAME = "test_cel_evaluation"
 
@@ -192,9 +192,99 @@ def test_a_benchmark_without_a_baseline_is_reported_and_passes(
     out = capsys.readouterr().out.splitlines()
     assert out == [
         f"  {NAME}: 2.0000, no baseline yet",
+        f"benchmark: the baseline names no benchmark, so nothing is compared; {IMPORT_HINT}",
         "benchmark: PASS: 1 benchmark(s) measured, 0 within 5% of the baseline,"
         " 1 with no baseline yet",
     ]
+
+
+def two_benchmarks(directory: Path, workload: float = 2.0) -> str:
+    """Write the result file of an attempt that measured two benchmarks besides the calibration."""
+    path = directory / "benchmark-two.json"
+    report = {
+        "benchmarks": [
+            {"name": CALIBRATION, "stats": {"min": 1.0}},
+            {"name": NAME, "stats": {"min": workload}},
+            {"name": "test_new", "stats": {"min": 3.0}},
+        ]
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return str(path)
+
+
+def test_a_benchmark_without_a_baseline_beside_one_with_is_counted_and_passes(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([two_benchmarks(tmp_path)], baseline) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == [
+        "  test_new: 3.0000, no baseline yet",
+        "benchmark: 1 benchmark(s) with no baseline yet are not compared",
+        "benchmark: PASS: 2 benchmark(s) measured, 1 within 5% of the baseline,"
+        " 1 with no baseline yet",
+    ]
+
+
+def test_a_full_baseline_prints_no_note(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([REQUIRE, result(tmp_path, 1, 1.0, 2.0)], baseline) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 2
+    assert out[1].startswith("benchmark: PASS: 1 benchmark(s) measured, 1 within 5%")
+
+
+def test_a_required_baseline_that_names_nothing_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {}}), encoding="utf-8")
+    assert main([REQUIRE, result(tmp_path, 1, 1.0, 2.0)], path) == NO_BASELINE
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        f"  {NAME}: 2.0000, no baseline yet",
+        f"benchmark: FAIL: the baseline names no benchmark; {NAME}: no baseline yet; {IMPORT_HINT}",
+    ]
+
+
+def test_a_required_baseline_that_lacks_a_benchmark_fails(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([REQUIRE, two_benchmarks(tmp_path)], baseline) == NO_BASELINE
+    out = capsys.readouterr().out.strip()
+    assert out.endswith(f"benchmark: FAIL: test_new: no baseline yet; {IMPORT_HINT}")
+
+
+def test_a_slowdown_beside_a_missing_baseline_is_reported_with_it(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([REQUIRE, two_benchmarks(tmp_path, 2.2)], baseline) == NO_BASELINE
+    out = capsys.readouterr().out.strip()
+    assert out.endswith(
+        f"benchmark: FAIL: {NAME}: +14.9% exceeds 5% in every attempt;"
+        f" test_new: no baseline yet; {IMPORT_HINT}"
+    )
+    # A slowdown alone, with the baseline required, is the ordinary failure.
+    assert main([REQUIRE, result(tmp_path, 1, 1.0, 2.2)], baseline) == 1
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reason"),
+    [
+        ([REQUIRE], "no result file given"),
+        ([REQUIRE, REQUIRE], f"unknown option {REQUIRE}; see --import and {REQUIRE}"),
+        ([REQUIRE, "--import"], f"unknown option --import; see --import and {REQUIRE}"),
+    ],
+)
+def test_a_required_baseline_needs_results(
+    tmp_path: Path,
+    baseline: Path,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    reason: str,
+) -> None:
+    assert main(arguments, baseline) == 1
+    assert capsys.readouterr().out.strip() == f"benchmark: FAIL: {reason}"
 
 
 def test_a_benchmark_of_the_baseline_that_is_gone_fails(

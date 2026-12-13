@@ -2,8 +2,8 @@
 
 A JSON Schema validator reports a tree of failures; the specification reduces it to a set of
 diagnostics, each a code of the area ``S`` and the JSON pointer of the value it is about, by the
-rules of its ``tools/README.md`` ("Diagnostics of a schema violation"). The code of a keyword is
-given by ``schemas/common/schema-diagnostics.json``, which ``DiagnosticTable`` reads.
+rules of its ``docs/diagnostics.md`` ("Diagnostics of a schema violation"). The code of a keyword
+is given by ``schemas/common/schema-diagnostics.json``, which ``DiagnosticTable`` reads.
 
 - A failure reached through ``allOf``, ``$ref``, ``then``, ``properties``, ``items`` and the like is
   reported as it is: the code of its keyword at its instance location.
@@ -13,8 +13,8 @@ given by ``schemas/common/schema-diagnostics.json``, which ``DiagnosticTable`` r
   otherwise the union is reported at the value, and an ``anyOf`` at an object whose branches have
   a discriminator names it in ``expected`` (``PGS019``, ``docs/diagnostics.md``).
 - ``additionalProperties: false`` is reported at each member it forbids; a failure under
-  ``propertyNames`` at the object; any other ``false`` schema with the fallback code at the value
-  it forbids.
+  ``propertyNames`` at the object; any other ``false`` schema, and a ``not`` of the empty schema
+  (``false`` written another way), with the fallback code at the value it forbids.
 - Equal pairs of code and pointer are reported once.
 """
 
@@ -284,7 +284,7 @@ class Reducer:
                 self.diagnostic(code, join([*error.absolute_path, name]), f"'{name}'")
                 for name in _undeclared(data(error.instance), data(error.schema))
             ]
-        if keyword == FALSE_KEYWORD:
+        if keyword == FALSE_KEYWORD or (keyword == "not" and _empty(data(error.validator_value))):
             return [self.diagnostic(self.table.fallback, pointer, error.message)]
         return [self.diagnostic(self.table.code_for(keyword), pointer, error.message)]
 
@@ -336,6 +336,11 @@ class Reducer:
         return self.diagnostic(
             self.table.code_for("anyOf"), pointer, detail, expected=expected, fix=fix
         )
+
+
+def _empty(schema: JsonValue) -> bool:
+    """Whether ``schema`` is the empty schema, ``{}`` or ``true``: it holds for every value."""
+    return schema is True or schema == {}
 
 
 def _undeclared(instance: JsonValue, schema: JsonValue) -> list[str]:

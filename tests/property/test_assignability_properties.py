@@ -3,15 +3,20 @@
 Soundness is checked twice. Against the validator of scalars: when a numeric or string schema is
 assignable to another, every sampled value valid against the source is valid against the target.
 And against the engine's schema validation, for profile types of every shape: when a source is
-assignable to a target, every instance drawn from the source validates against the target. A
-seeded unsound rule shows that the second property catches an algorithm that is wrong.
+assignable to a target, every instance drawn from the source validates against the target. The
+types are drawn with definitions and references, recursion, discriminated unions, tuples and
+patterns, and every one is checked to be a schema of the profile, by its meta-schema and by the
+rules of code. A seeded unsound rule shows that the second property catches an algorithm that is
+wrong; two pairs of shapes the drawn types reach, that the engine decides unsoundly, are pinned as
+expected failures of the property until it decides them soundly.
 """
 
 import copy
 from collections.abc import Callable
 from decimal import Decimal
+from functools import cache
 
-from hypothesis import event, find, given, settings
+from hypothesis import event, example, find, given, settings
 from hypothesis import strategies as st
 from tests.property.strategies import (
     instances,
@@ -25,7 +30,9 @@ from tests.property.strategies import (
     validator,
 )
 
+from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.diagnostics import Diagnostic
 from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.assignability.instances import valid
 from processgrid.core.schema.assignability.patterns import Language, counterexample
@@ -33,7 +40,20 @@ from processgrid.core.schema.assignability.positions import Node
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.regex import compile_portable, parse_portable
 from processgrid.core.schema.types import Type
+from processgrid.core.schema.validation import SchemaSet
 from processgrid.core.schema.verdict import Assignable, NotAssignable, Verdict
+
+META_SCHEMA = "profiles/json-schema-profile.schema.json"
+
+
+@cache
+def _specification() -> SchemaSet:
+    return SchemaSet({path: _spec.read(path) for path in _spec.files()})
+
+
+def profile_violations(schema: JsonObject) -> tuple[Diagnostic, ...]:
+    """Return what keeps ``schema`` out of the profile: its meta-schema, then the rules of code."""
+    return _specification().validate(schema, META_SCHEMA) + check_profile(Type(schema))
 
 
 @given(schemas)
@@ -132,20 +152,83 @@ def pairs_with_an_instance(draw: st.DrawFn) -> tuple[JsonObject, JsonObject, Jso
     return source, target, draw(instances(source))
 
 
+# Two pairs the soundness property must not let through, of the shapes its drawn types reach: a
+# source array without items (its items made) against a recursive array, and two members that
+# refer to one definition against a split and a narrowed target. Each is pinned as an expected
+# failure until the engine decides it soundly; then the example passes and fails the property.
+_RECURSIVE_ARRAY: JsonObject = {
+    "$ref": "#/$defs/D",
+    "$defs": {"D": {"type": "array", "items": {"$ref": "#/$defs/D"}}},
+}
+_KIND: JsonObject = {"type": "string", "enum": ["a", "b"]}
+_R: JsonObject = {
+    "type": "object",
+    "properties": {"kind": _KIND},
+    "required": ["kind"],
+    "additionalProperties": False,
+}
+
+
+def _by_kind(value: str) -> JsonObject:
+    return {
+        "type": "object",
+        "properties": {"kind": {"$ref": f"#/$defs/K{value}"}},
+        "required": ["kind"],
+        "additionalProperties": False,
+    }
+
+
+def _two_members(u: JsonObject, w: JsonObject, definitions: JsonObject) -> JsonObject:
+    return {
+        "type": "object",
+        "properties": {"u": u, "w": w},
+        "required": ["u", "w"],
+        "additionalProperties": False,
+        "$defs": definitions,
+    }
+
+
+_SHARED_SOURCE = _two_members({"$ref": "#/$defs/R"}, {"$ref": "#/$defs/R"}, {"R": _R})
+_NARROWED_TARGET = _two_members(
+    {"anyOf": [{"$ref": "#/$defs/TA"}, {"$ref": "#/$defs/TB"}]},
+    {"$ref": "#/$defs/TA"},
+    {
+        "TA": _by_kind("a"),
+        "TB": _by_kind("b"),
+        "Ka": {"type": "string", "const": "a"},
+        "Kb": {"type": "string", "const": "b"},
+    },
+)
+
+_UNSOUND = "the engine still decides this pair as assignable"
+
+
 @given(pairs_with_an_instance())
+@example(({"type": "array"}, _RECURSIVE_ARRAY, [1])).xfail(raises=AssertionError, reason=_UNSOUND)
+@example((_SHARED_SOURCE, _NARROWED_TARGET, {"u": {"kind": "a"}, "w": {"kind": "b"}})).xfail(
+    raises=AssertionError, reason=_UNSOUND
+)
 def test_every_instance_of_an_assignable_source_validates_against_the_target(
     pair: tuple[JsonObject, JsonObject, JsonValue],
 ) -> None:
     source, target, value = pair
+    assert profile_violations(source) == (), source
+    assert profile_violations(target) == (), target
     event("assignable" if isinstance(assignable(Type(source), Type(target)), Assignable) else "not")
+    event("with definitions" if "$defs" in source or "$defs" in target else "without definitions")
     assert not unsound(source, target, value, assignable), pair
+
+
+@given(profile_types)
+def test_every_drawn_type_is_assignable_to_itself(schema: JsonObject) -> None:
+    assert assignable(Type(schema), Type(copy.deepcopy(schema))) == Assignable()
 
 
 @given(profile_types, st.data())
 def test_a_drawn_type_is_a_profile_schema_and_its_instances_are_valid(
     schema: JsonObject, data: st.DataObject
 ) -> None:
-    assert check_profile(Type(schema)) == ()
+    assert profile_violations(schema) == (), schema
     schemas_, (path,) = validator(schema)
     value = data.draw(instances(schema))
     assert schemas_.validate(value, path) == (), (value, schema)
@@ -172,9 +255,23 @@ def test_the_soundness_property_catches_a_rule_that_admits_a_narrower_bound() ->
     def refutes(pair: tuple[JsonObject, JsonObject, JsonValue]) -> bool:
         return unsound(*pair, narrower_bound_is_assignable)
 
+    # Half the pairs are of documents with definitions, whose roots seldom have a bound: such a
+    # pair is found after some hundreds of examples, where a flat type alone took a hundred.
     source, target, value = find(
-        pairs_with_an_instance(), refutes, settings=settings(max_examples=2000, database=None)
+        pairs_with_an_instance(), refutes, settings=settings(max_examples=5000, database=None)
     )
     assert isinstance(assignable(Type(source), Type(target)), NotAssignable)
     schemas_, (_, at_target) = validator(source, target)
     assert schemas_.validate(value, at_target) != ()
+
+
+def test_a_type_outside_the_profile_is_told() -> None:
+    # A record that does not state additionalProperties passes the rules of code alone.
+    record: JsonObject = {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}},
+        "required": [],
+    }
+    assert check_profile(Type(record)) == ()
+    assert [d.code for d in profile_violations(record)] == ["PGS019"]
+    assert [d.code for d in profile_violations({"$ref": "#/$defs/missing"})] != []

@@ -14,6 +14,9 @@
 #                                     # adds the newly passing ones
 #   scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...
 #                                     # the baseline from the results of a nightly run
+#   scripts/verify.sh benchmark --require-baseline
+#                                     # fail when the baseline does not name every benchmark
+#                                     # measured (the nightly run passes it)
 #   scripts/verify.sh --list          # the names of the checks, one per line
 #
 # A check runs as the condition of an "if", where "set -e" does not apply: every step that can
@@ -182,11 +185,20 @@ default_branch() {
 # "--import-baseline <run-id> <result.json>..." replaces the baseline with the results of a
 # hosted nightly run (its benchmark-results artefact, downloaded) and records the run id; it
 # measures nothing. A baseline is never measured locally.
+#
+# A benchmark the baseline does not name yet is reported and passes; "--require-baseline", which
+# the nightly run passes, makes it fail, and an empty baseline with it, so that the nightly stays
+# red until a baseline is imported. Measuring again cannot change that, so it is not retried.
 check_benchmark() {
   if [ "${1:-}" = "--import-baseline" ]; then
     shift
     run python scripts/benchmark_gate.py --import "$@"
     return
+  fi
+  local require=()
+  if [ "${1:-}" = "--require-baseline" ]; then
+    require=(--require-baseline)
+    shift
   fi
   if [ $# -gt 0 ]; then
     echo "unknown argument '$1' (a baseline is imported: --import-baseline <run-id> <result.json>...)"
@@ -206,9 +218,11 @@ check_benchmark() {
       return 1
     }
     results+=("reports/benchmark-$attempt.json")
-    if run python scripts/benchmark_gate.py "${results[@]}"; then
-      return 0
-    fi
+    local status=0
+    run python scripts/benchmark_gate.py "${require[@]}" "${results[@]}" || status=$?
+    [ "$status" -eq 0 ] && return 0
+    # 3: a required baseline is missing, which no other attempt can change.
+    [ "$status" -eq 3 ] && return 1
     [ "$attempt" -lt "$attempts" ] && echo "attempt $attempt looks slower; measuring again"
   done
   return 1

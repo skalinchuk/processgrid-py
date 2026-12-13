@@ -1,12 +1,17 @@
 """Hypothesis strategies for profile types, their instances and expressions over them.
 
-``profile_types()`` draws schemas of the type profile that admit at least one value: every
+``profile_types`` draws documents of the type profile that admit at least one value: every
 numeric schema is built around a value it admits, so that its bounds and its step never exclude
-everything. ``instances(schema)`` draws values valid against a schema that ``profile_types()``
-drew. ``pairs()`` draws a source and a target that are often related: equal, the source narrowed
-from the target, or the source widened from it, so that assignability is exercised on both
-answers. ``expressions(schema)`` draws expressions of the CEL profile over a variable ``input`` of
-an object type, built by the type each part should have, so that most are well typed.
+everything. A document may have definitions, which refer to each other and to themselves where
+the recursion is guarded, and its schemas include tuples, maps, discriminated unions of records
+and patterns of a small grammar. It states everything the profile requires, so that it passes
+the profile's meta-schema as well as its rules of code. ``instances(schema)`` draws values valid
+against a schema that ``profile_types`` drew, following its references. ``pairs()`` draws a source
+and a target that are often related: equal, the source narrowed, widened or erased from the
+target, or the references of one to a record with a discriminator narrowed or split in the other,
+so that assignability is exercised on both answers and through the definitions.
+``expressions(schema)`` draws expressions of the CEL profile over a variable ``input`` of an
+object type, built by the type each part should have, so that most are well typed.
 
 The scalar strategies of the first assignability properties (``numeric``, ``textual``,
 ``literals``, ``scalar_schemas``, ``schemas``) are here too, unchanged: they draw schemas that may
@@ -176,12 +181,41 @@ def numeric_types(draw: st.DrawFn, names: tuple[str, ...] = ("integer", "number"
     return schema
 
 
+def _pattern_parts(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
+    """Patterns made of smaller ones: a sequence, a group of options, a repeated group."""
+    quantifiers = st.sampled_from(["*", "+", "?", "{2}", "{0,2}", "{1,}"])
+    return (
+        st.lists(inner, min_size=2, max_size=3).map("".join)
+        | st.lists(inner, min_size=2, max_size=3).map(lambda options: f"({'|'.join(options)})")
+        | st.tuples(inner, quantifiers).map(lambda pair: f"({pair[0]}){pair[1]}")
+    )
+
+
+_PATTERN_ATOMS = ["a", "b", "c", "0", "9", "-", ".", "\\.", "\\d", "[a-c]", "[0-9]", "[^a-c]"]
+
+_bodies: st.SearchStrategy[str] = st.recursive(
+    st.sampled_from(_PATTERN_ATOMS), _pattern_parts, max_leaves=5
+)
+
+pattern_languages: st.SearchStrategy[str] = st.sampled_from(PATTERN_LANGUAGES) | st.tuples(
+    st.booleans(), _bodies, st.booleans()
+).map(lambda parts: ("^" if parts[0] else "") + parts[1] + ("$" if parts[2] else ""))
+"""Portable patterns: the fixed ones and those of a small grammar, anchored at either end or not.
+
+Every atom means the same in Python as in the profile over the characters ``PATTERN_TEXT`` draws
+from, so ``st.from_regex`` draws strings of the pattern's language.
+"""
+
+PATTERN_TEXT = st.characters(codec="ascii", exclude_characters="\r\n")
+"""The characters of a string drawn for a pattern: ``.`` matches each of them in both meanings."""
+
+
 @st.composite
 def string_types(draw: st.DrawFn) -> JsonObject:
     """Draw a string schema: lengths, a pattern, a format, or literals."""
     match draw(st.sampled_from(["lengths", "pattern", "format", "enum", "const"])):
         case "pattern":
-            return {"type": "string", "pattern": draw(st.sampled_from(PATTERN_LANGUAGES))}
+            return {"type": "string", "pattern": draw(pattern_languages)}
         case "format":
             return {"type": "string", "format": draw(st.sampled_from(["date", "uuid"]))}
         case "enum":
@@ -217,51 +251,226 @@ def _nullable(schema: JsonObject) -> JsonObject:
     return schema
 
 
-def composite_types(inner: st.SearchStrategy[JsonObject]) -> st.SearchStrategy[JsonObject]:
-    """Return a strategy of arrays, records, maps, nullable types and scalar unions of ``inner``."""
-
-    @st.composite
-    def build(draw: st.DrawFn) -> JsonObject:
-        match draw(st.sampled_from(["array", "record", "map", "nullable", "union"])):
-            case "array":
-                schema: JsonObject = {"type": "array", "items": draw(inner)}
-                least = draw(st.integers(min_value=0, max_value=2))
-                if draw(st.booleans()):
-                    schema["minItems"] = least
-                if draw(st.booleans()):
-                    schema["maxItems"] = least + draw(st.integers(min_value=0, max_value=2))
-                return schema
-            case "record":
-                names = draw(st.lists(st.sampled_from("abcd"), max_size=3, unique=True))
-                members: JsonObject = {name: draw(inner) for name in names}
-                required: list[JsonValue] = [n for n in names if draw(st.booleans())]
-                record: JsonObject = {"type": "object", "properties": members}
-                record["required"] = required
-                if draw(st.booleans()):
-                    record["additionalProperties"] = False
-                return record
-            case "map":
-                return {"type": "object", "additionalProperties": draw(inner)}
-            case "nullable":
-                return _nullable(draw(inner))
-            case _:
-                kinds = draw(
-                    st.lists(
-                        st.sampled_from(["string", "integer", "boolean"]),
-                        min_size=2,
-                        max_size=3,
-                        unique=True,
-                    )
-                )
-                branches: list[JsonValue] = [{"type": kind} for kind in kinds]
-                return {"anyOf": branches}
-
-    return build()
+def reference(name: str) -> JsonObject:
+    """Return a reference to the definition ``name`` of the same document."""
+    return {"$ref": f"#/$defs/{name}"}
 
 
-profile_types: st.SearchStrategy[JsonObject] = st.recursive(
-    scalar_types, composite_types, max_leaves=6
-)
+DISCRIMINATOR = "kind"
+"""The property that tells the branches of a drawn object union apart."""
+
+
+@st.composite
+def _members(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> tuple[JsonObject, list[str]]:
+    """Draw the members of a record and the names of those it requires."""
+    names = draw(st.lists(st.sampled_from("abcd"), max_size=3, unique=True))
+    members: JsonObject = {name: draw(inner) for name in names}
+    return members, [name for name in names if draw(st.booleans())]
+
+
+def _record(members: JsonObject, required: list[str], closed: bool) -> JsonObject:
+    names: list[JsonValue] = list(required)
+    return {
+        "type": "object",
+        "properties": members,
+        "required": names,
+        "additionalProperties": not closed,
+    }
+
+
+@st.composite
+def tagged_records(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> JsonObject:
+    """Draw a record that requires the discriminator, a string of two or three values."""
+    members, required = draw(_members(inner))
+    values: list[JsonValue] = ["a", "b", "c"]
+    del values[draw(st.integers(min_value=2, max_value=3)) :]
+    tag: JsonObject = {"type": "string", "enum": values}
+    return _record({DISCRIMINATOR: tag, **members}, [DISCRIMINATOR, *required], draw(st.booleans()))
+
+
+@st.composite
+def _arrays(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> JsonObject:
+    """Draw an array, sometimes without ``items`` (any item), with or without a count."""
+    schema: JsonObject = {"type": "array"}
+    if draw(st.integers(min_value=0, max_value=3)):
+        schema["items"] = draw(inner)
+    least = draw(st.integers(min_value=0, max_value=2))
+    if draw(st.booleans()):
+        schema["minItems"] = least
+    if draw(st.booleans()):
+        schema["maxItems"] = least + draw(st.integers(min_value=0, max_value=2))
+    return schema
+
+
+@st.composite
+def _tuples(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> JsonObject:
+    """Draw a tuple: ``prefixItems``, then ``items`` false or a schema of the rest."""
+    prefix: list[JsonValue] = list(draw(st.lists(inner, min_size=1, max_size=3)))
+    rest: JsonValue = draw(st.just(False) | inner)
+    schema: JsonObject = {"type": "array", "prefixItems": prefix, "items": rest}
+    if draw(st.booleans()):
+        schema["minItems"] = draw(st.integers(min_value=0, max_value=len(prefix)))
+    return schema
+
+
+@st.composite
+def _records(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> JsonObject:
+    members, required = draw(_members(inner))
+    return _record(members, required, draw(st.booleans()))
+
+
+@st.composite
+def _maps(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> JsonObject:
+    """Draw a map, its keys constrained by a length or a pattern or not at all."""
+    schema: JsonObject = {"type": "object", "additionalProperties": draw(inner)}
+    match draw(st.sampled_from(["any", "length", "pattern"])):
+        case "length":
+            longest = draw(st.integers(min_value=1, max_value=3))
+            schema["propertyNames"] = {"type": "string", "maxLength": longest}
+        case "pattern":
+            schema["propertyNames"] = {"type": "string", "pattern": "^[a-z]$"}
+        case _:
+            pass
+    return schema
+
+
+@st.composite
+def _scalar_unions(draw: st.DrawFn) -> JsonObject:
+    """Draw a union of scalar types, disjoint as the profile requires."""
+    kinds = draw(
+        st.lists(
+            st.sampled_from(["string", "integer", "boolean", "null"]),
+            min_size=2,
+            max_size=3,
+            unique=True,
+        )
+    )
+    branches: list[JsonValue] = [{"type": kind} for kind in kinds]
+    return {"anyOf": branches}
+
+
+@st.composite
+def _tagged_unions(draw: st.DrawFn, inner: st.SearchStrategy[JsonObject]) -> JsonObject:
+    """Draw a discriminated union of records, sometimes with a branch of a scalar type."""
+    branches: list[JsonValue] = []
+    for index in range(draw(st.integers(min_value=2, max_value=3))):
+        members, required = draw(_members(inner))
+        tag: JsonObject = {"type": "string", "const": f"k{index}"}
+        closed = draw(st.booleans())
+        branches.append(
+            _record({DISCRIMINATOR: tag, **members}, [DISCRIMINATOR, *required], closed)
+        )
+    if draw(st.booleans()):
+        branches.append({"type": draw(st.sampled_from(["string", "integer"]))})
+    return {"anyOf": branches}
+
+
+@st.composite
+def _recursions(
+    draw: st.DrawFn, inner: st.SearchStrategy[JsonObject], recursion: JsonObject
+) -> JsonObject:
+    """Draw a guarded use of ``recursion``, which a value can leave out."""
+    match draw(st.sampled_from(["items", "member", "map"])):
+        case "items":
+            return {"type": "array", "items": recursion}
+        case "member":
+            needed = ["value"] if draw(st.booleans()) else []
+            return _record({"next": recursion, "value": draw(inner)}, needed, True)
+        case _:
+            return {"type": "object", "additionalProperties": recursion}
+
+
+def composite_types(
+    inner: st.SearchStrategy[JsonObject],
+    recursion: JsonObject | None = None,
+    references: st.SearchStrategy[JsonObject] | None = None,
+) -> st.SearchStrategy[JsonObject]:
+    """Return a strategy of the composite schemas of the profile, their parts drawn from ``inner``.
+
+    Arrays (with or without ``items``), tuples, records, maps, nullable types, unions of scalar
+    types and discriminated unions of records. ``recursion``, a reference to the definition being
+    drawn, adds the guarded forms of recursion: through ``items``, an optional member and the values
+    of a map, each of which admits a value without recursing. ``references``, references to other
+    definitions, are drawn as the items of an array as often as any other schema.
+    """
+    shapes = [
+        _arrays(inner if references is None else st.one_of(inner, references)),
+        _tuples(inner),
+        _records(inner),
+        _maps(inner),
+        inner.map(_nullable),
+        _scalar_unions(),
+        _tagged_unions(inner),
+    ]
+    if recursion is not None:
+        # Twice: the recursion is the part of a definition most likely to be decided wrongly.
+        shapes += [_recursions(inner, recursion)] * 2
+    return st.one_of(shapes)
+
+
+@functools.cache
+def _types(names: tuple[str, ...], recursive: str | None = None) -> st.SearchStrategy[JsonObject]:
+    """Return a strategy of schemas that may refer to the definitions ``names``.
+
+    ``recursive`` names the definition being drawn, which may refer to itself where it is guarded.
+    """
+    leaves: st.SearchStrategy[JsonObject] = scalar_types
+    references = None
+    if names:
+        references = st.sampled_from([reference(name) for name in names])
+        # Twice, so that a reference is about as likely as a scalar type of any one kind.
+        leaves = leaves | references | references
+    recursion = reference(recursive) if recursive else None
+    extend = functools.partial(composite_types, recursion=recursion, references=references)
+    return st.recursive(leaves, extend, max_leaves=5)
+
+
+@st.composite
+def profile_documents(draw: st.DrawFn) -> JsonObject:
+    """Draw an inhabited schema of the profile, the root of its own document.
+
+    Up to three definitions are drawn, each of which may refer to those before it and to itself
+    where the recursion is guarded; some are records with a discriminator, which a target may
+    split or narrow (``refined``). The root may refer to any of them, and is sometimes a record
+    whose members refer to them, so that one definition is reached from more than one place.
+    """
+    definitions: JsonObject = {}
+    for index in range(draw(st.integers(min_value=0, max_value=3))):
+        name = f"D{index}"
+        earlier = tuple(definitions)
+        tagged = tagged_records(_types(earlier))
+        definitions[name] = draw(st.one_of(_types(earlier, name), tagged, tagged))
+    names = tuple(definitions)
+    root = _types(names)
+    if names:
+        # One definition, a record with a discriminator where there is one, shared by members:
+        # a target may narrow or split each reference to it in its own way.
+        named = [name for name in names if _tagged(definitions[name])] or list(names)
+        one = reference(draw(st.sampled_from(named)))
+        members = st.dictionaries(
+            st.sampled_from("uvw"),
+            st.one_of(st.just(one), st.just(one), _types(names)),
+            min_size=2,
+            max_size=3,
+        )
+        # Every member required half the time, so that a value reaches each of them.
+        required = st.just(["u", "v", "w"]) | st.lists(st.sampled_from("uvw"), unique=True)
+        shared = st.builds(_record, members, required, st.booleans()).map(_required_members)
+        root = st.one_of(root, shared)
+    body = draw(root)
+    return {**body, "$defs": definitions} if definitions else body
+
+
+def _required_members(record: JsonObject) -> JsonObject:
+    """Keep only the names of ``required`` that the record declares."""
+    members = record["properties"]
+    required = record["required"]
+    assert isinstance(members, dict)
+    assert isinstance(required, list)
+    return {**record, "required": [name for name in required if name in members]}
+
+
+profile_types: st.SearchStrategy[JsonObject] = profile_documents()
 """Inhabited schemas of the type profile, each the root of its own document."""
 
 # --- instances -----------------------------------------------------------------------------------
@@ -275,6 +484,12 @@ any_json: st.SearchStrategy[JsonValue] = st.recursive(
     max_leaves=6,
 )
 """Any JSON data, with exact numbers."""
+
+DEPTH = 3
+"""How many references an instance follows before it takes the smallest value of each type.
+
+The smallest value never recurses: drawn recursion passes only through ``items`` without
+``minItems``, an optional member or the values of a map, where the smallest value has none."""
 
 
 def _number(schema: JsonObject) -> st.SearchStrategy[JsonValue]:
@@ -300,7 +515,7 @@ def _number(schema: JsonObject) -> st.SearchStrategy[JsonValue]:
 def _string(schema: JsonObject) -> st.SearchStrategy[JsonValue]:
     pattern = schema.get("pattern")
     if isinstance(pattern, str):
-        return st.from_regex(pattern, fullmatch=True, alphabet=st.characters(codec="ascii"))
+        return st.from_regex(pattern, fullmatch=True, alphabet=PATTERN_TEXT)
     match schema.get("format"):
         case "date":
             return st.dates().map(lambda day: day.isoformat())
@@ -314,9 +529,23 @@ def _string(schema: JsonObject) -> st.SearchStrategy[JsonValue]:
             return st.text(TEXT, min_size=least, max_size=most)
 
 
-def instances(schema: JsonValue) -> st.SearchStrategy[JsonValue]:  # noqa: PLR0911 - one return for each kind of schema
-    """Return a strategy of values valid against ``schema``, a schema ``profile_types`` drew."""
+def instances(  # noqa: PLR0911 - one return for each kind of schema
+    schema: JsonValue, root: JsonValue = None, depth: int = DEPTH
+) -> st.SearchStrategy[JsonValue]:
+    """Return a strategy of values valid against ``schema``, a schema ``profile_types`` drew.
+
+    ``root`` is the document that holds ``schema``, where its references resolve: by default
+    ``schema`` itself. ``depth`` is how many more references are followed before the smallest
+    value of each type is taken (``DEPTH``).
+    """
     assert isinstance(schema, dict)
+    document = schema if root is None else root
+    target = schema.get("$ref")
+    if isinstance(target, str):
+        assert isinstance(document, dict)
+        definitions = document["$defs"]
+        assert isinstance(definitions, dict)
+        return instances(definitions[target.removeprefix("#/$defs/")], document, depth - 1)
     if "const" in schema:
         return st.just(schema["const"])
     listed = schema.get("enum")
@@ -324,11 +553,11 @@ def instances(schema: JsonValue) -> st.SearchStrategy[JsonValue]:  # noqa: PLR09
         return st.sampled_from(listed)
     branches = schema.get("anyOf")
     if isinstance(branches, list):
-        return st.one_of([instances(branch) for branch in branches])
+        return st.one_of([instances(branch, document, depth) for branch in branches])
     kind = schema.get("type")
     if isinstance(kind, list):
         others = [k for k in kind if k != "null"]
-        return st.none() | instances({**schema, "type": others[0]})
+        return st.none() | instances({**schema, "type": others[0]}, document, depth)
     match kind:
         case "null":
             return st.none()
@@ -339,15 +568,9 @@ def instances(schema: JsonValue) -> st.SearchStrategy[JsonValue]:  # noqa: PLR09
         case "string":
             return _string(schema)
         case "array":
-            least = schema.get("minItems", 0)
-            most = schema.get("maxItems", 3)
-            assert isinstance(least, int)
-            assert isinstance(most, int)
-            return st.lists(instances(schema["items"]), min_size=least, max_size=most).map(
-                _as_value
-            )
+            return _array(schema, document, depth)
         case "object":
-            return _object(schema)
+            return _object(schema, document, depth)
         case _:
             return any_json
 
@@ -356,39 +579,71 @@ def _as_value(items: list[JsonValue]) -> JsonValue:
     return items
 
 
+def _array(schema: JsonObject, root: JsonValue, depth: int) -> st.SearchStrategy[JsonValue]:
+    if isinstance(schema.get("prefixItems"), list):
+        return _tuple(schema, root, depth)
+    least = schema.get("minItems", 0)
+    most = least if depth <= 0 else schema.get("maxItems", 3)
+    assert isinstance(least, int)
+    assert isinstance(most, int)
+    if most == 0:
+        return st.just(_as_value([]))
+    items = schema.get("items")
+    item = instances(items, root, depth) if isinstance(items, dict) else any_json
+    return st.lists(item, min_size=least, max_size=most).map(_as_value)
+
+
 @st.composite
-def _record(draw: st.DrawFn, schema: JsonObject) -> JsonValue:
+def _tuple(draw: st.DrawFn, schema: JsonObject, root: JsonValue, depth: int) -> JsonValue:
+    prefix = schema["prefixItems"]
+    least = schema.get("minItems", 0)
+    assert isinstance(prefix, list)
+    assert isinstance(least, int)
+    count = least if depth <= 0 else draw(st.integers(min_value=least, max_value=len(prefix)))
+    value: list[JsonValue] = [draw(instances(item, root, depth)) for item in prefix[:count]]
+    rest = schema.get("items", True)
+    if count == len(prefix) and rest is not False and depth > 0:
+        more = any_json if rest is True else instances(rest, root, depth)
+        value.extend(draw(st.lists(more, max_size=2)))
+    return value
+
+
+@st.composite
+def _object(draw: st.DrawFn, schema: JsonObject, root: JsonValue, depth: int) -> JsonValue:
     properties = schema.get("properties", {})
     required = schema.get("required", [])
     assert isinstance(properties, dict)
     assert isinstance(required, list)
     value: JsonObject = {}
     for name, member in properties.items():
-        if name in required or draw(st.booleans()):
-            value[name] = draw(instances(member))
+        if name in required or (depth > 0 and draw(st.booleans())):
+            value[name] = draw(instances(member, root, depth))
     others = schema.get("additionalProperties", True)
-    if others is not False:
+    if others is not False and depth > 0:
+        # Every key a drawn map allows (``propertyNames``) and no member a drawn record declares.
         extra = draw(st.dictionaries(st.sampled_from(["x", "y"]), st.just(0), max_size=2))
         for name in extra:
-            value[name] = draw(any_json if others is True else instances(others))
+            value[name] = draw(any_json if others is True else instances(others, root, depth))
     return value
-
-
-def _object(schema: JsonObject) -> st.SearchStrategy[JsonValue]:
-    return _record(schema)
 
 
 # --- pairs ---------------------------------------------------------------------------------------
 
 _BOUNDS = ("minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum")
 _LIMITS = ("minLength", "maxLength", "minItems", "maxItems")
+_SCALARS = frozenset({"null", "boolean", "integer", "number", "string"})
+
+
+def _scalar(schema: JsonObject) -> bool:
+    kinds = schema.get("type")
+    return all(kind in _SCALARS for kind in (kinds if isinstance(kinds, list) else [kinds]))
 
 
 @st.composite
 def narrowed(draw: st.DrawFn, schema: JsonObject) -> JsonObject:
     """Draw a schema whose instances are among those of ``schema``, or close to that."""
     match draw(st.sampled_from(["literal", "members", "bounds"])):
-        case "literal" if schema.get("type") != "object" and "anyOf" not in schema:
+        case "literal" if _scalar(schema):
             values = draw(st.lists(instances(schema), min_size=1, max_size=3, unique_by=repr))
             if len(values) == 1:
                 return {"const": values[0]}
@@ -429,19 +684,154 @@ def widened(draw: st.DrawFn, schema: JsonObject) -> JsonObject:
     return changed
 
 
+def _schemas_of(document: JsonObject) -> list[JsonObject]:
+    """Return every schema object of a drawn document, its definitions included, root first."""
+    found: list[JsonObject] = []
+    pending: list[JsonValue] = [document]
+    definitions = document.get("$defs")
+    if isinstance(definitions, dict):
+        pending.extend(definitions.values())
+    while pending:
+        schema = pending.pop(0)
+        if not isinstance(schema, dict):
+            continue
+        found.append(schema)
+        for keyword in ("anyOf", "prefixItems"):
+            listed = schema.get(keyword)
+            pending.extend(listed if isinstance(listed, list) else [])
+        members = schema.get("properties")
+        pending.extend(members.values() if isinstance(members, dict) else [])
+        pending.extend(schema.get(keyword) for keyword in ("items", "additionalProperties"))
+    return found
+
+
 @st.composite
-def pairs(draw: st.DrawFn) -> tuple[JsonObject, JsonObject]:
-    """Draw a source and a target type: equal, narrowed, widened or unrelated."""
-    target = draw(profile_types)
-    match draw(st.sampled_from(["equal", "narrowed", "widened", "other"])):
+def erased(draw: st.DrawFn, document: JsonObject) -> JsonObject:
+    """Draw ``document`` with one part made wider: an array's ``items`` left out, or a member's
+    schema or a map's values made ``{}``. A discriminator is never erased."""
+    changed = copy.deepcopy(document)
+    # Each place: the object that holds the part, its key, and whether it is left out.
+    places: list[tuple[JsonObject, str, bool]] = []
+    for schema in _schemas_of(changed):
+        if schema.get("type") == "array" and "items" in schema:
+            places.append((schema, "items", True))
+        if isinstance(schema.get("additionalProperties"), dict):
+            places.append((schema, "additionalProperties", False))
+        members = schema.get("properties")
+        if isinstance(members, dict):
+            places.extend((members, name, False) for name in members if name != DISCRIMINATOR)
+    # Half the time an array's items, where there is one: the part most often reached by a value.
+    arrays = [place for place in places if place[2]]
+    to_arrays, to_references = draw(st.booleans()), draw(st.booleans())
+    if arrays and to_arrays:
+        places = arrays
+        # And half of those times one whose items are a reference, where there is one.
+        referring = [place for place in arrays if "$ref" in _as_object(place[0]["items"])]
+        if referring and to_references:
+            places = referring
+    if not places:
+        return changed
+    holder, key, left_out = places[draw(st.integers(min_value=0, max_value=len(places) - 1))]
+    if left_out:
+        del holder[key]
+    else:
+        holder[key] = {}
+    return changed
+
+
+def _as_object(value: JsonValue) -> JsonObject:
+    return value if isinstance(value, dict) else {}
+
+
+def _tagged(definition: JsonValue) -> list[JsonValue]:
+    """Return the values of the discriminator of a record that ``tagged_records`` drew, or none."""
+    if not isinstance(definition, dict):
+        return []
+    members = definition.get("properties")
+    tag = members.get(DISCRIMINATOR) if isinstance(members, dict) else None
+    values = tag.get("enum") if isinstance(tag, dict) else None
+    return values if isinstance(values, list) else []
+
+
+@st.composite
+def refined(draw: st.DrawFn, document: JsonObject) -> JsonObject:
+    """Draw ``document`` with each reference to a record with a discriminator changed or kept.
+
+    A reference is kept, narrowed to a copy of the record with one value of the discriminator, or
+    split into the discriminated union of all those copies. The copies fix the discriminator by
+    ``const``, directly or through a reference to a definition of the value.
+    """
+    changed = copy.deepcopy(document)
+    definitions = changed.get("$defs")
+    if not isinstance(definitions, dict):
+        return changed
+    tagged = {name: _tagged(definitions[name]) for name in list(definitions)}
+    through_reference = draw(st.booleans())
+    added: JsonObject = {}
+
+    def copy_of(name: str, value: JsonValue) -> JsonObject:
+        variant = f"{name}_{value}"
+        if variant not in added:
+            record = copy.deepcopy(definitions[name])
+            assert isinstance(record, dict)
+            members = record["properties"]
+            assert isinstance(members, dict)
+            tag: JsonObject = {"type": "string", "const": value}
+            if through_reference:
+                added[f"K_{value}"] = tag
+                tag = reference(f"K_{value}")
+            members[DISCRIMINATOR] = tag
+            added[variant] = record
+        return reference(variant)
+
+    for schema in _schemas_of(changed):
+        target = schema.get("$ref")
+        name = target.removeprefix("#/$defs/") if isinstance(target, str) else ""
+        values = tagged.get(name, [])
+        if not values:
+            continue
+        match draw(st.sampled_from(["keep", "narrow", "split"])):
+            case "narrow":
+                schema["$ref"] = copy_of(name, draw(st.sampled_from(values)))["$ref"]
+            case "split":
+                del schema["$ref"]
+                schema["anyOf"] = [copy_of(name, value) for value in values]
+            case _:
+                pass
+    definitions.update(added)
+    return changed
+
+
+@st.composite
+def pairs(draw: st.DrawFn) -> tuple[JsonObject, JsonObject]:  # noqa: PLR0911 - one return for each kind of pair
+    """Draw a source and a target type: equal, narrowed, widened, erased, refined or unrelated.
+
+    Half the pairs are of types without definitions, equal, narrowed, widened or unrelated, which
+    reach the bounds, lengths and literals of the root; the other half are of documents with
+    definitions as well. An erased source is wider than its target in one part; a refined target
+    has the references of its source to a record with a discriminator narrowed or split, and a
+    coarsened source those of its target.
+    """
+    flat = draw(st.booleans())
+    target = draw(_types(()) if flat else profile_types)
+    modes = ["equal", "narrowed", "widened", "other"]
+    if not flat:
+        modes += ["erased", "erased", "refined", "refined", "coarsened"]
+    match draw(st.sampled_from(modes)):
         case "equal":
             return copy.deepcopy(target), target
         case "narrowed":
             return draw(narrowed(target)), target
         case "widened":
             return draw(widened(target)), target
+        case "erased":
+            return draw(erased(target)), target
+        case "refined":
+            return target, draw(refined(target))
+        case "coarsened":
+            return draw(refined(target)), target
         case _:
-            return draw(profile_types), target
+            return draw(_types(()) if flat else profile_types), target
 
 
 # --- validation by the engine --------------------------------------------------------------------
