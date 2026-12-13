@@ -29,6 +29,7 @@ from tests.property.strategies import (
     schemas,
     validator,
 )
+from tests.unit.assignability.witnesses import check_witnesses
 
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
@@ -213,6 +214,22 @@ def test_every_instance_of_an_assignable_source_validates_against_the_target(
     event("assignable" if isinstance(assignable(Type(source), Type(target)), Assignable) else "not")
     event("with definitions" if "$defs" in source or "$defs" in target else "without definitions")
     assert not unsound(source, target, value, assignable), pair
+
+
+@given(pairs() | st.tuples(scalar_schemas, scalar_schemas))
+@example(
+    (
+        {"type": "string", "format": "date"},
+        {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    )
+)
+@example(
+    ({"type": "string", "maxLength": 0, "format": "date"}, {"type": "string", "format": "date"})
+)
+def test_every_counterexample_is_valid_against_the_source_and_not_the_target(
+    pair: tuple[JsonObject, JsonObject],
+) -> None:
+    event("with a counterexample" if check_witnesses({"pair": pair}) else "without one")
 
 
 @given(profile_types)

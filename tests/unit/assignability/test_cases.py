@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from tests.unit.assignability.witnesses import check_witnesses
 
 from processgrid.core._json import JsonValue
 from processgrid.core.documents import Parsed, read_yaml
@@ -88,6 +89,13 @@ def test_the_case_gets_the_specified_answer(case: Case) -> None:
         assert verdict == Assignable(), verdict
     else:
         assert isinstance(verdict, NotAssignable), verdict
+
+
+def test_every_counterexample_of_a_case_is_one() -> None:
+    pairs = {case.id: (case.source, case.target) for case in CASES_READ}
+    checked = check_witnesses(pairs)
+    print(f"assignability cases: {checked} counterexamples validated against both positions")
+    assert checked > 0
 
 
 def test_the_copy_is_the_release() -> None:
