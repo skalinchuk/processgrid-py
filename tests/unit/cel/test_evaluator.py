@@ -1,0 +1,605 @@
+"""The evaluator of the restricted CEL profile.
+
+Every expression case of the pinned specification (``cases/``, copied unchanged from the release)
+that expects a value, an absent value or an evaluation error is run here, except the cases that
+use ``matches``, which wait for the portable patterns of the type profile.
+"""
+
+import json
+from collections.abc import Mapping
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.cel import Checked, Failed, Rejected, check, evaluate
+from processgrid.core.cel.ast import Call, Literal
+from processgrid.core.cel.evaluator import MAX_ELEMENTS, CelValue, MismatchError, convert, equal
+from processgrid.core.cel.functions import PortablePatternsUnavailableError
+from processgrid.core.cel.templates import Form, Whole
+from processgrid.core.cel.types import (
+    BOOL,
+    DOUBLE,
+    INT,
+    NULL,
+    STRING,
+    EmptyList,
+    Enum,
+    Field,
+    ListOf,
+    MapOf,
+    Nullable,
+    Object,
+    PType,
+    Union,
+    Untyped,
+)
+from processgrid.core.diagnostics import ABSENT, Absent
+from processgrid.core.documents import Parsed, read_document
+from processgrid.core.schema.types import Type
+
+
+def plain(value: object) -> str | None:
+    """Return the test id of a string in printable ASCII without backslashes.
+
+    Pytest escapes other characters in an id, and an escaped id does not select its test again.
+    """
+    if not isinstance(value, str):
+        return None
+    return "".join(
+        char if " " <= char <= "~" and char != "\\" else f"<{ord(char):x}>" for char in value
+    )
+
+
+CASES = Path(__file__).parent / "cases"
+WAITING_FOR_PATTERNS = frozenset(
+    {
+        "expression-function-matches-both-styles",
+        "expression-function-matches-dollar-is-end-of-input",
+        "expression-function-matches-dot-excludes-carriage-return",
+        "expression-function-matches-space-class-includes-vertical-tab",
+        "expression-intent-regex-match",
+    }
+)
+"""The cases that run ``matches``, which needs the portable patterns of the type profile."""
+
+SPEC_INCONSISTENT = {
+    "expression-extension-distinct-objects": (
+        "the elements of the list literal have no common type (int and double), so the profile "
+        "requires PGX208"
+    ),
+    "expression-extension-lower-ascii": (
+        "the case keeps 'T' upper case, but lowerAscii maps every A-Z to a-z"
+    ),
+}
+"""Cases whose expectation contradicts the profile's text (reported to the specification)."""
+
+
+def load(path: Path) -> dict[str, JsonValue]:
+    reading = read_document(path.read_bytes())
+    assert isinstance(reading, Parsed)
+    assert isinstance(reading.value, dict)
+    return reading.value
+
+
+def as_form(value: JsonValue) -> Form:
+    forms: tuple[Form, ...] = ("expression", "manifest-string", "member")
+    for form in forms:
+        if value == form:
+            return form
+    raise AssertionError(f"not a form: {value!r}")
+
+
+def run(case: Mapping[str, JsonValue]) -> JsonValue | Absent | Failed | str:
+    """Run a case: its value, ``ABSENT``, ``Failed``, or ``"rejected"`` when the checker refuses."""
+    given = case["given"]
+    assert isinstance(given, dict)
+    expression = given["expression"]
+    assert isinstance(expression, str)
+    variables = given.get("variables") or {}
+    assert isinstance(variables, dict)
+    types: dict[str, Type] = {}
+    values: dict[str, JsonValue] = {}
+    for name, variable in variables.items():
+        assert isinstance(variable, dict)
+        types[name] = Type(variable["type"])
+        values[name] = variable.get("value")
+    checked = check(expression, types, form=as_form(given.get("form", "expression")))
+    if not isinstance(checked, Checked):
+        return "rejected"
+    return evaluate(checked, values)
+
+
+def cases() -> list[Path]:
+    found: list[Path] = []
+    for path in sorted(CASES.glob("*.yaml")):
+        expect = load(path)["expect"]
+        assert isinstance(expect, dict)
+        if expect["outcome"] in ("value", "absent", "evaluation-error"):
+            found.append(path)
+    return found
+
+
+def params() -> list[object]:
+    return [
+        pytest.param(
+            path,
+            id=path.stem,
+            marks=pytest.mark.xfail(strict=True, reason=SPEC_INCONSISTENT[path.stem]),
+        )
+        if path.stem in SPEC_INCONSISTENT
+        else pytest.param(path, id=path.stem)
+        for path in cases()
+    ]
+
+
+def test_the_cases_are_found() -> None:
+    assert len(cases()) == 229
+
+
+@pytest.mark.parametrize("path", params(), ids=plain)
+def test_a_case_gives_its_value_or_its_error(path: Path) -> None:
+    case = load(path)
+    expect = case["expect"]
+    assert isinstance(expect, dict)
+    if path.stem in WAITING_FOR_PATTERNS:
+        with pytest.raises(PortablePatternsUnavailableError):
+            run(case)
+        return
+    result = run(case)
+    match expect["outcome"]:
+        case "value":
+            assert result == expect["value"]
+            assert type(result) is type(expect["value"])
+        case "absent":
+            assert result is ABSENT
+        case _:
+            assert isinstance(result, Failed)
+            assert expect["code"] in [diagnostic.code for diagnostic in result.diagnostics]
+
+
+def test_what_the_profile_gives_where_a_case_contradicts_it() -> None:
+    distinct = load(CASES / "expression-extension-distinct-objects.yaml")
+    assert run(distinct) == "rejected"
+    lower = load(CASES / "expression-extension-lower-ascii.yaml")
+    expect = lower["expect"]
+    assert isinstance(expect, dict)
+    assert expect["value"] == "ab-z ÉTÉ"
+    assert run(lower) == "ab-z ÉtÉ"
+
+
+# --- The semantics, one by one -------------------------------------------------------------------
+
+EXPECTATIONS = Path(__file__).parent / "evaluator-expectations.json"
+"""Expressions over the variables of the checker's tests, each with its value or its diagnostics.
+
+A ``double`` is written ``{"decimal": "<text>"}``: the value is that ``Decimal``.
+"""
+
+SCHEMAS = Path(__file__).parent / "variables.json"
+
+
+def load_json(path: Path) -> JsonValue:
+    loaded: JsonValue = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
+    return loaded
+
+
+def variables() -> dict[str, Type]:
+    loaded = load_json(SCHEMAS)
+    assert isinstance(loaded, dict)
+    return {name: Type(schema) for name, schema in loaded.items()}
+
+
+VARIABLES = variables()
+VALUES: dict[str, JsonValue] = {
+    "input": {
+        "id": "A-1",
+        "note": "hi",
+        "status": "open",
+        "count": 3,
+        "price": Decimal("2.5"),
+        "vip": True,
+        "tags": ["b", "a", "b"],
+        "items": [{"sku": "x", "qty": 2}, {"sku": "y", "qty": 1}],
+        "rates": {"eur": Decimal("1.5"), "usd": 1},
+        "closedAt": None,
+        "coupon": {"code": "C"},
+        "payment": {"method": "bank", "iban": "DE1", "holder": "H"},
+        "anything": {"q": 1},
+        "maybe": None,
+        "lot-number": "L7",
+        "flag": False,
+        "level": 4,
+        "empty": [],
+        "list": [1, 2],
+        "remark": "r",
+        "bag": [1, "x", {"y": None}],
+        "loose": {"a": [Decimal("1.5")], "b": None},
+    },
+    "steps": {"checkStock": {"output": {"available": True}}},
+}
+
+
+def decoded(value: JsonValue) -> JsonValue:
+    """Turn ``{"decimal": "<text>"}`` into the ``Decimal`` it writes."""
+    if isinstance(value, list):
+        return [decoded(item) for item in value]
+    if isinstance(value, dict):
+        if set(value) == {"decimal"} and isinstance(value["decimal"], str):
+            return Decimal(value["decimal"])
+        return {key: decoded(item) for key, item in value.items()}
+    return value
+
+
+def same_json(first: JsonValue, second: JsonValue) -> bool:
+    """Equality of JSON values that also tells a ``Decimal`` from an ``int`` and a bool."""
+    if type(first) is not type(second):
+        return False
+    if isinstance(first, list) and isinstance(second, list):
+        return len(first) == len(second) and all(
+            same_json(a, b) for a, b in zip(first, second, strict=True)
+        )
+    if isinstance(first, dict) and isinstance(second, dict):
+        return list(first) == list(second) and all(same_json(first[k], second[k]) for k in first)
+    return first == second
+
+
+def evaluated(text: str, values: Mapping[str, JsonValue] = VALUES) -> JsonValue | Absent | Failed:
+    checked = check(text, VARIABLES, pointer="/when", source="p.yaml")
+    assert isinstance(checked, Checked), checked
+    return evaluate(checked, values)
+
+
+def failure(text: str, values: Mapping[str, JsonValue] = VALUES) -> JsonObject:
+    result = evaluated(text, values)
+    assert isinstance(result, Failed), result
+    (diagnostic,) = result.diagnostics
+    data = diagnostic.to_json()
+    assert (data.pop("severity"), data.pop("pointer"), data.pop("source")) == (
+        "error",
+        "/when",
+        "p.yaml",
+    )
+    return data
+
+
+def expectations() -> list[dict[str, JsonValue]]:
+    loaded = load_json(EXPECTATIONS)
+    assert isinstance(loaded, list)
+    entries: list[dict[str, JsonValue]] = []
+    for entry in loaded:
+        assert isinstance(entry, dict)
+        entries.append(entry)
+    return entries
+
+
+@pytest.mark.parametrize("entry", expectations(), ids=lambda entry: plain(str(entry["expression"])))
+def test_an_expression_gets_its_value_or_its_error(entry: dict[str, JsonValue]) -> None:
+    text = entry["expression"]
+    assert isinstance(text, str)
+    if "diagnostics" in entry:
+        assert [failure(text)] == entry["diagnostics"]
+    else:
+        result = evaluated(text)
+        assert not isinstance(result, Failed | Absent)
+        assert same_json(result, decoded(entry["value"])), result
+
+
+# --- Values of the variables ---------------------------------------------------------------------
+
+ITEM = Object((("sku", Field(STRING, required=True)), ("qty", Field(INT, required=False))))
+OPEN = Object((("sku", Field(STRING, required=True)),), open=True)
+TAGGED = Union(
+    "k",
+    (
+        ("a", Object((("k", Field(Enum(("a",)), required=True)),))),
+        (
+            "b",
+            Object((("k", Field(Enum(("b",)), required=True)), ("n", Field(INT, required=True)))),
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("value", "found", "expected"),
+    [
+        (None, NULL, None),
+        (True, BOOL, True),
+        (3, INT, 3),
+        (Decimal("3.0"), INT, 3),
+        (Decimal("-9223372036854775808"), INT, -(2**63)),
+        (9223372036854775807, INT, 2**63 - 1),
+        (3, DOUBLE, 3.0),
+        (Decimal("2.5"), DOUBLE, 2.5),
+        ("x", STRING, "x"),
+        ("a", Enum(("a", "b")), "a"),
+        (None, Nullable(INT), None),
+        (4, Nullable(INT), 4),
+        ([1, 2], ListOf(INT), [1, 2]),
+        ([], EmptyList(), []),
+        ({"a": 1}, MapOf(INT), {"a": 1}),
+        ({"sku": "x"}, ITEM, {"sku": "x"}),
+        ({"sku": "x", "qty": 2}, ITEM, {"sku": "x", "qty": 2}),
+        (
+            {"sku": "x", "more": [Decimal("1.5"), {"n": 1}]},
+            OPEN,
+            {"sku": "x", "more": [1.5, {"n": 1}]},
+        ),
+        ({"k": "b", "n": 1}, TAGGED, {"k": "b", "n": 1}),
+        ({"k": "a"}, TAGGED, {"k": "a"}),
+    ],
+    ids=plain,
+)
+def test_a_value_converts_by_its_type(value: JsonValue, found: PType, expected: CelValue) -> None:
+    converted = convert(value, found)
+    assert converted == expected
+    assert type(converted) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("value", "found"),
+    [
+        (1, NULL),
+        (1, BOOL),
+        ("1", INT),
+        (True, INT),
+        (Decimal("1.5"), INT),
+        (2**63, INT),
+        (Decimal("-9223372036854775809"), INT),
+        ("1", DOUBLE),
+        (False, DOUBLE),
+        (Decimal("1e400"), DOUBLE),
+        (10**400, DOUBLE),
+        (Decimal("Infinity"), DOUBLE),
+        (1, STRING),
+        ("c", Enum(("a", "b"))),
+        (1, Enum(("a",))),
+        ("x", Nullable(INT)),
+        ({"a": 1}, ListOf(INT)),
+        (["x"], ListOf(INT)),
+        ([1], EmptyList()),
+        ([1], MapOf(INT)),
+        ({"a": "x"}, MapOf(INT)),
+        ([], ITEM),
+        ({"qty": 1}, ITEM),
+        ({"sku": "x", "other": 1}, ITEM),
+        ({"sku": 1}, ITEM),
+        ({"sku": "x", "more": Decimal("NaN")}, OPEN),
+        ([], TAGGED),
+        ({"k": "c"}, TAGGED),
+        ({"k": 1}, TAGGED),
+        ({}, TAGGED),
+        ({"k": "b"}, TAGGED),
+    ],
+    ids=plain,
+)
+def test_a_value_that_does_not_match_its_type(value: JsonValue, found: PType) -> None:
+    with pytest.raises(MismatchError):
+        convert(value, found)
+
+
+def test_a_variable_without_a_value() -> None:
+    assert failure("steps.checkStock.output.available", {"input": VALUES["input"]}) == {
+        "code": "PGX306",
+        "span": {"start": 0, "end": 5},
+        "message": "The variable 'steps' has no value.",
+    }
+
+
+def with_variable(name: str, value: JsonValue) -> dict[str, JsonValue]:
+    """Return ``VALUES`` with the variable ``name`` set to ``value``."""
+    values = dict(VALUES)
+    values[name] = value
+    return values
+
+
+def with_input(name: str, value: JsonValue | None = None, *, absent: bool = False) -> JsonValue:
+    """Return the value of ``input`` with its field ``name`` set to ``value``, or ``absent``."""
+    found = VALUES["input"]
+    assert isinstance(found, dict)
+    changed = dict(found)
+    if absent:
+        del changed[name]
+    else:
+        changed[name] = value
+    return changed
+
+
+def test_a_variable_whose_value_does_not_match_its_schema() -> None:
+    values = with_variable("steps", {"checkStock": {}})
+    assert failure("steps.checkStock.output.available", values) == {
+        "code": "PGX306",
+        "span": {"start": 0, "end": 5},
+        "message": "The value of 'steps' does not match its schema.",
+    }
+
+
+def test_a_variable_is_converted_when_it_is_read() -> None:
+    values = with_variable("steps", {"checkStock": {}})
+    assert evaluated("true || steps.checkStock.output.available", values) is True
+    assert evaluated("input.count + input.count", values) == 6
+
+
+# --- Shapes of a string --------------------------------------------------------------------------
+
+
+def run_text(text: str, form: Form, values: Mapping[str, JsonValue] = VALUES) -> object:
+    checked = check(text, VARIABLES, form=form)
+    assert isinstance(checked, Checked), checked
+    return evaluate(checked, values)
+
+
+def test_a_template_writes_its_values_as_text() -> None:
+    text = "x ${ input.count } ${ input.price } ${ input.vip } ${ !input.vip } ${ input.status }!"
+    assert run_text(text, "manifest-string") == "x 3 2.5 true false open!"
+    assert run_text("${ 1e21 }/${ 0.1 + 0.2 }", "manifest-string") == "1e+21/0.30000000000000004"
+    assert run_text("plain $${ text }", "manifest-string") == "plain ${ text }"
+
+
+def test_a_template_with_an_error_fails() -> None:
+    result = run_text("x ${ 1 / 0 }", "manifest-string")
+    assert isinstance(result, Failed)
+    assert [d.code for d in result.diagnostics] == ["PGX301"]
+
+
+def test_a_member_whose_path_reads_an_absent_field_is_absent() -> None:
+    assert run_text("${ input.coupon.expires }", "member") is ABSENT
+    assert run_text("${ input['coupon']['expires'] }", "member") is ABSENT
+    assert run_text("${ input.coupon.code }", "member") == "C"
+    without = with_variable("input", with_input("coupon", absent=True))
+    assert run_text("${ input.coupon.code }", "member", without) is ABSENT
+
+
+def test_a_member_whose_path_reads_an_absent_map_key_fails() -> None:
+    result = run_text("${ input.rates.gbp }", "member")
+    assert isinstance(result, Failed)
+    assert [d.code for d in result.diagnostics] == ["PGX304"]
+
+
+def test_an_absent_field_outside_a_member_is_a_type_error() -> None:
+    assert isinstance(
+        check("${ input.coupon.expires }", VARIABLES, form="manifest-string"), Rejected
+    )
+
+
+# --- Limits and helpers --------------------------------------------------------------------------
+
+
+def test_the_macros_visit_a_bounded_number_of_elements() -> None:
+    assert MAX_ELEMENTS == 100_000
+    many = with_variable("input", with_input("tags", list[JsonValue](["a"] * MAX_ELEMENTS)))
+    assert evaluated("input.tags.all(t, t == 'a')", many) is True
+    more = with_variable("input", with_input("tags", list[JsonValue](["a"] * (MAX_ELEMENTS + 1))))
+    assert failure("input.tags.all(t, t == 'a')", more) == {
+        "code": "PGX309",
+        "span": {"start": 0, "end": 27},
+        "message": "The macros of the expression visited more than 100000 elements.",
+        "expected": 100000,
+    }
+    half = with_variable(
+        "input", with_input("tags", list[JsonValue](["a"] * (MAX_ELEMENTS // 2 + 1)))
+    )
+    assert (
+        failure("input.tags.map(t, t).size() + input.tags.map(t, t).size() > 0", half)["code"]
+        == "PGX309"
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (1, 1.0, True),
+        (1, 2, False),
+        (True, 1, False),
+        (1, True, False),
+        (True, True, True),
+        (False, True, False),
+        ("a", "a", True),
+        ("a", 1, False),
+        (None, None, True),
+        (None, 0, False),
+        ([1, 2.0], [1.0, 2], True),
+        ([1], [1, 2], False),
+        ([1, 2], [1, 3], False),
+        ({"a": 1}, {"a": 1.0}, True),
+        ({"a": 1}, {"b": 1}, False),
+        ({"a": 1}, {"a": 2}, False),
+        ([1], {"a": 1}, False),
+        ([], 1, False),
+        (1, "1", False),
+    ],
+    ids=plain,
+)
+def test_equality(first: CelValue, second: CelValue, expected: bool) -> None:
+    assert equal(first, second) is expected
+    assert equal(second, first) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("9223372036854775806 + 1", 9223372036854775807),
+        ("-9223372036854775807 - 1", -9223372036854775808),
+        ("1 / 2", 0),
+        ("-8 / 2", -4),
+        ("-7 / 2", -3),
+        ("7 / -2", -3),
+        ("-7 / -2", 3),
+        ("-7 % 2", -1),
+        ("7 % -2", 1),
+        ("5 % -1", 0),
+        ("1.0 / 0.0 > 0.0", True),
+        ("-1.0 / 0.0 < 0.0", True),
+        ("1.0 / -0.0 < 0.0", True),
+        ("-1.0 / -0.0 > 0.0", True),
+        ("int(-1000.5)", -1000),
+        ("int(-9223372036854774784.0)", -9223372036854774784),
+        ("int(9223372036854774784.0)", 9223372036854774784),
+        ("int('-9223372036854775808')", -9223372036854775808),
+        ("int('9223372036854775807')", 9223372036854775807),
+        ("'a' < 'a'", False),
+        ("'a' < 'b'", True),
+        ("timestamp('2024-01-01T00:00:00Z') < timestamp('2024-01-01T00:00:00Z')", False),
+        ("duration('1s') < duration('1s')", False),
+        ("duration('1s') < duration('2s')", True),
+    ],
+    ids=plain,
+)
+def test_the_edges_of_arithmetic_and_order(text: str, value: JsonValue) -> None:
+    assert evaluated(text) == value
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "int(-9223372036854775808.0)",
+        "int(9223372036854775807.0)",
+        "int('9223372036854775808')",
+        "int('-9223372036854775809')",
+    ],
+)
+def test_an_int_out_of_range(text: str) -> None:
+    assert failure(text)["code"] == "PGX305"
+
+
+def test_a_function_that_the_checker_did_not_accept_is_an_internal_error() -> None:
+    checked = check("1", {})
+    assert isinstance(checked, Checked)
+    unknown = replace(checked, shape=Whole(Call("nope", (Literal("int", 1),), None)))
+    with pytest.raises(AssertionError, match="no overload of nope for the checked arguments"):
+        evaluate(unknown, {})
+
+
+def test_a_value_of_no_known_type_converts_as_json() -> None:
+    converted = convert([Decimal("1.5"), {"n": Decimal("2.5")}], Untyped(Type({})))
+    assert converted == [1.5, {"n": 2.5}]
+    assert isinstance(converted, list)
+    first, second = converted
+    assert type(first) is float
+    assert isinstance(second, dict)
+    assert type(second["n"]) is float
+
+
+def test_a_member_reading_an_optional_field_of_a_union_is_absent() -> None:
+    loaded = load_json(Path(__file__).parent / "rich-variables.json")
+    assert isinstance(loaded, dict)
+    rich = {name: Type(schema) for name, schema in loaded.items()}
+    checked = check("${ r.pay.opt }", rich, form="member")
+    assert isinstance(checked, Checked)
+    value: dict[str, JsonValue] = {
+        "scores": {},
+        "limits": {},
+        "codes": [],
+        "pay": {"kind": "b", "x": "x"},
+        "box": None,
+        "lot": "",
+        "lot-number": "",
+        "nest": [],
+        "nums": [],
+    }
+    assert evaluate(checked, {"r": value}) is ABSENT
+    value["pay"] = {"kind": "a", "x": "x", "opt": "o"}
+    assert evaluate(checked, {"r": value}) == "o"
