@@ -1099,7 +1099,7 @@ def literal_of(length: int) -> str:
 @pytest.mark.parametrize(
     ("before", "after"),
     [(" ", ""), ("", " "), ("\t", "\n"), ("  ", "  "), ("\r\n", "")],
-    ids=repr,
+    ids=["space-before", "space-after", "tab-and-line-feed", "spaces-around", "line-break-before"],
 )
 def test_the_whitespace_around_an_expression_on_its_own_counts(before: str, after: str) -> None:
     spare = MAX_LENGTH - len(before + after)
@@ -1127,7 +1127,11 @@ def test_whitespace_alone_takes_an_expression_on_its_own_over_the_limit(text: st
 
 
 @pytest.mark.parametrize("form", ["manifest-string", "member"])
-@pytest.mark.parametrize(("before", "after"), [(" ", " "), ("\n  ", "\t"), (" " * 100, "")])
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(" ", " "), ("\n  ", "\t"), (" " * 100, "")],
+    ids=["spaces", "line-feed-and-tab", "hundred-spaces-before"],
+)
 def test_the_whitespace_around_an_embedded_expression_does_not_count(
     form: Form, before: str, after: str
 ) -> None:
