@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -134,7 +136,7 @@ def test_select_rejects_what_it_does_not_know(
     out = capsys.readouterr().out.strip()
     assert out.startswith(f"mutation: FAIL: {reason}")
     if reason.startswith("unknown arguments"):
-        assert out.endswith(": --all, --shard NAME ... or --changed BASE")
+        assert out.endswith(": --all, --shard NAME ..., --changed BASE or --changed-or-all BASE")
 
 
 def git(root: Path, *arguments: str) -> None:
@@ -184,9 +186,76 @@ def test_nothing_changed_fails_and_names_the_remedies(
     )
 
 
-def test_an_unknown_base_fails(history: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["select", "--changed", "absent"], history) == 1
+@pytest.mark.parametrize("option", ["--changed", "--changed-or-all"])
+def test_an_unknown_base_fails(
+    history: Path, option: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["select", option, "absent"], history) == 1
     assert capsys.readouterr().out.startswith("mutation: FAIL: git merge-base absent HEAD failed")
+
+
+EVERY_PATTERN = [
+    "processgrid.core.cel.x*",
+    "processgrid.core.cel.checker.x*",
+    "processgrid.core.x*",
+    "processgrid.core._json.x*",
+    "processgrid.core.schema.x*",
+    "processgrid.core.schema.types.x*",
+]
+
+
+def commit(root: Path, message: str) -> None:
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "add", ".")
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", message)
+
+
+def selected(root: Path, arguments: list[str], capsys: pytest.CaptureFixture[str]) -> list[str]:
+    assert main(["select", *arguments], root) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("base", ["main", "HEAD"])
+def test_the_clean_tip_of_the_default_branch_mutates_every_shard(
+    history: Path, base: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(history, "checkout", "--quiet", "main")
+    assert selected(history, ["--changed-or-all", base], capsys) == EVERY_PATTERN
+    assert main(["select", "--changed-or-all", base], history) == 0
+    assert capsys.readouterr().err.strip() == (
+        f"mutation: mutating no mutated module of the core differs from {base}:"
+        " every shard: cel, core, schema"
+    )
+    # The explicit changed-only selection still refuses to mutate nothing.
+    assert main(["select", "--changed", base], history) == 1
+    assert capsys.readouterr().out.strip() == (
+        f"mutation: FAIL: no mutated module of the core differs from {base}: nothing to mutate"
+        " (name a shard with --shard, or mutate every shard with --all)"
+    )
+
+
+@pytest.mark.parametrize("base", ["main", "HEAD"])
+def test_a_change_to_the_documents_alone_mutates_every_shard(
+    history: Path, base: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(history, "docs/guide.md", "A guide.\n")
+    commit(history, "docs")
+    write(history, "README.md", "Not yet committed.\n")
+    # A module outside the mutated ones is no change of the core either.
+    write(history, "src/processgrid/core/model/_generated.py", "def generated():\n    return 2\n")
+    assert selected(history, ["--changed-or-all", base], capsys) == EVERY_PATTERN
+    assert main(["select", "--changed", base], history) == 1
+
+
+def test_a_change_to_the_core_mutates_the_changed_modules_alone(
+    history: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(history, "src/processgrid/core/cel/checker.py", "def check(x):\n    return x\n")
+    write(history, "docs/guide.md", "A guide.\n")
+    commit(history, "core and docs")
+    for option in ("--changed", "--changed-or-all"):
+        assert selected(history, [option, "main"], capsys) == ["processgrid.core.cel.checker.x*"]
+    # Against the work branch itself only the working tree counts, and it is clean.
+    assert selected(history, ["--changed-or-all", "HEAD"], capsys) == EVERY_PATTERN
 
 
 # --- the gate ------------------------------------------------------------------------------------
@@ -326,6 +395,55 @@ def test_shards_prints_one_name_per_line(
 ) -> None:
     assert main(["shards"], repository) == 0
     assert capsys.readouterr().out.splitlines() == ["cel", "core", "schema"]
+
+
+def fake_uv(directory: Path, record: Path) -> dict[str, str]:
+    """Return an environment whose ``uv`` records the selection asked of the gate and stops.
+
+    Every other call goes to the real ``uv``; the selection fails, so nothing is mutated.
+    """
+    real = shutil.which("uv")
+    assert real is not None
+    script = directory / "uv"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ " $* " == *" scripts/mutation_gate.py select "* ]]; then\n'
+        f'  printf "%s\\n" "$@" > {shlex.quote(str(record))}\n'
+        '  echo "selection recorded"\n'
+        "  exit 1\n"
+        "fi\n"
+        f'exec {shlex.quote(real)} "$@"\n',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return {**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "selection"),
+    [
+        ([], ["--changed-or-all", "HEAD"]),
+        (["--changed"], ["--changed", "HEAD"]),
+        (["--all"], ["--all"]),
+        (["--shard", "cel", "--shard", "core"], ["--shard", "cel", "--shard", "core"]),
+        (["--changed", "main"], ["--changed", "main"]),
+    ],
+)
+def test_verify_hands_the_selection_to_the_gate(
+    tmp_path: Path, arguments: list[str], selection: list[str]
+) -> None:
+    record = tmp_path / "selection.txt"
+    run = subprocess.run(
+        ["scripts/verify.sh", "mutation", *arguments],
+        cwd=ROOT,
+        env={**fake_uv(tmp_path, record), "MUTATION_BASE": "HEAD"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.stdout.strip().splitlines() == ["selection recorded", "mutation: FAIL"]
+    recorded = record.read_text(encoding="utf-8").splitlines()
+    assert recorded[recorded.index("select") + 1 :] == selection
 
 
 @pytest.mark.parametrize(

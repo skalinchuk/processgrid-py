@@ -69,7 +69,7 @@ Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and e
 | `property` | Hypothesis | every property holds on at least 2,000 examples (`HYPOTHESIS_PROFILE`, default `verify`; derandomized on CI) |
 | `api` | griffe | no breaking change of the public API without a major version bump |
 | `build` | uv build | wheel and source distribution written to `dist/`; the wheel imports as `processgrid` |
-| `mutation` | mutmut, on the core only, in shards | each shard scored on its own: at least `mutation-min-score` (100 %: every mutant that is not skipped killed); a timeout fails; locally only the modules changed against the default branch unless a shard or `--all` is named |
+| `mutation` | mutmut, on the core only, in shards | each shard scored on its own: at least `mutation-min-score` (100 %: every mutant that is not skipped killed); a timeout fails; without an argument the modules changed against the default branch, or every shard when none changed; `--changed` the changed modules alone, `--shard` or `--all` more |
 | `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline; a benchmark without a baseline yet is reported and passes, except under `--require-baseline` (the nightly run), where it fails, as does a baseline that names no benchmark; a baseline entry whose benchmark is gone fails |
 
 The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gates]` of `pyproject.toml`. Reports (coverage, mutation score, benchmark results) are written to `reports/`. CI runs `mutation` and `benchmark` nightly and the other checks on every change.
@@ -112,11 +112,12 @@ A benchmark that the baseline does not name yet (a new one, or every one before 
 `mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel) and scores each shard of the core on its own. A shard is a sub-package of `processgrid.core` that holds code (`canonical`, `cel`, `diagnostics`, `digests`, `documents`, `model`, `schema`), or `core` for the modules directly in `processgrid.core`; `scripts/mutation_gate.py shards` lists them.
 
 ```sh
-scripts/verify.sh mutation                     # the modules of the core changed against the default branch
+scripts/verify.sh mutation                     # the modules of the core changed against the default branch, or every shard
+scripts/verify.sh mutation --changed           # the changed modules alone
 scripts/verify.sh mutation --shard cel         # one shard (repeat --shard for more)
 scripts/verify.sh mutation --all               # every shard
 ```
 
-Without an argument, the modules mutated are those that differ between the merge base of the default branch and the working tree: committed, staged, unstaged or new. The default branch is the one the remote names, else `main`; `MUTATION_BASE` names another. When no module of the core changed, the check fails and says so, so that it never passes having mutated nothing: name a shard or `--all`. The nightly workflow runs one job per shard, each with `--shard`.
+Without an argument, the modules mutated are those that differ between the merge base of the default branch and the working tree: committed, staged, unstaged or new. The default branch is the one the remote names, else `main`; `MUTATION_BASE` names another. When no module of the core changed (at the tip of the default branch, or after a change to the documents alone), it mutates every shard instead and says so, so that `scripts/verify.sh` without an argument, which runs `mutation` without one, verifies any checkout and never passes having mutated nothing. `--changed` mutates the changed modules alone and fails, naming `--shard` and `--all`, when none changed. The nightly workflow runs one job per shard, each with `--shard`.
 
 Each shard prints its score, the killed mutants over those that were not skipped, and the number of `# pragma: no mutate` exclusions in its modules; the scores are written to `reports/mutation-score.json`. Only a killed mutant counts as caught: a surviving mutant, a mutant that timed out, one that was not checked and one no test covers each fail its shard, whatever the score. A surviving mutant shows a behaviour of the core that no test pins down: add the test. If the mutant is equivalent (no test can tell it from the original), exclude it at its line with `# pragma: no mutate` and a comment that says why, after the pragma or on the line before it; a pragma without one fails its shard. The threshold stays at 100 %.

@@ -6,8 +6,9 @@
 #   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
 #   scripts/verify.sh spec-data [archive]     # the vendored specification data and models against
 #                                     # the release archive (default: $PROCESSGRID_SPEC_ARCHIVE)
-#   scripts/verify.sh mutation [--all | --shard <name>...]
-#                                     # mutation testing of the changed modules of the core, of
+#   scripts/verify.sh mutation [--changed | --all | --shard <name>...]
+#                                     # mutation testing of the changed modules of the core (every
+#                                     # shard when none changed), of the changed modules only, of
 #                                     # every shard, or of the named shards
 #   scripts/verify.sh conformance-progress [--update]
 #                                     # the conformance cases listed as passing still pass; --update
@@ -143,7 +144,12 @@ print("wheel imports", processgrid.__name__, "with", len(files), "files of speci
 #   scripts/verify.sh mutation                  # the modules of the core changed against the
 #                                               # default branch (MUTATION_BASE, default: the
 #                                               # remote's default branch, else main), committed
-#                                               # or not
+#                                               # or not; every shard when none changed, so that
+#                                               # the full verification of the tip of the default
+#                                               # branch, or of a change to the documents alone,
+#                                               # mutates the whole core
+#   scripts/verify.sh mutation --changed        # the changed modules alone; fails when none
+#                                               # changed, naming --shard and --all
 #   scripts/verify.sh mutation --shard <name>...  # the named shards, e.g. --shard cel
 #   scripts/verify.sh mutation --all            # every shard, as the nightly does shard by shard
 #
@@ -153,6 +159,8 @@ check_mutation() {
   mkdir -p reports
   local selection=("$@") patterns=() selected
   if [ ${#selection[@]} -eq 0 ]; then
+    selection=(--changed-or-all "${MUTATION_BASE:-$(default_branch)}")
+  elif [ "${selection[*]}" = "--changed" ]; then
     selection=(--changed "${MUTATION_BASE:-$(default_branch)}")
   fi
   selected="$(run python scripts/mutation_gate.py select "${selection[@]}")" || {

@@ -6,11 +6,14 @@ function or a class), and one shard ``core`` for the modules directly in ``proce
 Usage:
 
 * ``mutation_gate.py shards`` prints the name of every shard, one per line;
-* ``mutation_gate.py select [--all | --shard NAME ... | --changed BASE]`` prints the mutmut
-  patterns of the mutants to run, one per line: every shard, the named shards, or the modules of
-  the core that differ from the merge base of ``BASE`` and the working tree (committed, staged,
-  unstaged or untracked). It fails, naming the cause, on an unknown shard, on an argument it does
-  not know, and when nothing is selected;
+* ``mutation_gate.py select [--all | --shard NAME ... | --changed BASE | --changed-or-all BASE]``
+  prints the mutmut patterns of the mutants to run, one per line: every shard, the named shards,
+  or the modules of the core that differ from the merge base of ``BASE`` and the working tree
+  (committed, staged, unstaged or untracked). ``--changed`` fails when no module of the core
+  differs; ``--changed-or-all``, the selection of the full verification, then selects every shard
+  instead, so that a tree with no change to the core (the tip of the default branch, or a change
+  to the documents alone) is still verified, and says so. It fails, naming the cause, on an
+  unknown shard, on an argument it does not know, and when nothing is selected;
 * ``mutation_gate.py gate RESULTS SCORE.json PATTERN...`` reads the lines of
   ``mutmut results --all true`` (``    <mutant>: <status>``), keeps the mutants that the patterns
   select, and scores each shard on its own: the killed mutants over the mutants that were not
@@ -149,12 +152,15 @@ def select(arguments: list[str], root: Path = ROOT) -> tuple[list[str], str]:
     if arguments == ["--all"]:
         modules = [module for name in known for module in known[name]]
         return [pattern_of(m) for m in modules], f"every shard: {', '.join(known)}"
-    if len(arguments) == 2 and arguments[0] == "--changed":
+    if len(arguments) == 2 and arguments[0] in ("--changed", "--changed-or-all"):
         changed = [
             m
             for m in changed_modules(arguments[1], root)
             if shard_of(m) in known and _has_code(root / m)
         ]
+        if not changed and arguments[0] == "--changed-or-all":
+            patterns, what = select(["--all"], root)
+            return patterns, f"no mutated module of the core differs from {arguments[1]}: {what}"
         if not changed:
             raise GateError(
                 f"no mutated module of the core differs from {arguments[1]}: nothing to mutate"
@@ -168,7 +174,7 @@ def select(arguments: list[str], root: Path = ROOT) -> tuple[list[str], str]:
     if not names or arguments[0::2] != ["--shard"] * len(names):
         raise GateError(
             f"unknown arguments {' '.join(arguments) or '(none)'}:"
-            " --all, --shard NAME ... or --changed BASE"
+            " --all, --shard NAME ..., --changed BASE or --changed-or-all BASE"
         )
     unknown = [name for name in names if name not in known]
     if unknown:
