@@ -27,8 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from conformance_compare import json_equal
-from conformance_runner import types_equivalent
+from conformance_compare import json_equal, types_equivalent
 from processgrid import _spec
 from processgrid.core.cel import Checked, Failed, check, evaluate
 from processgrid.core.diagnostics import Absent

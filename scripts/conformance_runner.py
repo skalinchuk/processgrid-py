@@ -25,7 +25,8 @@ established the whole verdict.
 
 An expression case in the language ``cel`` is type-checked against the types of its variables and,
 when the checker accepts it, evaluated with their values. The type the checker gives a value is
-compared with ``expect.type`` by assignability in both directions (``types_equivalent``).
+compared with ``expect.type`` as the case format defines (``conformance_compare.type_problems``):
+it must be a schema of the type profile, and each type must be assignable to the other.
 
 A validation case is run when it gives no context beyond its manifests and files and no package
 descriptor: every file of manifests is read, every manifest that reads is validated against the
@@ -59,6 +60,7 @@ from conformance_compare import (
     DIAGNOSTIC_SCHEMA,
     Checks,
     DiagnosticCheck,
+    assignability_problems,
     compare,
     diagnostic_check,
     exact,
@@ -71,10 +73,8 @@ from processgrid import _spec
 from processgrid.core.cel import Checked, Failed, Form, check, evaluate
 from processgrid.core.diagnostics import ABSENT, Diagnostic
 from processgrid.core.documents import JsonObject, JsonValue, Parsed, Syntax, read_document
-from processgrid.core.schema.assignability import assignable
-from processgrid.core.schema.types import NoSchemaError, Type
+from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import SchemaSet, check_types, validate_manifest
-from processgrid.core.schema.verdict import Assignable
 
 ROOT = Path(__file__).resolve().parent.parent
 PIN = ROOT / "conformance" / "spec-release.txt"
@@ -227,22 +227,6 @@ def not_implemented(what: str) -> Handler:
 
 def _is_descriptor(name: str) -> bool:
     return name == DESCRIPTOR or name.endswith("/" + DESCRIPTOR)
-
-
-def types_equivalent(left: JsonValue, right: JsonValue) -> bool:
-    """Tell whether two types are equivalent: equal as JSON, or each assignable to the other.
-
-    A schema that is not one of the profile (a reference that names nothing) is equivalent only
-    to an equal one.
-    """
-    if json_equal(left, right):
-        return True
-    try:
-        there = assignable(Type(left), Type(right))
-        back = assignable(Type(right), Type(left))
-    except NoSchemaError:
-        return False
-    return isinstance(there, Assignable) and isinstance(back, Assignable)
 
 
 def _diagnostics(found: Sequence[Diagnostic]) -> list[JsonValue]:
@@ -572,12 +556,13 @@ def run_case(
     case_type: str,
     validator: Draft202012Validator,
     handler: Handler,
-    diagnostic: DiagnosticCheck | None = None,
+    checks: Checks | None = None,
 ) -> Entry:
     """Run one case file and return its entry.
 
-    ``diagnostic`` checks a reported diagnostic against the diagnostic schema; by default the
-    schema vendored from the pinned specification.
+    ``checks`` are handed to the comparison; by default those of ``Checks()``: a reported
+    diagnostic is checked against the diagnostic schema vendored from the pinned specification,
+    and a reported type compared with the expected one as the case format defines.
     """
     try:
         case = load_case(path, case_type, validator)
@@ -596,7 +581,6 @@ def run_case(
         message = "the engine's output is not JSON data: " + "; ".join(problems)
         return Entry(case.id, "error", {"message": message})
     actual = as_object(exact(handled.actual), "the output")
-    checks = Checks(types_equivalent=types_equivalent, diagnostic=diagnostic)
     verdict = compare(case.type, case.given, case.expect, actual, checks)
     if verdict.passed:
         return Entry(case.id, "pass")
@@ -607,7 +591,7 @@ def run_directory(
     directory: Path,
     validator: Draft202012Validator,
     handlers: Mapping[str, Handler],
-    diagnostic: DiagnosticCheck | None = None,
+    checks: Checks | None = None,
 ) -> list[Entry]:
     """Run every case under ``directory/<type>/``; a file under any other directory is an error.
 
@@ -630,7 +614,7 @@ def run_directory(
                     Entry(path.stem, "error", {"message": f"{folder.name} is not a case type"})
                 )
             else:
-                entries.append(run_case(path, folder.name, validator, handler, diagnostic))
+                entries.append(run_case(path, folder.name, validator, handler, checks))
     return entries
 
 
@@ -651,9 +635,15 @@ def run_selftests(
 
     Return how many self-tests there are; raise RunnerError naming every one that misbehaves, and
     for a seeded fault, which one.
+
+    The types of a self-test are compared by assignability in both directions alone, without the
+    check that each is a schema of the type profile that the cases of the suite get: a self-test
+    exercises the runner's reading of the case format, not the profile, and the released
+    self-tests state a type outside it (``{type: object}`` without ``additionalProperties``).
     """
     stub = {name: case_format(stub_engine) for name in CASE_TYPES}
-    entries = run_directory(directory, validator, stub, diagnostic)
+    checks = Checks(compare_types=assignability_problems, diagnostic=diagnostic)
+    entries = run_directory(directory, validator, stub, checks)
     problems = [
         f"self-test {e.id} gives {e.outcome} with the stub engine: {e.detail}"
         for e in entries
@@ -668,7 +658,7 @@ def run_selftests(
         except CaseError:
             continue  # likewise
         for what, output in seeds:
-            entry = run_case(path, case_type, validator, _giving(output), diagnostic)
+            entry = run_case(path, case_type, validator, _giving(output), checks)
             if entry.outcome != "fail":
                 problems.append(
                     f"self-test {entry.id} gives {entry.outcome} with a seeded wrong output"
@@ -765,7 +755,7 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
     print(f"self-tests: {selftests} pass with the stub engine and fail with every seeded fault")
     cases = conformance / "cases"
     handlers = engine_handlers(valid_alone_manifests(cases, case_validator), _spec.schema_set())
-    entries = run_directory(cases, case_validator, handlers, diagnostic)
+    entries = run_directory(cases, case_validator, handlers, Checks(diagnostic=diagnostic))
     text = dump_json(build_result(entries, spec_version, metadata.version(ENGINE))) + "\n"
     # What is validated is the text to be written, read back as a reader of the file reads it.
     written = read_document(text.encode(), "json", source=output.name)

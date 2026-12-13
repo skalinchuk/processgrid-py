@@ -122,8 +122,10 @@ def test_types_are_compared_by_the_equivalence_handed_in() -> None:
         "type": {"type": "integer", "minimum": -(10**30)},
     }
     assert not compare("expression", {}, expect, actual).passed
-    assert compare_expression(expect, actual, lambda left, right: True).passed
-    assert not compare_expression(expect, actual, lambda left, right: False).passed
+    assert compare_expression(expect, actual, lambda left, right: []).passed
+    verdict = compare_expression(expect, actual, lambda left, right: ["seeded"])
+    assert not verdict.passed
+    assert verdict.message.endswith("is not equivalent to {'type': 'integer'}: seeded")
 
 
 @pytest.mark.parametrize(
@@ -283,9 +285,8 @@ def test_an_error_with_a_malformed_extra_diagnostic_never_passes() -> None:
     good: JsonObject = {"outcome": "type-error", "code": "PGZ101"}
     assert compare("expression", {}, expect, good).passed
     assert compare("expression", {}, expect, {**good, "diagnostics": [{"code": "PGZ102"}]}).passed
-    assert compare(
-        "expression", {}, {"outcome": "absent", "type": True}, {"outcome": "absent", "type": True}
-    ).passed
+    absent: JsonObject = {"outcome": "absent", "type": {"type": "null"}}
+    assert compare("expression", {}, absent, absent).passed
     verdict = compare("expression", {}, expect, {**good, "diagnostics": [{}]})
     assert verdict.message == "the output is malformed: diagnostic 0 has no code"
 

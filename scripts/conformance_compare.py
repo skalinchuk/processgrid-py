@@ -2,7 +2,8 @@
 
 The rules are those of the specification's ``conformance/README.md``: equality of JSON values
 ("Comparing JSON values"), the three rules of a ``validation`` case and the paragraph after them,
-the outcomes of an ``expression`` case, and the commands of a ``decide`` case. Every function here
+the outcomes of an ``expression`` case, with the equivalence of two types it defines, and the
+commands of a ``decide`` case. Every function here
 is pure: it is handed the case's ``given`` and ``expect`` and the engine's output, as JSON data,
 and returns a verdict. Reading cases, running the engine and writing the result are elsewhere
 (``conformance_runner.py``).
@@ -24,21 +25,30 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import cast
 
+from jsonschema import Draft202012Validator
+
 from conformance_schema import schema_errors, schema_validator
 from processgrid import _spec
 from processgrid.core.documents import JsonObject, JsonValue
+from processgrid.core.schema.assignability import assignable
+from processgrid.core.schema.profile import check_profile
+from processgrid.core.schema.types import NoSchemaError, Type
+from processgrid.core.schema.verdict import Assignable
 
 type Data = bool | int | float | Decimal | str | Sequence[Data] | Mapping[str, Data] | None
 """JSON data as an engine may give it: exact numbers, or floats from a parser that is not exact."""
 
-type TypesEquivalent = Callable[[JsonValue, JsonValue], bool]
-"""Tell whether two types (JSON Schemas of the type profile) are each assignable to the other."""
+type TypeComparison = Callable[[JsonValue, JsonValue], list[str]]
+"""Return every reason why a reported type is not equivalent to an expected one; none if it is."""
 
 type DiagnosticCheck = Callable[[JsonValue], list[str]]
 """Return every way a reported diagnostic breaks the diagnostic schema; none when it is valid."""
 
 DIAGNOSTIC_SCHEMA = "schemas/common/diagnostic.schema.json"
 """The schema of a diagnostic, by its path from the root of the specification."""
+
+PROFILE_SCHEMA = "profiles/json-schema-profile.schema.json"
+"""The meta-schema of the type profile, by its path from the root of the specification."""
 
 VALIDATION_OUTCOMES = ("valid", "invalid")
 EXPRESSION_OUTCOMES = ("value", "absent", "type-error", "evaluation-error")
@@ -255,7 +265,7 @@ def _codes(actual: JsonObject) -> list[JsonValue]:
 
 
 def compare_expression(
-    expect: JsonObject, actual: JsonObject, types_equivalent: TypesEquivalent
+    expect: JsonObject, actual: JsonObject, compare_types: TypeComparison
 ) -> Verdict:
     """Compare the outcome of an expression with the ``expect`` of an expression case.
 
@@ -272,10 +282,15 @@ def compare_expression(
             return _fail(f"no diagnostic with the code {expect.get('code')!r}, only {codes!r}")
         return PASS
     problems: list[str] = []
-    if "type" not in actual or not types_equivalent(actual["type"], expect.get("type")):
-        problems.append(
-            f"the type {actual.get('type')!r} is not equivalent to {expect.get('type')!r}"
-        )
+    if "type" not in actual:
+        problems.append(f"there is no type, the case expects {expect.get('type')!r}")
+    else:
+        unlike = compare_types(actual["type"], expect.get("type"))
+        if unlike:
+            problems.append(
+                f"the type {actual['type']!r} is not equivalent to {expect.get('type')!r}: "
+                + "; ".join(unlike)
+            )
     if outcome == "value" and (
         "value" not in actual or not json_equal(actual["value"], expect.get("value"))
     ):
@@ -283,6 +298,74 @@ def compare_expression(
     if outcome == "absent" and "value" in actual:
         problems.append(f"the value {actual['value']!r} is present, the case expects none")
     return _fail(*problems) if problems else PASS
+
+
+@functools.cache
+def _profile_validator() -> Draft202012Validator:
+    """Return the validator of the profile's meta-schema vendored from the pinned specification."""
+    schema = _spec.read(PROFILE_SCHEMA)
+    if not isinstance(schema, dict):  # pragma: no cover - the vendored data is checked
+        raise TypeError(f"{PROFILE_SCHEMA} is not an object")
+    return schema_validator(schema)
+
+
+def profile_problems(schema: JsonValue) -> list[str]:
+    """Return every way ``schema`` is not a schema of the type profile; none when it is one.
+
+    A schema is in the profile when it passes the profile's meta-schema and the rules the profile
+    checks by code (``check_profile``); the second are looked at only once the first holds, as
+    they assume it.
+    """
+    errors = schema_errors(_profile_validator(), schema)
+    if errors:
+        return [f"the meta-schema of the profile rejects it: {error}" for error in errors]
+    return [f"{d.code} at {d.pointer!r}: {d.message}" for d in check_profile(Type(schema))]
+
+
+def _assignable(source: JsonValue, target: JsonValue) -> str | None:
+    """Return why ``source`` is not assignable to ``target``, or None when it is."""
+    try:
+        verdict = assignable(Type(source), Type(target))
+    except NoSchemaError as error:
+        return f"a reference cannot be followed: {error}"
+    return None if isinstance(verdict, Assignable) else verdict.reason
+
+
+def type_problems(actual: JsonValue, expected: JsonValue) -> list[str]:
+    """Return every reason why the reported type ``actual`` is not equivalent to ``expected``.
+
+    The case format's equivalence: each type is assignable to the other under the type profile
+    ("Expression" of ``conformance/README.md``). Assignability is defined for profile schemas
+    only, so each type must first be one: a reported type outside the profile is never
+    equivalent, whatever it is written like, and an expected type outside it is a defect of the
+    case. There is no shortcut by equality as JSON: the profile's algorithm is conservative, and
+    a schema it does not find assignable to itself is not equivalent to itself.
+    """
+    problems = [f"the type is not a profile schema: {p}" for p in profile_problems(actual)]
+    problems += [
+        f"the expected type is not a profile schema: {p}" for p in profile_problems(expected)
+    ]
+    return problems or assignability_problems(actual, expected)
+
+
+def assignability_problems(actual: JsonValue, expected: JsonValue) -> list[str]:
+    """Return why ``actual`` and ``expected`` are not each assignable to the other; none if so.
+
+    This is the second half of ``type_problems`` alone, which assumes both are profile schemas.
+    """
+    problems: list[str] = []
+    there = _assignable(actual, expected)
+    if there is not None:
+        problems.append(f"the type is not assignable to the expected type: {there}")
+    back = _assignable(expected, actual)
+    if back is not None:
+        problems.append(f"the expected type is not assignable to the type: {back}")
+    return problems
+
+
+def types_equivalent(actual: JsonValue, expected: JsonValue) -> bool:
+    """Tell whether two types are equivalent as the case format defines it (``type_problems``)."""
+    return not type_problems(actual, expected)
 
 
 # --- decide ----------------------------------------------------------------------------------
@@ -434,14 +517,13 @@ def manifest_names(given: JsonObject) -> list[str]:
 class Checks:
     """What a comparison is handed beyond the case and the output.
 
-    ``types_equivalent`` decides the equivalence of two types for an expression case. Its
-    default, equality as JSON data, is sound but incomplete: equal types are equivalent, but two
-    equivalent types written differently are not recognised, so it can fail a case that should
-    pass and never passes one that should fail. ``diagnostic`` checks a reported diagnostic of a
+    ``compare_types`` compares the type an engine reports for an expression case with the
+    expected one; by default by the equivalence the case format defines (``type_problems``).
+    ``diagnostic`` checks a reported diagnostic of a
     validation case, as for ``output_problems``.
     """
 
-    types_equivalent: TypesEquivalent = json_equal
+    compare_types: TypeComparison = type_problems
     diagnostic: DiagnosticCheck | None = None
 
 
@@ -462,7 +544,7 @@ def compare(
     if case_type == "validation":
         verdict = compare_validation(manifest_names(given), expect, actual)
     elif case_type == "expression":
-        verdict = compare_expression(expect, actual, checks.types_equivalent)
+        verdict = compare_expression(expect, actual, checks.compare_types)
     elif case_type == "decide":
         verdict = compare_decide(expect, actual)
     else:

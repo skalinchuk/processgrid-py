@@ -1,11 +1,12 @@
 """The benchmark gate compares each attempt with its own calibration."""
 
 import json
+import math
 from pathlib import Path
 
 import pytest
 
-from benchmark_gate import CALIBRATION, IMPORT_HINT, NO_BASELINE, REQUIRE, main
+from benchmark_gate import CALIBRATION, IMPORT_HINT, NO_BASELINE, REQUIRE, compare, main
 
 NAME = "test_cel_evaluation"
 
@@ -327,3 +328,98 @@ def test_a_calibration_only_attempt_fails_the_comparison(
     assert out.endswith(
         f"benchmark: FAIL: no benchmark besides the calibration was measured in {attempt}"
     )
+
+
+# --- only positive finite numbers are measurements ----------------------------------------------
+
+NOT_MEASUREMENTS = [-1.0, 0.0, -0.0, math.nan, math.inf, -math.inf]
+
+
+def test_the_strict_gate_rejects_a_negative_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {NAME: 1}}), encoding="utf-8")
+    assert main([REQUIRE, result(tmp_path, 1, 1, -1)], path) == 1
+    out = capsys.readouterr().out.strip()
+    assert out == (
+        f"benchmark: FAIL: {NAME} in {tmp_path / 'benchmark-1.json'}:"
+        " the time -1.0 is not a positive finite number"
+    )
+
+
+@pytest.mark.parametrize("workload", NOT_MEASUREMENTS)
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_time_that_is_not_a_measurement_fails(
+    tmp_path: Path,
+    baseline: Path,
+    capsys: pytest.CaptureFixture[str],
+    workload: float,
+    strict: bool,
+) -> None:
+    arguments = [REQUIRE] if strict else []
+    assert main([*arguments, result(tmp_path, 1, 1.0, workload)], baseline) == 1
+    out = capsys.readouterr().out.strip()
+    assert out.startswith(f"benchmark: FAIL: {NAME} in ")
+    assert out.endswith("is not a positive finite number")
+
+
+@pytest.mark.parametrize("calibration", NOT_MEASUREMENTS)
+def test_a_calibration_that_is_not_a_measurement_fails(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str], calibration: float
+) -> None:
+    assert main([REQUIRE, result(tmp_path, 1, calibration, 1.0)], baseline) == 1
+    assert capsys.readouterr().out.startswith(f"benchmark: FAIL: no usable {CALIBRATION} result")
+
+
+@pytest.mark.parametrize(("calibration", "workload"), [(1e-300, 1e300), (1e300, 1e-300)])
+def test_a_ratio_that_is_not_a_measurement_fails(
+    tmp_path: Path,
+    baseline: Path,
+    capsys: pytest.CaptureFixture[str],
+    calibration: float,
+    workload: float,
+) -> None:
+    # Each time is a positive finite number; their ratio overflows, or underflows to zero.
+    assert main([result(tmp_path, 1, calibration, workload)], baseline) == 1
+    out = capsys.readouterr().out.strip()
+    assert out.startswith(f"benchmark: FAIL: {NAME} in ")
+    assert f"the ratio {workload} / {calibration} is not a positive finite number" in out
+
+
+@pytest.mark.parametrize("workload", NOT_MEASUREMENTS)
+def test_an_import_of_a_time_that_is_not_a_measurement_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], workload: float
+) -> None:
+    target = tmp_path / "baseline.json"
+    assert main(["--import", RUN, result(tmp_path, 1, 1.0, workload)], target) == 1
+    assert "is not a positive finite number" in capsys.readouterr().out
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("recorded", NOT_MEASUREMENTS)
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_baseline_ratio_that_is_not_a_measurement_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], recorded: float, strict: bool
+) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"benchmarks": {NAME: recorded}}), encoding="utf-8")
+    arguments = [REQUIRE] if strict else []
+    assert main([*arguments, result(tmp_path, 1, 1.0, 2.0)], path) == 1
+    assert capsys.readouterr().out.strip() == (
+        f"benchmark: FAIL: the baseline {path} has ratios that are not positive finite numbers:"
+        f" {NAME}: {recorded}"
+    )
+
+
+@pytest.mark.parametrize("ratio", NOT_MEASUREMENTS)
+@pytest.mark.parametrize("where", ["attempt", "baseline"])
+def test_the_comparison_fails_on_a_ratio_that_is_not_a_measurement(
+    ratio: float, where: str
+) -> None:
+    attempt = {NAME: ratio if where == "attempt" else 1.0}
+    recorded = {NAME: ratio if where == "baseline" else 1.0}
+    lines, failures, missing = compare(recorded, [attempt], 0.05, require=True)
+    assert lines == []
+    assert failures == [f"{NAME}: the ratios {ratio} are not positive finite numbers"]
+    assert missing == []

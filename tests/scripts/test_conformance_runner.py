@@ -616,16 +616,30 @@ def test_every_selftest_passes_with_the_stub_and_fails_with_each_seeded_fault(sp
     validator = selftest_validator(spec)
     directory = spec / "conformance" / "selftest"
     stub = {t: runner.case_format(runner.stub_engine) for t in runner.CASE_TYPES}
-    passed = runner.run_directory(directory, validator, stub)
+    # The self-tests' types are compared by assignability alone: one is no profile schema.
+    checks = compare_module.Checks(compare_types=compare_module.assignability_problems)
+    passed = runner.run_directory(directory, validator, stub, checks)
     assert [e.outcome for e in passed] == ["pass"] * len(selftests())
     for path in sorted(directory.glob("*/*")):
         selftest = runner.load_case(path, path.parent.name, validator)
         seeds = runner.seeded_wrong_outputs(selftest)
         assert seeds
         for _, output in seeds:
-            entry = runner.run_case(path, path.parent.name, validator, runner_giving(output))
+            entry = runner.run_case(
+                path, path.parent.name, validator, runner_giving(output), checks
+            )
             assert entry.outcome == "fail"
     assert runner.run_selftests(directory, validator) == len(selftests())
+
+
+def test_a_selftest_type_outside_the_profile_fails_as_a_case_of_the_suite(spec: Path) -> None:
+    validator = selftest_validator(spec)
+    path = (
+        spec / "conformance" / "selftest" / "expression" / "expression-selftest-expects-value.yaml"
+    )
+    entry = runner.run_case(path, "expression", validator, runner.case_format(runner.stub_engine))
+    assert entry.outcome == "fail"
+    assert "the type is not a profile schema" in str(entry.detail["message"])
 
 
 def runner_giving(output: JsonObject) -> runner.Handler:
@@ -1487,6 +1501,9 @@ def test_an_expression_of_an_unknown_form_is_refused() -> None:
         runner.expression(expression_case({"expression": "1", "form": "text"}))
 
 
+DATE_OF_NO_LENGTH: JsonObject = {"type": "string", "format": "date", "maxLength": 0}
+
+
 @pytest.mark.parametrize(
     ("left", "right", "equivalent"),
     [
@@ -1496,14 +1513,78 @@ def test_an_expression_of_an_unknown_form_is_refused() -> None:
         ({"type": "integer"}, {"type": "number"}, False),
         ({"type": "number"}, {"type": "integer"}, False),
         ({"$ref": "#/$defs/missing"}, {"type": "string"}, False),
-        ({"$ref": "#/$defs/missing"}, {"$ref": "#/$defs/missing"}, True),
+        # Outside the profile: equal as JSON, but no type of the profile.
+        ({"$ref": "#/$defs/missing"}, {"$ref": "#/$defs/missing"}, False),
+        ({"type": "object"}, {"type": "object"}, False),
+        # Outside the profile, and each assignable to the other if ``not`` were ignored.
+        ({"type": "integer", "not": {"const": 5}}, {"type": "integer"}, False),
+        # In the profile and equal as JSON, but the profile does not find it assignable to itself.
+        (DATE_OF_NO_LENGTH, DATE_OF_NO_LENGTH, False),
     ],
 )
 def test_types_are_equivalent_when_each_is_assignable_to_the_other(
     left: JsonValue, right: JsonValue, equivalent: bool
 ) -> None:
-    assert runner.types_equivalent(left, right) is equivalent
-    assert runner.types_equivalent(right, left) is equivalent
+    assert compare_module.types_equivalent(left, right) is equivalent
+    assert compare_module.types_equivalent(right, left) is equivalent
+
+
+AFTER_ALIQUOTS: JsonObject = {
+    "language": "cel",
+    "expression": "input.aliquots + 1",
+    "variables": {
+        "input": {
+            "type": {
+                "type": "object",
+                "properties": {"aliquots": {"type": "integer", "minimum": 1, "maximum": 9}},
+                "required": ["aliquots"],
+                "additionalProperties": False,
+            },
+            "value": {"aliquots": 3},
+        }
+    },
+}
+
+
+def reported_entry(
+    spec: Path, given: JsonObject, expect: JsonObject, output: JsonObject
+) -> runner.Entry:
+    """Run a case of ``given`` and ``expect`` against an engine that reports ``output``."""
+    path = write_case(spec, case("expression-reported", given, expect))
+    schema = runner.as_object(runner.read_json_file(spec / "conformance" / "case.schema.json"), "")
+    validator = schemas.schema_validator(schema, runner.schema_registry(spec))
+    return runner.run_case(path, "expression", validator, runner_giving(output))
+
+
+def test_a_reported_type_outside_the_profile_fails_the_case(spec: Path) -> None:
+    expect: JsonObject = {"outcome": "value", "value": 4, "type": {"type": "integer"}}
+    right = reported_entry(spec, AFTER_ALIQUOTS, expect, expect)
+    assert right.outcome == "pass"
+    wrong: JsonObject = {**expect, "type": {"type": "integer", "not": {"const": 5}}}
+    entry = reported_entry(spec, AFTER_ALIQUOTS, expect, wrong)
+    assert entry.outcome == "fail"
+    message = str(entry.detail["message"])
+    assert "the type is not a profile schema: the meta-schema of the profile rejects it" in message
+    assert "the expected type" not in message
+
+
+def test_a_reported_type_the_code_rules_of_the_profile_reject_fails_the_case(spec: Path) -> None:
+    expect: JsonObject = {"outcome": "value", "value": 4, "type": {"type": "integer"}}
+    wrong: JsonObject = {**expect, "type": {"$ref": "#/$defs/missing"}}
+    entry = reported_entry(spec, AFTER_ALIQUOTS, expect, wrong)
+    assert entry.outcome == "fail"
+    assert "the type is not a profile schema: PGV" in str(entry.detail["message"])
+
+
+def test_a_type_equal_to_the_expected_one_passes_only_when_equivalent(spec: Path) -> None:
+    given: JsonObject = {"language": "cel", "expression": "${input.day}", "form": "member"}
+    expect: JsonObject = {"outcome": "absent", "type": DATE_OF_NO_LENGTH}
+    entry = reported_entry(spec, given, expect, expect)
+    assert entry.outcome == "fail"
+    message = str(entry.detail["message"])
+    assert "the type is not assignable to the expected type: " in message
+    assert "the expected type is not assignable to the type: " in message
+    assert "not a profile schema" not in message
 
 
 def test_an_expression_case_passes_with_an_equivalent_type(spec: Path, tmp_path: Path) -> None:

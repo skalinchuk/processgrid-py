@@ -258,3 +258,39 @@ entries:
     verdict: fail
     section: "`expression`"
     reason: The code counts only among the diagnostics reported at the expected stage, and these were reported by type checking.
+
+  - id: expression-outcome-type-outside-the-profile
+    type: expression
+    expected:
+      outcome: value
+      value: 4
+      type:
+        type: integer
+    actual:
+      outcome: value
+      value: 4
+      type:
+        type: integer
+        not:
+          const: 5
+    verdict: fail
+    section: "`expression`"
+    reason: A type is a JSON Schema within the type profile, which has no `not`; a reported type outside the profile is equivalent to none, although a comparison that ignored `not` would find each type assignable to the other.
+
+  - id: expression-outcome-type-not-assignable-to-itself
+    type: expression
+    expected:
+      outcome: absent
+      type:
+        type: string
+        format: date
+        maxLength: 0
+    actual:
+      outcome: absent
+      type:
+        type: string
+        format: date
+        maxLength: 0
+    verdict: fail
+    section: "`expression`"
+    reason: Equivalence is assignability in both directions under the type profile, not equality as JSON; the profile's algorithm enumerates the empty string as the only string of a source with `maxLength` 0 and finds it invalid against the target's format, so this schema is not assignable to itself.
