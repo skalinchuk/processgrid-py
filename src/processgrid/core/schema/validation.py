@@ -283,6 +283,18 @@ class SchemaSet:
         resolved = self.registry.resolver(base).lookup(reference)
         return data(resolved.contents)
 
+    def _evidence(self, schema: JsonObject) -> JsonValue | None:
+        """Return the schema the ``$ref`` of ``schema`` names, ``None`` if it cannot be resolved.
+
+        The reduction reads the schemas of a union's branches for their discriminators, also where
+        the validation did not reach them; a reference that cannot be resolved there is no evidence
+        of a discriminator, and the failures the validation found are reduced as they are.
+        """
+        try:
+            return self._follow(schema)
+        except Unresolvable:
+            return None
+
     def _leads_on_for_ever(self, schema: JsonObject) -> bool:
         """Whether following the ``$ref`` of ``schema``, and of each schema it names, comes back.
 
@@ -307,7 +319,7 @@ class SchemaSet:
         """Return the diagnostics of ``instance`` against the schema at ``path``: none if valid."""
         schema = self.schemas[path]
         validator = _Validator(schema, registry=self.registry)
-        reducer = Reducer(self.table, self._follow, source)
+        reducer = Reducer(self.table, self._evidence, source)
         try:
             # The stub types the instance as JSON with float numbers; the validator takes any
             # number, a Decimal included, and the type checker above decides it exactly.
@@ -340,14 +352,13 @@ class SchemaSet:
     def _positions(self, schema: JsonValue, value: JsonValue, at: str, found: list[str]) -> None:
         if not isinstance(schema, dict):
             return
-        reference = schema.get("$ref")
-        if isinstance(reference, str):
-            resolved = self.registry.resolver(self._bases[id(schema)]).lookup(reference)
-            target = data(resolved.contents)
-            if target is self.schemas[TYPE_REFERENCE]:
-                found.append(at)
-                return
-            self._positions(target, value, at, found)
+        # A reference the validation of the valid instance did not need (the schema of a member
+        # that ``patternProperties`` admits as well) may not resolve: then nothing is below it.
+        target = self._evidence(schema)
+        if target is self.schemas[TYPE_REFERENCE]:
+            found.append(at)
+            return
+        self._positions(target, value, at, found)
         branches = schema.get("anyOf")
         for branch in branches if isinstance(branches, list) else []:
             if isinstance(branch, dict) and self._valid(value, branch):
@@ -369,9 +380,14 @@ class SchemaSet:
         validator = _Validator({"$ref": self._uri(schema)}, registry=self.registry)
         # The stub leaves the instance's type partly unknown and types it as JSON with float
         # numbers; the validator takes any JSON data, a Decimal included (see ``validate``).
-        valid: bool = validator.is_valid(  # pyright: ignore[reportUnknownMemberType]
-            value  # pyright: ignore[reportArgumentType]
-        )
+        try:
+            valid: bool = validator.is_valid(  # pyright: ignore[reportUnknownMemberType]
+                value  # pyright: ignore[reportArgumentType]
+            )
+        except (Unresolvable, _EndlessReferenceError):
+            # The validation of the whole instance stopped at an earlier branch of the union and
+            # never reached this reference: a branch it leaves undecided holds no type position.
+            return False
         return valid
 
 

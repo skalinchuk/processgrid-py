@@ -36,7 +36,8 @@ FALSE_KEYWORD = "processgridFalse"
 reported at the value it forbids: the validator reports a ``false`` schema at the parent value."""
 
 type Follow = Callable[[JsonObject], JsonValue | None]
-"""The schema the ``$ref`` of a schema object names, or ``None`` when it has none."""
+"""The schema the ``$ref`` of a schema object names, or ``None`` when it has none or when it
+cannot be resolved: a reference that cannot be resolved is no evidence of a discriminator."""
 
 _NAME_MAPS = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
 _SCHEMA_LISTS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})

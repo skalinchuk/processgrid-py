@@ -852,6 +852,43 @@ def test_a_reference_that_is_not_reached_decides_nothing() -> None:
     assert check({}) == []
 
 
+def test_a_reference_that_cannot_be_resolved_is_no_evidence_of_a_discriminator() -> None:
+    kind: JsonObject = {"$ref": "#/$defs/missing"}
+    tagged: JsonObject = {"type": "object", "required": ["kind"], "properties": {"kind": kind}}
+    check = checker({"anyOf": [tagged, {"type": "array"}]})
+    # The member is missing: the validation never follows the reference, and the failure it found
+    # is reduced as it is, without the reference read for a discriminator.
+    assert check({}) == [("PGS001", "")]
+    # The member is there: the validation follows the reference and leaves the document undecided.
+    assert check({"kind": "a"}) == [("PGS021", "")]
+    assert check([]) == []
+    # Beside a branch that fixes the member, and one whose reference leads on for ever: no branch
+    # is ruled out, and no discriminator is found, so the union is reported at the value.
+    fixed: JsonObject = {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {"kind": {"const": "b"}},
+    }
+    loop: JsonObject = {"$ref": "#/$defs/loop"}
+    looped: JsonObject = {"type": "object", "required": ["kind"], "properties": {"kind": loop}}
+    schema: JsonObject = {"anyOf": [tagged, fixed, looped], "$defs": {"loop": loop}}
+    assert checker(schema)({}) == [("PGS019", "")]
+
+
+def test_a_branch_of_a_union_left_undecided_holds_no_type_position() -> None:
+    missing: JsonObject = {"properties": {"k": {"$ref": "#/$defs/missing"}, "t": TYPE}}
+    loop: JsonObject = {"properties": {"k": {"$ref": "#/$defs/loop"}, "t": TYPE}}
+    schema: JsonObject = {"anyOf": [{"properties": {"t": {}}}, missing, loop]}
+    schema["$defs"] = {"loop": {"$ref": "#/$defs/loop"}}
+    assert checker(schema)({"k": 1, "t": {}}) == []
+    assert positions(schema, {"k": 1, "t": {}}) == ()
+    # The schema of a member that patternProperties admits is not the additional one.
+    beside: JsonObject = {"patternProperties": {"^t": TYPE}}
+    beside["additionalProperties"] = {"$ref": "#/$defs/missing"}
+    assert checker(beside)({"t": {}}) == []
+    assert positions(beside, {"t": {}}) == ()
+
+
 def test_recursion_through_a_schema_is_not_an_endless_reference() -> None:
     check = checker(
         {
