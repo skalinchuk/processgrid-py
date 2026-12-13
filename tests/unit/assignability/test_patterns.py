@@ -282,3 +282,33 @@ def test_a_search_just_within_the_budget_is_decided() -> None:
     # The subset construction of this pattern has 2 ** 13 states: the product stays within.
     same = language(side("a[ab]{12}$"))
     assert counterexample(same, same) is None
+
+
+def grouped(depth: int) -> str:
+    return "(" * depth + "a" + ")" * depth
+
+
+def chosen(depth: int) -> str:
+    """``(a|(b|(c|…)))``, ``depth`` choices deep, the letters taken in turn."""
+    letters = [chr(0x61 + index % 26) for index in range(depth + 1)]
+    return "(" + "|(".join(letters[:-1]) + "|" + letters[-1] + ")" * depth
+
+
+@pytest.mark.parametrize("depth", [101, 1000, 10_000])
+def test_groups_nested_to_any_depth_are_compared(depth: int) -> None:
+    deep: JsonObject = {"type": "string", "pattern": "^" + grouped(depth) + "$"}
+    assert assignable(Type(deep), Type({"type": "string", "pattern": "^a$"})) == Assignable()
+    assert assignable(Type({"type": "string", "const": "a"}), Type(deep)) == Assignable()
+    verdict = assignable(Type(deep), Type({"type": "string", "pattern": "^b$"}))
+    assert verdict == NotAssignable("", "", "the source admits 'a'; the target does not", "a")
+    assert compile_portable(grouped(depth)).search("xax")
+
+
+def test_a_deep_choice_is_compared() -> None:
+    deep: JsonObject = {"type": "string", "pattern": "^" + chosen(1000) + "$"}
+    letters: JsonObject = {"type": "string", "pattern": "^[a-z]$"}
+    assert assignable(Type(deep), Type(letters)) == Assignable()
+    assert assignable(Type(letters), Type(deep)) == Assignable()
+    verdict = assignable(Type(deep), Type({"type": "string", "pattern": "^[a-y]$"}))
+    assert verdict == NotAssignable("", "", "the source admits 'z'; the target does not", "z")
+    assert compile_portable(chosen(1000)).search("z")

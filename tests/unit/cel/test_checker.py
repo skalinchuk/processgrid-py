@@ -679,13 +679,7 @@ def test_spans_sort_the_diagnostics() -> None:
 @pytest.mark.parametrize("depth", [100, 101, 1000, 2000])
 def test_a_pattern_of_any_nesting_is_checked_without_failing(depth: int) -> None:
     pattern = "(" * depth + "a" + ")" * depth
-    text = f"input.id.matches('{pattern}')"
-    if depth <= 100:
-        assert schema(text) == {"type": "boolean"}
-        return
-    found = only(text)
-    assert found["code"] == "PGX212"
-    assert "nested more than 100 deep" in str(found["message"])
+    assert schema(f"input.id.matches('{pattern}')") == {"type": "boolean"}
 
 
 NARROWING = {

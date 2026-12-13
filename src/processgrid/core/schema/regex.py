@@ -7,13 +7,17 @@ r"""Portable regular expressions: the subset of the type profile and its meaning
 gives the pattern the profile's meaning in ``re``: the match is a search, unanchored; ``$`` is the
 end of the input and nowhere else; ``.`` is any code point but the four line terminators; ``\d``,
 ``\w`` and ``\s`` are ASCII. The pattern for ``re`` is written from the tree, never from the text,
-so no construct keeps the meaning ``re`` would give it.
+so no construct keeps the meaning ``re`` would give it. A tree nested deeper than ``re`` can compile
+is matched by ``search_tree`` instead: the profile puts no limit on the nesting, and no walk of the
+tree here uses recursion.
 """
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 
 from processgrid.core.schema.regex_syntax import (
+    MAX_CODE_POINT,
     Alt,
     CharSet,
     End,
@@ -60,11 +64,12 @@ _RESERVED_DOUBLES = frozenset("&~|")
 _SURROGATES = (0xD800, 0xDFFF)
 _ASCII_END = 0x7F
 
-MAX_GROUP_DEPTH = 100
-"""The deepest nesting of groups this engine reads; the profile sets no limit.
+RE_DEPTH = 100
+"""The deepest nesting of choices and repetitions that is matched with ``re``.
 
-``re`` compiles a pattern by recursion, and fails on groups nested a few hundred deep; a deeper
-pattern is refused with ``NotPortableError`` when it is read, rather than failing where it is used.
+``re`` compiles a pattern by recursion, and fails on groups nested a few hundred deep. The profile
+sets no limit on the nesting, so a deeper pattern is matched by ``search_tree`` instead, which
+uses no recursion. Groups that only group are no nesting: they leave nothing in the tree.
 """
 
 # The largest count ``re`` takes in one quantifier: it refuses counts from 2**32 - 1 on. A larger
@@ -162,9 +167,13 @@ class _Parser:
                     raise self.fail("a ')' closes no group", self.at)
                 self.at += 1
                 groups.pop()
-                self.term(groups[-1], group.content(), inner=group.beyond_re)
+                content = group.content()
+                # A group of one item only groups it: the item stands for the group.
+                if isinstance(content, Seq) and len(content.items) == 1:
+                    content = content.items[0]
+                self.term(groups[-1], content, inner=group.beyond_re)
             elif char == "(":
-                groups.append(self.group(len(groups)))
+                groups.append(self.group())
             elif char in "^$":
                 self.anchor(group, char)
             else:
@@ -220,15 +229,9 @@ class _Parser:
         self.at += 1
         return _single(ord(char))
 
-    def group(self, depth: int) -> "_Group":
-        """Open the group at the ``(`` here, ``depth`` groups deep."""
+    def group(self) -> "_Group":
+        """Open the group at the ``(`` here."""
         opened = self.at
-        if depth > MAX_GROUP_DEPTH:
-            raise self.fail(
-                f"groups are nested more than {MAX_GROUP_DEPTH} deep,"
-                " more than this engine supports",
-                opened,
-            )
         self.at += 1
         if self.peek() == "?":
             if self.peek(1) != ":":
@@ -416,18 +419,14 @@ def _at_most(item: str, count: int) -> str:
 
 
 def _repeat(node: Repeat, written: str) -> str:
-    """Write the repetition of the item ``written``, once whenever ``re`` takes the counts.
+    """Write the repetition of the item ``written`` whose count is beyond ``re``.
 
-    Writing the item more than once doubles the size of the pattern at each level of nesting, so
-    only a count beyond ``re`` is written that way, and the parser keeps such counts from nesting.
+    The item is written more than once, which doubles the size of the pattern at each level of
+    nesting, so only such a count is written this way, and the parser keeps them from nesting.
     """
     item = f"(?:{written})"
     if node.high is None:
-        if node.low <= _MAX_RE_COUNT:
-            return f"{item}{{{node.low},}}"
         return _exactly(item, node.low) + f"{item}*"
-    if node.high <= _MAX_RE_COUNT:
-        return f"{item}{{{node.low},{node.high}}}"
     return _exactly(item, node.low) + _at_most(item, node.high - node.low)
 
 
@@ -439,54 +438,200 @@ def _parts(node: Seq | Alt | Repeat) -> "tuple[Node, ...]":
     return (node.item,)
 
 
-def _joined(node: Seq | Alt | Repeat, parts: list[str]) -> str:
-    if isinstance(node, Seq):
-        return "".join(parts)
-    if isinstance(node, Alt):
-        return "(?:" + "|".join(parts) + ")"
-    return _repeat(node, parts[0])
+def _walk(node: Node) -> tuple[list[Node], list[int]]:
+    """Return the nodes of the tree in breadth-first order, and where the parts of each begin.
+
+    The parts of the node at index ``i`` are at the indices from ``firsts[i]`` on, in order, and
+    every part comes after the node it is part of. The tree is walked in a list, not by
+    recursion, so its depth costs no frames.
+    """
+    nodes = [node]
+    firsts: list[int] = []
+    # The list grows as it is read.
+    for current in nodes:
+        firsts.append(len(nodes))
+        if isinstance(current, Seq | Alt | Repeat):
+            nodes.extend(_parts(current))
+    return nodes, firsts
 
 
 def to_python(node: Node) -> str:
     """Return a pattern that ``re.search`` matches as the profile matches ``node``.
 
-    The tree is walked in a list, not by recursion, so its depth costs no frames.
+    The pattern is written piece by piece from a stack, not by recursion and not by nesting
+    strings, so neither the depth of the tree nor its size costs more than its own length.
     """
-    nodes = [node]
-    firsts: list[int] = []
-    # The list grows as it is read: the parts of the node at each index are appended to it, in
-    # order, from the index kept in ``firsts``; every part comes after the node it is part of.
-    for current in nodes:
-        firsts.append(len(nodes))
-        if isinstance(current, Seq | Alt | Repeat):
-            nodes.extend(_parts(current))
-    written: dict[int, str] = {}
+    pieces: list[str] = []
+    pending: list[Node | str] = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            pieces.append(current)
+        elif isinstance(current, CharSet):
+            pieces.append(_char_set(current.intervals))
+        elif isinstance(current, Start):
+            pieces.append("\\A")
+        elif isinstance(current, End):
+            pieces.append("\\Z")
+        elif isinstance(current, Seq):
+            pending.extend(reversed(current.items))
+        elif isinstance(current, Alt):
+            pending.append(")")
+            for index, option in enumerate(reversed(current.options)):
+                pending.extend(("|", option) if index else (option,))
+            pending.append("(?:")
+        elif max(current.low, current.high or 0) > _MAX_RE_COUNT:
+            # The parser keeps such a count from holding another one: the item is written in full,
+            # once, and repeated by ``_repeat``.
+            pieces.append(_repeat(current, to_python(current.item)))
+        else:
+            high = "" if current.high is None else str(current.high)
+            pending.extend((f"){{{current.low},{high}}}", current.item, "(?:"))
+    return "".join(pieces)
+
+
+def depth(node: Node) -> int:
+    """Return the deepest nesting of choices and repetitions in the tree, which ``re`` recurses on.
+
+    A sequence is not counted: it is written without a group.
+    """
+    nodes, firsts = _walk(node)
+    deepest: dict[int, int] = {}
     for index in reversed(range(len(nodes))):
         current = nodes[index]
-        if isinstance(current, CharSet):
-            written[index] = _char_set(current.intervals)
-        elif isinstance(current, Start):
-            written[index] = "\\A"
-        elif isinstance(current, End):
-            written[index] = "\\Z"
-        else:
+        below = 0
+        if isinstance(current, Seq | Alt | Repeat):
             first = firsts[index]
-            parts = [written[part] for part in range(first, first + len(_parts(current)))]
-            written[index] = _joined(current, parts)
-    return written[0]
+            below = max(
+                (deepest.pop(part) for part in range(first, first + len(_parts(current)))),
+                default=0,
+            )
+        deepest[index] = below + isinstance(current, Alt | Repeat)
+    return deepest[0]
+
+
+# --- Matching without ``re`` ------------------------------------------------------------------
+#
+# A pattern is matched against one text by the relation of each node of its tree: the positions
+# ``q`` at which the node, started at the position ``p``, can end. A relation is a list with one
+# ``int`` for each position from 0 to the length of the text, whose bit ``q`` is set when ``q`` is
+# reached from that position. Each node's relation is computed once, from those of its parts.
+
+type _Relation = list[int]
+
+
+def _identity(size: int) -> _Relation:
+    return [1 << position for position in range(size)]
+
+
+def _compose(first: _Relation, then: _Relation) -> _Relation:
+    """Return the relation of ``first`` followed by ``then``."""
+    composed: _Relation = []
+    for row in first:
+        reached, left = 0, row
+        while left:
+            lowest = left & -left
+            reached |= then[lowest.bit_length() - 1]
+            left ^= lowest
+        composed.append(reached)
+    return composed
+
+
+def _union(left: _Relation, right: _Relation) -> _Relation:
+    return [a | b for a, b in zip(left, right, strict=True)]
+
+
+def _power(relation: _Relation, count: int) -> _Relation:
+    """Return ``relation`` composed with itself ``count`` times; 0 times is the identity."""
+    result = _identity(len(relation))
+    while count:
+        if count & 1:
+            result = _compose(result, relation)
+        relation = _compose(relation, relation)
+        count >>= 1
+    return result
+
+
+def _repeated(item: _Relation, low: int, high: int | None) -> _Relation:
+    """Return the relation of ``item`` repeated from ``low`` to ``high`` times.
+
+    A node never moves back, so a walk of more steps than there are positions stays at least once
+    in place, and every count from the number of positions on reaches the same ones: the counts
+    are bounded by it, which keeps the work within the length of the text whatever they are.
+    """
+    size = len(item)
+    least = min(low, size)
+    most = size if high is None else min(high, size)
+    optional = _power(_union(_identity(size), item), most - least)
+    return _compose(_power(item, least), optional)
+
+
+def _contains(intervals: Intervals, code_point: int) -> bool:
+    index = bisect_right(intervals, (code_point, MAX_CODE_POINT)) - 1
+    return index >= 0 and code_point <= intervals[index][1]
+
+
+def _relation(node: Node, text: str, parts: list[_Relation]) -> _Relation:
+    size = len(text) + 1
+    if isinstance(node, CharSet):
+        return [
+            1 << (position + 1)
+            if position < len(text) and _contains(node.intervals, ord(text[position]))
+            else 0
+            for position in range(size)
+        ]
+    if isinstance(node, Start):
+        return [1] + [0] * (size - 1)
+    if isinstance(node, End):
+        return [0] * (size - 1) + [1 << (size - 1)]
+    if isinstance(node, Seq):
+        result = _identity(size)
+        for part in parts:
+            result = _compose(result, part)
+        return result
+    if isinstance(node, Alt):
+        result = [0] * size
+        for part in parts:
+            result = _union(result, part)
+        return result
+    return _repeated(parts[0], node.low, node.high)
+
+
+def search_tree(node: Node, text: str) -> bool:
+    """Whether the pattern ``node`` matches some part of ``text``, without ``re`` or recursion.
+
+    The work grows with the size of the tree and, polynomially, with the length of the text; no
+    count of a repetition and no depth of nesting makes it fail.
+    """
+    nodes, firsts = _walk(node)
+    relations: dict[int, _Relation] = {}
+    for index in reversed(range(len(nodes))):
+        current = nodes[index]
+        parts: list[_Relation] = []
+        if isinstance(current, Seq | Alt | Repeat):
+            first = firsts[index]
+            parts = [relations.pop(part) for part in range(first, first + len(_parts(current)))]
+        relations[index] = _relation(current, text, parts)
+    return any(relations[0])
 
 
 @dataclass(frozen=True, slots=True)
 class PortablePattern:
-    """A pattern of the subset, compiled with the profile's meaning."""
+    """A pattern of the subset, compiled with the profile's meaning.
+
+    ``python`` is the pattern for ``re``; it is compiled when the tree is no deeper than
+    ``RE_DEPTH``, and a deeper tree is matched by ``search_tree``.
+    """
 
     source: str
     tree: Node
     python: str
-    _compiled: "re.Pattern[str]" = field(repr=False, compare=False)
+    _compiled: "re.Pattern[str] | None" = field(repr=False, compare=False)
 
     def search(self, text: str) -> bool:
         """Whether the pattern matches some part of ``text``: the profile's unanchored match."""
+        if self._compiled is None:
+            return search_tree(self.tree, text)
         return self._compiled.search(text) is not None
 
 
@@ -494,4 +639,5 @@ def compile_portable(pattern: str) -> PortablePattern:
     """Return ``pattern`` compiled; raise ``NotPortableError`` when it is outside the subset."""
     tree = parse_portable(pattern)
     python = to_python(tree)
-    return PortablePattern(pattern, tree, python, re.compile(python))
+    compiled = re.compile(python) if depth(tree) <= RE_DEPTH else None
+    return PortablePattern(pattern, tree, python, compiled)
