@@ -20,7 +20,9 @@ from processgrid.core.schema.validation import (
     INDEX,
     TABLE,
     TOO_DEEP,
+    TYPE_REFERENCE,
     SchemaSet,
+    check_types,
     is_integral,
     is_multiple,
     validate_manifest,
@@ -123,6 +125,19 @@ def test_numbers_are_validated_exactly() -> None:
     big = checker({"type": "number", "maximum": 9007199254740992})
     assert big(Decimal("9007199254740993.0")) == [("PGS016", "")]
     assert big(Decimal("9007199254740992.0")) == []
+
+
+def test_a_format_is_asserted() -> None:
+    check = checker({"type": "string", "format": "date"})
+    assert check("2026-02-28") == []
+    assert check("2026-02-30") == [("PGS015", "")]
+    assert check(7) == [("PGS002", "")]
+    uuid = checker({"type": "string", "format": "uuid"})
+    assert uuid("x") == [("PGS015", "")]
+    assert uuid("123e4567-e89b-12d3-a456-426614174000") == []
+    assert checker({"format": "date"})(7) == []
+    assert checker({"type": "string", "format": "colour"})("x") == []
+    assert checker({"type": "string", "format": 7})("x") == []
 
 
 def test_a_pattern_has_the_profile_meaning() -> None:
@@ -484,10 +499,84 @@ def test_a_document_nested_too_deeply_is_reported_not_raised() -> None:
     assert TOO_DEEP in diagnostics[0].message
 
 
+# --- Type positions -----------------------------------------------------------------------------
+
+TYPE: JsonObject = {"$ref": "https://processgrid.ai/spec/schemas/common/type-reference.schema.json"}
+
+
+def positions(schema: JsonObject, instance: JsonValue, **more: JsonValue) -> tuple[str, ...]:
+    return with_schema(schema, **more).type_positions(instance, TEST_PATH)
+
+
+def test_the_type_positions_of_a_manifest_are_found_where_its_kind_puts_them() -> None:
+    assert SPEC.type_positions(SKILL, SPEC.schema_of(SKILL)) == ("/spec/input", "/spec/output")
+    environment: JsonObject = {"apiVersion": "processgrid/v1alpha1", "kind": "Environment"}
+    environment |= {"metadata": {"name": "bench"}, "spec": {}}
+    assert SPEC.type_positions(environment, SPEC.schema_of(environment)) == ()
+
+
+def test_a_type_position_is_found_under_properties_and_additional_properties() -> None:
+    schema: JsonObject = {
+        "type": "object",
+        "properties": {"plain": {"type": "object"}, "typed": TYPE},
+        "additionalProperties": TYPE,
+    }
+    instance: JsonValue = {"plain": {}, "typed": {}, "a/b": {}, "c~d": {}}
+    assert positions(schema, instance) == ("/typed", "/a~1b", "/c~0d")
+    assert positions({"properties": {"typed": TYPE}}, {"other": {}}) == ()
+    assert positions({"properties": {"typed": TYPE}}, "typed") == ()
+
+
+def test_a_type_position_is_found_in_items_and_through_references() -> None:
+    schema: JsonObject = {"$defs": {"types": {"type": "array", "items": TYPE}}}
+    schema |= {"type": "object", "properties": {"list": {"$ref": "#/$defs/types"}}}
+    assert positions(schema, {"list": [{}, {}]}) == ("/list/0", "/list/1")
+    assert positions({"items": TYPE}, {"0": {}}) == ()
+    beside: JsonObject = {"$ref": "#/$defs/open", "properties": {"t": TYPE}}
+    beside |= {"$defs": {"open": {"type": "object", "properties": {"u": TYPE}}}}
+    assert positions(beside, {"t": {}, "u": {}}) == ("/u", "/t")
+
+
+def test_a_branch_of_a_union_counts_only_where_the_value_is_valid_under_it() -> None:
+    branch_a: JsonObject = {"type": "object", "properties": {"k": {"const": "a"}, "t": TYPE}}
+    branch_b: JsonObject = {"type": "object", "properties": {"k": {"const": "b"}, "t": {}}}
+    schema: JsonObject = {"anyOf": [branch_a, branch_b, True]}
+    assert positions(schema, {"k": "a", "t": {}}) == ("/t",)
+    assert positions(schema, {"k": "b", "t": {}}) == ()
+
+
+def test_a_branch_of_a_union_is_validated_with_its_own_references() -> None:
+    schema: JsonObject = {
+        "$defs": {"a": {"const": "a"}},
+        "anyOf": [{"properties": {"k": {"$ref": "#/$defs/a"}, "t": TYPE}}],
+    }
+    assert positions(schema, {"k": "a", "t": {}}) == ("/t",)
+    assert positions(schema, {"k": "b", "t": {}}) == ()
+
+
+def test_the_types_of_a_manifest_are_checked_at_their_positions() -> None:
+    assert check_types(SKILL, schemas=SPEC) == ()
+    wrong = with_spec("output", {"type": "string", "minLength": 3, "maxLength": 2})
+    found = check_types(wrong, schemas=SPEC, source="skills/measure-ph.yaml")
+    assert pairs(found) == [("PGV010", "/spec/output")]
+    assert found[0].source == "skills/measure-ph.yaml"
+    nested = with_spec(
+        "input",
+        {
+            "type": "object",
+            "properties": {"n": {"type": "integer", "const": "x"}},
+            "additionalProperties": False,
+        },
+    )
+    assert pairs(check_types(nested, schemas=SPEC)) == [
+        ("PGV009", "/spec/input/properties/n/const")
+    ]
+
+
 # --- The data the schemas come from -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("missing", [TABLE, INDEX, ENVELOPE])
+@pytest.mark.parametrize("missing", [TABLE, INDEX, ENVELOPE, TYPE_REFERENCE])
 def test_a_missing_file_is_refused(missing: str) -> None:
     with pytest.raises(ValueError, match=missing):
         SchemaSet({path: value for path, value in FILES.items() if path != missing})

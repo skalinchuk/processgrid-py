@@ -30,6 +30,25 @@ ENVIRONMENT: JsonObject = {
 }
 
 
+def make_agent(output: JsonValue) -> JsonObject:
+    """Return an agent manifest valid under its schema, with ``output`` as its output type."""
+    return {
+        "apiVersion": "processgrid/v1alpha1",
+        "kind": "Agent",
+        "metadata": {"name": "label-reader", "version": "0.1.0"},
+        "spec": {
+            "description": "Reads a label.",
+            "model": {"connection": "reader-model"},
+            "instructions": "Read the label.",
+            "output": output,
+            "policy": {"maxTurns": 1},
+        },
+    }
+
+
+AGENT = make_agent({"type": "object", "additionalProperties": False})
+
+
 def make_spec(root: Path) -> Path:
     """Return a directory laid out as an unpacked release, with no case yet."""
     spec = root / "spec"
@@ -220,11 +239,14 @@ def outcomes(entries: list[runner.Entry]) -> dict[str, str]:
 # --- the runner ------------------------------------------------------------------------------
 
 
-def test_a_reading_case_passes_and_others_are_skipped(spec: Path, tmp_path: Path) -> None:
+def test_reading_and_expression_cases_pass_and_others_are_skipped(
+    spec: Path, tmp_path: Path
+) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    write_valid_alone(spec)
     write_case(
         spec,
-        case("validation-other", {"manifests": {"a.yaml": ENVIRONMENT}}, {"outcome": "valid"}),
+        case("validation-other", {"manifests": {"a.yaml": AGENT}}, {"outcome": "valid"}),
     )
     write_case(
         spec,
@@ -245,16 +267,17 @@ def test_a_reading_case_passes_and_others_are_skipped(spec: Path, tmp_path: Path
     entries, data = run(spec, tmp_path)
     assert outcomes(entries) == {
         "decide-one": "skip",
-        "expression-one": "skip",
+        "expression-one": "pass",
         "validation-other": "skip",
         "validation-reading-two": "pass",
+        VALID_ALONE: "skip",
     }
-    assert data["totals"] == {"cases": 4, "pass": 1, "fail": 0, "skip": 3, "error": 0}
+    assert data["totals"] == {"cases": 5, "pass": 2, "fail": 0, "skip": 3, "error": 0}
     assert data["specVersion"] == "0.2.0"
     cases = data["cases"]
     assert isinstance(cases, list)
     reasons = [at(c, "reason") for c in cases if at(c, "outcome") == "skip"]
-    assert all(str(r).endswith("is not implemented yet") for r in reasons)
+    assert all("not implemented yet" in str(r) for r in reasons)
 
 
 def test_reading_that_gives_another_diagnostic_fails_with_its_output(
@@ -275,14 +298,17 @@ def test_reading_that_gives_another_diagnostic_fails_with_its_output(
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"files": {"good.yaml": "a: 1\n"}}, "the file good.yaml reads"),
         ({"files": {"bad.yaml": {"type": "link", "target": "x"}}}, "not text or bytes"),
-        ({"files": {"notes.txt": "a"}}, "no file of manifests"),
-        ({"now": "2026-01-01T00:00:00Z"}, "beyond reading"),
-        ({"manifests": {"processgrid.yaml": ENVIRONMENT}}, "beyond reading"),
+        ({"files": {"notes.txt": "a"}}, "no manifest of the case is rejected"),
+        ({"files": {"other.yaml": "kind: Environment\n"}, "now": "2026-01-01T00:00:00Z"}, "now"),
+        ({"manifests": {"processgrid.yaml": ENVIRONMENT}}, "package"),
+        (
+            {"files": {"bad.yaml": TWO_DOCUMENTS, "good.yml": runner.dump_json(AGENT)}},
+            "not implemented yet: environments/bench.yaml, good.yml",
+        ),
     ],
 )
-def test_reading_claims_only_cases_it_decides(
+def test_validation_claims_only_cases_whose_verdict_it_establishes(
     spec: Path, tmp_path: Path, change: JsonObject, reason: str
 ) -> None:
     data = reading_case("validation-reading-x", TWO_DOCUMENTS, EXPECT_PGV001)
@@ -290,16 +316,82 @@ def test_reading_claims_only_cases_it_decides(
     assert isinstance(given, dict)
     given.update(change)
     write_case(spec, data)
+    write_valid_alone(spec)
     entries, _ = run(spec, tmp_path)
-    assert [(e.outcome, reason in str(e.detail.get("reason"))) for e in entries] == [("skip", True)]
+    assert outcomes(entries) == {"validation-reading-x": "skip", VALID_ALONE: "skip"}
+    assert reason in str(entries[0].detail.get("reason"))
 
 
-def test_a_case_citing_another_rule_is_not_claimed(spec: Path, tmp_path: Path) -> None:
+def test_a_valid_manifest_nobody_states_valid_alone_is_not_claimed(
+    spec: Path, tmp_path: Path
+) -> None:
+    write_case(spec, reading_case("validation-reading-x", TWO_DOCUMENTS, EXPECT_PGV001))
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-x": "skip"}
+    assert "environments/bench.yaml" in str(entries[0].detail["reason"])
+
+
+def test_the_rules_a_case_cites_do_not_decide_whether_it_runs(spec: Path, tmp_path: Path) -> None:
     data = reading_case("validation-reading-x", TWO_DOCUMENTS, EXPECT_PGV001)
     data["rules"] = ["PGV001", "PGV010"]
     write_case(spec, data)
+    write_valid_alone(spec)
     entries, _ = run(spec, tmp_path)
-    assert outcomes(entries) == {"validation-reading-x": "skip"}
+    assert outcomes(entries) == {"validation-reading-x": "pass", VALID_ALONE: "skip"}
+
+
+EXPECT_PGS005: JsonObject = {
+    "outcome": "invalid",
+    "diagnostics": [{"code": "PGS005", "pointer": "/spec/colour", "severity": "error"}],
+}
+
+
+def test_a_manifest_its_schema_rejects_is_validated(spec: Path, tmp_path: Path) -> None:
+    wrong: JsonObject = {**ENVIRONMENT, "spec": {"colour": 1}}
+    write_case(spec, case("validation-schema-a", {"manifests": {"a.yaml": wrong}}, EXPECT_PGS005))
+    other: JsonObject = {**EXPECT_PGS005, "diagnostics": [{"code": "PGS005", "pointer": "/spec"}]}
+    write_case(spec, case("validation-schema-b", {"manifests": {"a.yaml": wrong}}, other))
+    entries, data = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-schema-a": "pass", "validation-schema-b": "fail"}
+    assert at(data, "cases", 1, "actual", "diagnostics", 0, "pointer") == "/spec/colour"
+
+
+def test_a_file_its_schema_rejects_beside_a_manifest_valid_alone(
+    spec: Path, tmp_path: Path
+) -> None:
+    text = runner.dump_json({**ENVIRONMENT, "spec": {"colour": 1}})
+    expect: JsonObject = {
+        "outcome": "invalid",
+        "diagnostics": [
+            {**runner.as_object(at(EXPECT_PGS005, "diagnostics", 0), "d"), "source": "bad.yaml"}
+        ],
+    }
+    write_case(spec, reading_case("validation-reading-schema", text, expect))
+    write_valid_alone(spec)
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-schema": "pass", VALID_ALONE: "skip"}
+
+
+def test_the_type_positions_of_a_manifest_valid_alone_are_checked(
+    spec: Path, tmp_path: Path
+) -> None:
+    """A release that states a manifest with a type the profile rejects valid alone is not trusted.
+
+    The profile check reports the type, so the case fails with the diagnostic in its output.
+    """
+    agent = make_agent({"type": "string", "minLength": 3, "maxLength": 2})
+    write_case(spec, case(VALID_ALONE, {"manifests": {"a.yaml": agent}}, {"outcome": "valid"}))
+    data = reading_case("validation-reading-x", TWO_DOCUMENTS, EXPECT_PGV001)
+    data["given"] = {"manifests": {"a.yaml": agent}, "files": {"bad.yaml": TWO_DOCUMENTS}}
+    write_case(spec, data)
+    entries, result = run(spec, tmp_path)
+    assert outcomes(entries) == {"validation-reading-x": "fail", VALID_ALONE: "skip"}
+    reported = at(result, "cases", 0, "actual", "diagnostics")
+    assert isinstance(reported, list)
+    assert sorted((at(d, "code"), at(d, "pointer")) for d in reported) == [
+        ("PGV001", ""),
+        ("PGV010", "/spec/output"),
+    ]
 
 
 def test_a_file_given_as_bytes_is_read(spec: Path, tmp_path: Path) -> None:
@@ -1120,7 +1212,9 @@ def regress(gated: tuple[Path, Path, Path]) -> None:
     """Make validation-reading-two skipped and remove it from the list, in the same change."""
     result, spec, passing = gated
     data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
-    data["rules"] = ["PGV001", "PGV010"]
+    given = data["given"]
+    assert isinstance(given, dict)
+    data["given"] = {**given, "now": "2026-01-01T00:00:00Z"}
     write_case(spec, data)
     runner.run(spec, result, "0.2.0")
     passing.write_text("validation-reading-bytes\n", encoding="utf-8")
@@ -1328,39 +1422,144 @@ def test_numbers_are_compared_with_their_exact_values() -> None:
     assert schemas.schema_errors(one, Decimal("1.00000000000000001"))
 
 
+# --- expression cases ------------------------------------------------------------------------
+
+INPUT: JsonObject = {
+    "input": {
+        "type": {
+            "type": "object",
+            "properties": {"n": {"type": "integer"}, "note": {"type": "string"}},
+            "required": ["n"],
+            "additionalProperties": False,
+        },
+        "value": {"n": 4},
+    }
+}
+
+
+def expression_case(given: JsonObject) -> runner.Case:
+    return runner.Case("expression-x", "expression", {"language": "cel", **given}, {})
+
+
+@pytest.mark.parametrize(
+    ("given", "output"),
+    [
+        (
+            {"expression": "input.n * 2", "variables": INPUT},
+            {"outcome": "value", "value": 8, "type": {"type": "integer"}},
+        ),
+        (
+            {"expression": "${ input.note }", "form": "member", "variables": INPUT},
+            {"outcome": "absent", "type": {"type": "string"}},
+        ),
+        (
+            {"expression": "Count: ${ input.n }", "form": "manifest-string", "variables": INPUT},
+            {"outcome": "value", "value": "Count: 4", "type": {"type": "string"}},
+        ),
+        ({"expression": "input.n / 0", "variables": INPUT}, {"outcome": "evaluation-error"}),
+        ({"expression": "input.m", "variables": INPUT}, {"outcome": "type-error"}),
+        ({"expression": "1 +"}, {"outcome": "type-error"}),
+    ],
+)
+def test_an_expression_is_checked_then_evaluated(given: JsonObject, output: JsonObject) -> None:
+    handled = runner.expression(expression_case(given))
+    assert isinstance(handled, runner.Output)
+    actual = handled.actual
+    if output["outcome"] in ("type-error", "evaluation-error"):
+        assert actual["outcome"] == output["outcome"]
+        reported = actual["diagnostics"]
+        assert isinstance(reported, list)
+        assert reported
+        assert all(str(at(d, "code")).startswith("PGX") for d in reported)
+    else:
+        assert actual == output
+
+
+def test_an_expression_in_another_language_is_skipped() -> None:
+    case_ = runner.Case("expression-x", "expression", {"language": "jq", "expression": "."}, {})
+    assert runner.expression(case_) == runner.Skip(
+        "the expression language 'jq' is not implemented"
+    )
+
+
+def test_an_expression_of_an_unknown_form_is_refused() -> None:
+    with pytest.raises(runner.CaseError, match="the form 'text' is not one of"):
+        runner.expression(expression_case({"expression": "1", "form": "text"}))
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "equivalent"),
+    [
+        ({"type": "integer"}, {"type": "integer"}, True),
+        ({"type": "integer"}, {"type": "integer", "description": "a count"}, True),
+        ({"type": "string", "enum": ["a"]}, {"type": "string", "const": "a"}, True),
+        ({"type": "integer"}, {"type": "number"}, False),
+        ({"type": "number"}, {"type": "integer"}, False),
+        ({"$ref": "#/$defs/missing"}, {"type": "string"}, False),
+        ({"$ref": "#/$defs/missing"}, {"$ref": "#/$defs/missing"}, True),
+    ],
+)
+def test_types_are_equivalent_when_each_is_assignable_to_the_other(
+    left: JsonValue, right: JsonValue, equivalent: bool
+) -> None:
+    assert runner.types_equivalent(left, right) is equivalent
+    assert runner.types_equivalent(right, left) is equivalent
+
+
+def test_an_expression_case_passes_with_an_equivalent_type(spec: Path, tmp_path: Path) -> None:
+    write_case(
+        spec,
+        case(
+            "expression-equivalent",
+            {"language": "cel", "expression": "'a'"},
+            {"outcome": "value", "value": "a", "type": {"type": "string", "description": "text"}},
+        ),
+    )
+    write_case(
+        spec,
+        case(
+            "expression-other-type",
+            {"language": "cel", "expression": "1"},
+            {"outcome": "value", "value": 1, "type": {"type": "number"}},
+        ),
+    )
+    entries, _ = run(spec, tmp_path)
+    assert outcomes(entries) == {"expression-equivalent": "pass", "expression-other-type": "fail"}
+
+
 # --- the embedded manifests of a reading case ------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("manifests", "reason"),
+    ("manifests", "outcome", "reason"),
     [
-        ({"environments/bench.yaml": ENVIRONMENT}, None),
-        ({"environments/elsewhere.yaml": ENVIRONMENT}, None),
-        (
-            {"environments/bench.yaml": None},
-            "the manifest environments/bench.yaml is not one that a valid case of the release"
-            " gives on its own",
-        ),
+        ({"environments/bench.yaml": ENVIRONMENT}, "pass", None),
+        ({"environments/elsewhere.yaml": ENVIRONMENT}, "pass", None),
+        ({}, "pass", None),
+        # Not an object: the envelope rejects it, and that is reported beside the file's PGV001.
+        ({"environments/bench.yaml": None}, "fail", None),
         (
             {"environments/bench.yaml": {**ENVIRONMENT, "metadata": {"name": "cold-room"}}},
-            "the manifest environments/bench.yaml is not one that a valid case",
+            "skip",
+            "not implemented yet: environments/bench.yaml",
         ),
         (
             {"environments/bench.yaml": ENVIRONMENT, "environments/cold.yaml": ENVIRONMENT},
-            "the case embeds 2 manifests, and reading alone decides only a case that embeds one",
+            "skip",
+            "not implemented yet: environments/bench.yaml, environments/cold.yaml",
         ),
         (
             {
                 "environments/bench.yaml": ENVIRONMENT,
                 "environments/cold.yaml": {**ENVIRONMENT, "metadata": {"name": "cold"}},
             },
-            "the case embeds 2 manifests",
+            "skip",
+            "not implemented yet: environments/bench.yaml, environments/cold.yaml",
         ),
-        ({}, "the case embeds 0 manifests"),
     ],
 )
 def test_a_reading_case_passes_only_with_a_manifest_known_to_be_valid(
-    spec: Path, tmp_path: Path, manifests: JsonObject, reason: str | None
+    spec: Path, tmp_path: Path, manifests: JsonObject, outcome: str, reason: str | None
 ) -> None:
     data = reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001)
     data["given"] = {"manifests": manifests, "files": {"bad.yaml": TWO_DOCUMENTS}}
@@ -1369,10 +1568,8 @@ def test_a_reading_case_passes_only_with_a_manifest_known_to_be_valid(
     entries, _ = run(spec, tmp_path)
     entry = entries[0]
     assert entry.id == "validation-reading-two"
-    if reason is None:
-        assert entry.outcome == "pass"
-    else:
-        assert entry.outcome == "skip"
+    assert entry.outcome == outcome
+    if reason is not None:
         assert reason in str(entry.detail["reason"])
 
 

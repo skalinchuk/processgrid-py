@@ -1,8 +1,7 @@
 """The evaluator of the restricted CEL profile.
 
 Every expression case of the pinned specification (``cases/``, copied unchanged from the release)
-that expects a value, an absent value or an evaluation error is run here, except the cases that
-use ``matches``, which wait for the portable patterns of the type profile.
+that expects a value, an absent value or an evaluation error is run here.
 """
 
 import json
@@ -17,7 +16,6 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel import Checked, Failed, Rejected, check, evaluate
 from processgrid.core.cel.ast import Call, Literal
 from processgrid.core.cel.evaluator import MAX_ELEMENTS, CelValue, MismatchError, convert, equal
-from processgrid.core.cel.functions import PortablePatternsUnavailableError
 from processgrid.core.cel.templates import Form, Whole
 from processgrid.core.cel.types import (
     BOOL,
@@ -54,17 +52,6 @@ def plain(value: object) -> str | None:
 
 
 CASES = Path(__file__).parent / "cases"
-WAITING_FOR_PATTERNS = frozenset(
-    {
-        "expression-function-matches-both-styles",
-        "expression-function-matches-dollar-is-end-of-input",
-        "expression-function-matches-dot-excludes-carriage-return",
-        "expression-function-matches-space-class-includes-vertical-tab",
-        "expression-intent-regex-match",
-    }
-)
-"""The cases that run ``matches``, which needs the portable patterns of the type profile."""
-
 SPEC_INCONSISTENT = {
     "expression-extension-distinct-objects": (
         "the elements of the list literal have no common type (int and double), so the profile "
@@ -144,10 +131,6 @@ def test_a_case_gives_its_value_or_its_error(path: Path) -> None:
     case = load(path)
     expect = case["expect"]
     assert isinstance(expect, dict)
-    if path.stem in WAITING_FOR_PATTERNS:
-        with pytest.raises(PortablePatternsUnavailableError):
-            run(case)
-        return
     result = run(case)
     match expect["outcome"]:
         case "value":

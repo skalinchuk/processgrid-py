@@ -2,7 +2,7 @@
 
 Timestamps and durations, with their syntax and the text they are written as; the text of a
 ``double`` in the number form of ECMAScript; the ASCII case functions; and the portable patterns
-of ``matches``.
+of ``matches``, which are the type profile's.
 """
 
 import datetime
@@ -10,6 +10,9 @@ import math
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+
+from processgrid.core.schema.regex import compile_portable
+from processgrid.core.schema.regex_syntax import NotPortableError
 
 NANOS = 10**9
 """Nanoseconds in a second."""
@@ -167,22 +170,21 @@ def upper_ascii(text: str) -> str:
     return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in text)
 
 
-class PortablePatternsUnavailableError(NotImplementedError):
-    """``matches`` needs the portable patterns of the type profile, which are not available yet.
-
-    This is an error of the engine, not of the expression: it is never reported as a diagnostic.
-    """
-
-
 def pattern_problem(pattern: str) -> str | None:
-    """Return why ``pattern`` is outside the portable subset of patterns, or ``None``."""
-    raise PortablePatternsUnavailableError(
-        f"cannot check the pattern {pattern!r}: portable patterns are not available"
-    )
+    """Return why ``pattern`` is outside the portable subset of patterns, or ``None``.
+
+    The subset and its meaning are the type profile's; the reason names the offset in the pattern.
+    """
+    try:
+        compile_portable(pattern)
+    except NotPortableError as error:
+        return str(error)
+    return None
 
 
 def search(pattern: str, text: str) -> bool:
-    """Whether the portable ``pattern`` matches a substring of ``text``."""
-    raise PortablePatternsUnavailableError(
-        f"cannot match the pattern {pattern!r}: portable patterns are not available"
-    )
+    """Whether the portable ``pattern`` matches a substring of ``text``.
+
+    The checker has accepted ``pattern``; a pattern outside the subset raises ``NotPortableError``.
+    """
+    return compile_portable(pattern).search(text)

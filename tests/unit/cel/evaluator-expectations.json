@@ -442,8 +442,12 @@
     "value": false
   },
   {
-    "expression": "1 in [1.0]",
+    "expression": "2.0 in [1.0, 2.0]",
     "value": true
+  },
+  {
+    "expression": "3.0 in [1.0, 2.0]",
+    "value": false
   },
   {
     "expression": "input.status in ['open', 'closed']",

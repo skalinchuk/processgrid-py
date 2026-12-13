@@ -7,10 +7,12 @@ reads no files: what it needs is loaded here and handed to it as a value.
 """
 
 import hashlib
+from functools import cache
 from importlib import resources
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.documents import Parsed, read_json
+from processgrid.core.schema.validation import SchemaSet
 
 MANIFEST = "MANIFEST.json"
 
@@ -67,3 +69,13 @@ def schemas() -> dict[str, JsonValue]:
     if not isinstance(index, dict):
         raise TypeError("schemas/index.json is not an object")
     return {name: read(str(path)) for name, path in index.items()}
+
+
+@cache
+def schema_set() -> SchemaSet:
+    """Return the vendored schemas of the specification as a ``SchemaSet``, loaded once.
+
+    Every vendored file is handed to it, so that a reference among the schemas of the
+    specification, the profile's meta-schema included, resolves without a fetch.
+    """
+    return SchemaSet({path: read(path) for path in files()})

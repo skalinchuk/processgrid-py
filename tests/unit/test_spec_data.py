@@ -64,3 +64,10 @@ def test_a_malformed_index_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_spec, "read_bytes", malformed)
     with pytest.raises(TypeError, match="index"):
         _spec.schemas()
+
+
+def test_the_schemas_load_as_a_schema_set_once() -> None:
+    schemas = _spec.schema_set()
+    assert schemas is _spec.schema_set()
+    assert schemas.kinds["Process"] == "schemas/process.schema.json"
+    assert len(schemas.schemas) == len([p for p in _spec.files() if p.endswith(".schema.json")])

@@ -8,11 +8,17 @@ the specification fixes where the library's own differ:
   without a fractional part is an integer however it is written, and ``multipleOf`` is decided in
   exact arithmetic;
 - ``pattern`` has the meaning the type profile gives it (``processgrid.core.schema.regex``);
+- ``format`` is asserted: a string that does not have a recognised format is invalid
+  (``processgrid.core.schema.assignability.formats``);
 - nothing is fetched: a reference resolves among the schemas of the set, by their ``$id``.
 
 The failures are reduced to one diagnostic per mistake (``processgrid.core.schema.reduction``).
 A manifest is validated against the schema its ``kind`` selects, and a document that names no kind
 of manifest against the envelope, which reports what is wrong with it.
+
+A manifest that is valid under its schema is then checked at every type position, the members
+whose schema refers to ``type-reference.schema.json``, by the rules of the type profile that its
+meta-schema cannot express (``processgrid.core.schema.profile``).
 """
 
 import re
@@ -30,9 +36,12 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics import Diagnostic
+from processgrid.core.diagnostics import Diagnostic, child
+from processgrid.core.schema.assignability.formats import FORMATS
+from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.reduction import FALSE_KEYWORD, DiagnosticTable, Reducer, data
 from processgrid.core.schema.regex import PortablePattern, compile_portable
+from processgrid.core.schema.types import Type
 
 TABLE = "schemas/common/schema-diagnostics.json"
 """The path of the table of the codes of schema violations."""
@@ -42,6 +51,9 @@ INDEX = "schemas/index.json"
 
 ENVELOPE = "schemas/common/envelope.schema.json"
 """The path of the schema of the envelope every manifest has."""
+
+TYPE_REFERENCE = "schemas/common/type-reference.schema.json"
+"""The path of the schema every type position of a manifest refers to."""
 
 SCHEMA_SUFFIX = ".schema.json"
 
@@ -120,6 +132,15 @@ def _pattern(
         yield ValidationError(f"'{instance}' does not match '{pattern}'")
 
 
+def _format(
+    _validator: object, name: object, instance: object, _schema: object
+) -> Iterator[ValidationError]:
+    # A format that is not recognised is the meta-schema's to reject; here it asserts nothing.
+    asserted = FORMATS.get(name) if isinstance(name, str) else None
+    if isinstance(instance, str) and asserted is not None and not asserted(instance):
+        yield ValidationError(f"'{instance}' is not a {name}")
+
+
 def _false(
     _validator: object, _value: object, _instance: object, _schema: object
 ) -> Iterator[ValidationError]:
@@ -132,11 +153,12 @@ _Validator = create(
         **Draft202012Validator.VALIDATORS,
         "multipleOf": _multiple_of,
         "pattern": _pattern,
+        "format": _format,
         FALSE_KEYWORD: _false,
     },
     type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _integer_type),
 )
-"""JSON Schema 2020-12 with exact numbers and portable patterns.
+"""JSON Schema 2020-12 with exact numbers, portable patterns and asserted formats.
 
 It is registered for no dialect: the prepared schemas have no ``$schema``, so that the validator
 keeps this class wherever a reference leads, and no other user of the library is affected.
@@ -184,7 +206,7 @@ class SchemaSet:
 
     def __init__(self, files: Mapping[str, JsonValue]) -> None:
         """Prepare every schema of ``files`` and read the table, the index and the kinds."""
-        for required in (TABLE, INDEX, ENVELOPE):
+        for required in (TABLE, INDEX, ENVELOPE, TYPE_REFERENCE):
             if required not in files:
                 raise ValueError(f"the schemas lack {required}")
         self.table = DiagnosticTable.of(files[TABLE])
@@ -200,10 +222,12 @@ class SchemaSet:
             self.schemas[path] = prepared
             resources.append((identifier, DRAFT202012.create_resource(prepared)))
         self.registry = Registry[Schema]().with_resources(resources).crawl()
-        # The base URI of every schema object, so that a reference in it can be followed.
+        # The base URI of every schema object and its pointer there, so that a reference in it can
+        # be followed and the object itself named by a URI.
         self._bases: dict[int, str] = {}
+        self._pointers: dict[int, str] = {}
         for schema in self.schemas.values():
-            _record_bases(schema, str(schema["$id"]), self._bases)
+            _record_bases(schema, str(schema["$id"]), self._bases, self._pointers)
         self.kinds = self._kinds(files[INDEX])
 
     def _kinds(self, index: JsonValue) -> dict[str, str]:
@@ -255,16 +279,71 @@ class SchemaSet:
             return (reducer.diagnostic(self.table.fallback, "", TOO_DEEP),)
         return reducer.reduce(errors)
 
+    def _uri(self, schema: JsonObject) -> str:
+        """Return the URI that names the schema object ``schema`` of the set."""
+        return f"{self._bases[id(schema)]}#{self._pointers[id(schema)]}"
 
-def _record_bases(node: JsonValue, base: str, bases: dict[int, str]) -> None:
-    """Record the base URI of every schema object below ``node``, which is under ``base``."""
+    def type_positions(self, instance: JsonValue, path: str) -> tuple[str, ...]:
+        """Return the pointer of every type position of ``instance``, in the order of the document.
+
+        A type position is a value whose schema, by the schema at ``path``, refers to
+        ``type-reference.schema.json``. The instance must be valid under that schema; a branch of
+        a union counts where the value is valid under it.
+        """
+        found: list[str] = []
+        self._positions(self.schemas[path], instance, "", found)
+        return tuple(found)
+
+    def _positions(self, schema: JsonValue, value: JsonValue, at: str, found: list[str]) -> None:
+        if not isinstance(schema, dict):
+            return
+        reference = schema.get("$ref")
+        if isinstance(reference, str):
+            resolved = self.registry.resolver(self._bases[id(schema)]).lookup(reference)
+            target = data(resolved.contents)
+            if target is self.schemas[TYPE_REFERENCE]:
+                found.append(at)
+                return
+            self._positions(target, value, at, found)
+        branches = schema.get("anyOf")
+        for branch in branches if isinstance(branches, list) else []:
+            if isinstance(branch, dict) and self._valid(value, branch):
+                self._positions(branch, value, at, found)
+        if isinstance(value, dict):
+            properties = schema.get("properties")
+            declared = properties if isinstance(properties, dict) else {}
+            others = schema.get("additionalProperties")
+            for name, member in value.items():
+                below = declared.get(name, others)
+                self._positions(below, member, child(at, name), found)
+        items = schema.get("items")
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                self._positions(items, item, child(at, index), found)
+
+    def _valid(self, value: JsonValue, schema: JsonObject) -> bool:
+        """Whether ``value`` is valid under ``schema``, an object of the set."""
+        validator = _Validator({"$ref": self._uri(schema)}, registry=self.registry)
+        # The stub leaves the instance's type partly unknown and types it as JSON with float
+        # numbers; the validator takes any JSON data, a Decimal included (see ``validate``).
+        valid: bool = validator.is_valid(  # pyright: ignore[reportUnknownMemberType]
+            value  # pyright: ignore[reportArgumentType]
+        )
+        return valid
+
+
+def _record_bases(
+    node: JsonValue, base: str, bases: dict[int, str], pointers: dict[int, str], at: str = ""
+) -> None:
+    """Record the base URI of every schema object below ``node``, which is at ``at`` in ``base``."""
     if isinstance(node, dict):
         bases[id(node)] = base
-        for value in node.values():
-            _record_bases(value, base, bases)
+        pointers[id(node)] = at
+        for name, value in node.items():
+            _record_bases(value, base, bases, pointers, child(at, name))
     elif isinstance(node, list):
-        for value in node:
-            _record_bases(value, base, bases)
+        for index, value in enumerate(node):
+            _record_bases(value, base, bases, pointers, child(at, index))
 
 
 def validate_manifest(
@@ -276,3 +355,18 @@ def validate_manifest(
     diagnostics.
     """
     return schemas.validate(manifest, schemas.schema_of(manifest), source=source)
+
+
+def check_types(
+    manifest: JsonValue, *, schemas: SchemaSet, source: str | None = None
+) -> tuple[Diagnostic, ...]:
+    """Return the violations of the type profile at every type position of ``manifest``.
+
+    ``manifest`` must be valid under its schema (``validate_manifest`` reports nothing). The value
+    of each type position is the root of its schema; a diagnostic is at its pointer in the manifest.
+    """
+    return tuple(
+        diagnostic
+        for at in schemas.type_positions(manifest, schemas.schema_of(manifest))
+        for diagnostic in check_profile(Type(Type(manifest, at).schema), at=at, source=source)
+    )

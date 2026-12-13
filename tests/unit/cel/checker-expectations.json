@@ -2426,6 +2426,19 @@
   },
   {
     "expression": "1 in [1.0]",
+    "diagnostics": [
+      {
+        "code": "PGX214",
+        "span": {
+          "start": 2,
+          "end": 4
+        },
+        "message": "'in' cannot test an int in a list(double); the right operand is a list of values like the left one, or a map with string keys."
+      }
+    ]
+  },
+  {
+    "expression": "1.0 in [1.0]",
     "schema": {
       "type": "boolean"
     }

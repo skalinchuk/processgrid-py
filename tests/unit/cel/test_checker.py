@@ -26,7 +26,6 @@ from processgrid.core.cel.checker import (
     distance,
     plain_path,
 )
-from processgrid.core.cel.functions import PortablePatternsUnavailableError
 from processgrid.core.cel.parser import parse
 from processgrid.core.cel.templates import Form
 from processgrid.core.cel.types import BOOL, STRING
@@ -39,19 +38,6 @@ PARSER_CODES = frozenset(
     {f"PGX00{n}" for n in range(1, 10)}
     | {"PGX101", "PGX102", "PGX103", "PGX106", "PGX107", "PGX109", "PGX110", "PGX116", "PGX118"}
 )
-WAITING_FOR_PATTERNS = frozenset(
-    {
-        "expression-type-pattern-backreference",
-        "expression-type-pattern-inline-flag",
-        "expression-function-matches-both-styles",
-        "expression-function-matches-dollar-is-end-of-input",
-        "expression-function-matches-dot-excludes-carriage-return",
-        "expression-function-matches-space-class-includes-vertical-tab",
-        "expression-intent-regex-match",
-    }
-)
-"""The cases that use ``matches``, which needs the portable patterns of the type profile."""
-
 SPEC_INCONSISTENT = frozenset({"expression-extension-distinct-objects"})
 """Cases whose expectation contradicts the profile's text (reported to the specification).
 
@@ -125,10 +111,6 @@ def test_a_case_with_a_static_error_gets_its_code(path: Path) -> None:
     case = load(path)
     expect = case["expect"]
     assert isinstance(expect, dict)
-    if path.stem in WAITING_FOR_PATTERNS:
-        with pytest.raises(PortablePatternsUnavailableError):
-            case_check(case)
-        return
     result = case_check(case)
     assert isinstance(result, Rejected)
     assert expect["code"] in [diagnostic.code for diagnostic in result.diagnostics]
@@ -137,10 +119,6 @@ def test_a_case_with_a_static_error_gets_its_code(path: Path) -> None:
 @pytest.mark.parametrize("path", cases({"value", "absent"}), ids=lambda path: path.stem)
 def test_a_case_with_a_value_passes_the_checker(path: Path) -> None:
     case = load(path)
-    if path.stem in WAITING_FOR_PATTERNS:
-        with pytest.raises(PortablePatternsUnavailableError):
-            case_check(case)
-        return
     result = case_check(case)
     if path.stem in SPEC_INCONSISTENT:
         assert isinstance(result, Rejected)
@@ -158,7 +136,7 @@ def test_the_schema_of_each_case_with_a_value() -> None:
     equal: list[str] = []
     different: list[str] = []
     for path in cases({"value", "absent"}):
-        if path.stem in WAITING_FOR_PATTERNS | SPEC_INCONSISTENT:
+        if path.stem in SPEC_INCONSISTENT:
             continue
         case = load(path)
         result = case_check(case)
@@ -169,7 +147,7 @@ def test_the_schema_of_each_case_with_a_value() -> None:
         (equal if schema == expect["type"] else different).append(path.stem)
         print(f"{path.stem}: {schema!r} expected {expect['type']!r}")
     print(f"{len(equal)} equal as JSON data, {len(different)} different: {different}")
-    assert (len(equal), different) == (196, [])
+    assert (len(equal), different) == (201, [])
 
 
 # --- Variables of the tests ----------------------------------------------------------------------

@@ -52,3 +52,7 @@ An entry is never removed or changed to make the engine pass.
 ## The expression corpus
 
 [`cel/`](cel) holds expressions with the typed values they read, each with the outcome that the expression profile of the specification gives: a value with its schema, the code of a static error or the code of an evaluation error. Its format, its provenance and the triage of a disagreement are in [its README](cel/README.md).
+
+## Running the three corpora against the engine
+
+[`test_corpora.py`](test_corpora.py) runs every entry of the assignability, schema diagnostics and expression corpora through the engine, read by the engine's own reader so that numbers keep their exact value: a pair is decided by assignability and a counterexample is validated against both sides; a manifest is validated against the schema of its kind and, when that finds nothing, checked at its type positions, and the diagnostics must be the entry's by code and pointer; an expression is checked and evaluated, and a value's type is compared with the entry's by assignability in both directions. An entry whose disagreement is a corpus error or a specification defect is listed there by id, with the text that decides it, as a strict expected failure; there is none.

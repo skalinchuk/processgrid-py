@@ -1,4 +1,4 @@
-"""Timestamps, durations, the text of a double and the ASCII case functions of the CEL profile."""
+"""Timestamps, durations, the text of a double, the ASCII case functions and the patterns of CEL."""
 
 import math
 
@@ -10,7 +10,6 @@ from processgrid.core.cel.functions import (
     MIN_TIMESTAMP,
     NANOS,
     Duration,
-    PortablePatternsUnavailableError,
     Timestamp,
     duration_in_range,
     format_double,
@@ -24,6 +23,7 @@ from processgrid.core.cel.functions import (
     timestamp_in_range,
     upper_ascii,
 )
+from processgrid.core.schema.regex_syntax import NotPortableError
 
 DAY = 86_400 * NANOS
 
@@ -202,8 +202,31 @@ def test_the_ascii_case_functions() -> None:
     assert upper_ascii("AZaz@[`{àé") == "AZAZ@[`{àé"
 
 
-def test_patterns_wait_for_the_portable_subset() -> None:
-    with pytest.raises(PortablePatternsUnavailableError, match="portable patterns"):
-        pattern_problem("a+")
-    with pytest.raises(PortablePatternsUnavailableError, match="portable patterns"):
-        search("a+", "aaa")
+def test_a_portable_pattern_has_no_problem() -> None:
+    assert pattern_problem("^[A-Z]{2}-[0-9]+$") is None
+    assert pattern_problem("") is None
+
+
+@pytest.mark.parametrize(
+    ("pattern", "offset"),
+    [(r"(a)\1", 3), ("(?i)a", 0), ("a(?=b)", 1), ("[", 0)],
+)
+def test_a_pattern_outside_the_subset_is_named_with_its_offset(pattern: str, offset: int) -> None:
+    problem = pattern_problem(pattern)
+    assert problem is not None
+    assert problem.endswith(f"(at offset {offset})")
+
+
+def test_a_search_is_unanchored_with_the_profile_meaning() -> None:
+    assert search("b", "abc")
+    assert not search("^b", "abc")
+    assert search("c$", "abc")
+    assert not search("a$", "a\n")  # "$" is the end of the input, not of a line
+    assert not search("a.b", "a\rb")  # "." excludes the line terminators
+    assert search(r"\s", "\v")
+    assert not search(r"\d", "\u0663")  # "\d" is ASCII
+
+
+def test_a_search_with_a_pattern_outside_the_subset_raises() -> None:
+    with pytest.raises(NotPortableError):
+        search(r"(a)\1", "aa")

@@ -1622,9 +1622,12 @@ def _mixed(first: PType, second: PType) -> bool:
 
 
 def _fits(element: PType, container: PType) -> bool:
-    """Whether ``element in container`` has an overload."""
+    """Whether ``element in container`` has an overload: ``A in list(A)`` or ``string in map(A)``.
+
+    Unlike ``==``, membership makes no exception for an ``int`` and a ``double``.
+    """
     if isinstance(container, ListOf):
-        return common(element, container.element) is not None or _mixed(element, container.element)
+        return common(element, container.element) is not None
     if isinstance(container, MapOf):
         return is_string(element)
     return isinstance(container, EmptyList)
