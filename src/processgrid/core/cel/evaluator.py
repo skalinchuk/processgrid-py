@@ -233,12 +233,13 @@ def convert(value: JsonValue, found: PType) -> CelValue:  # noqa: PLR0911, PLR09
 def _integer(value: JsonValue) -> int:
     if isinstance(value, bool) or not isinstance(value, int | Decimal):
         raise MismatchError
+    # The range is checked on the number as it is written: int() of a decimal with a large
+    # exponent, such as 1e50000000, would write out every digit of it first.
+    if not MIN_INT <= value <= MAX_INT:
+        raise MismatchError
     if isinstance(value, Decimal) and value != value.to_integral_value():
         raise MismatchError
-    number = int(value)
-    if not MIN_INT <= number <= MAX_INT:
-        raise MismatchError
-    return number
+    return int(value)
 
 
 def _double(value: JsonValue) -> float:
@@ -655,7 +656,10 @@ def _to_int(value: CelValue, span: Span) -> int:
         if math.isfinite(value) and value != -(2.0**63):
             number = int(value)
     elif isinstance(value, str) and _INT_TEXT.fullmatch(value):
-        number = int(value)
+        # Read as a decimal, which is exact for any count of digits, and converted once it is
+        # known to be in range: int() refuses a string of more than 4300 digits.
+        written = Decimal(value)
+        number = int(written) if MIN_INT <= written <= MAX_INT else None
     if number is None or not MIN_INT <= number <= MAX_INT:
         raise _fail(
             "PGX305",

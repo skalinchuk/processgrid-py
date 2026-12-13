@@ -5,6 +5,7 @@ that expects a value, an absent value or an evaluation error is run here.
 """
 
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import replace
 from decimal import Decimal
@@ -557,3 +558,65 @@ def test_a_member_reading_an_optional_field_of_a_union_is_absent() -> None:
     assert evaluate(checked, {"r": value}) is ABSENT
     value["pay"] = {"kind": "a", "x": "x", "opt": "o"}
     assert evaluate(checked, {"r": value}) == "o"
+
+
+# --- Numbers of any magnitude are refused or converted promptly -------------------------------
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["1E+50000000", "-1E+50000000", "1.5E+50000000", "9223372036854775808", "-9223372036854775809"],
+)
+def test_an_integer_out_of_range_is_refused_before_it_is_converted(written: str) -> None:
+    started = time.perf_counter()
+    with pytest.raises(MismatchError):
+        convert(Decimal(written), INT)
+    assert (
+        failure("input.count", with_variable("input", with_input("count", Decimal(written))))[
+            "code"
+        ]
+        == "PGX306"
+    )
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [
+        ("9223372036854775807", 2**63 - 1),
+        ("-9223372036854775808", -(2**63)),
+        ("9.223372036854775807E+18", 2**63 - 1),
+        ("1E+18", 10**18),
+        ("1E-0", 1),
+    ],
+)
+def test_an_integer_at_the_edges_of_the_range_is_converted(written: str, value: int) -> None:
+    assert convert(Decimal(written), INT) == value
+
+
+def test_a_fraction_beyond_the_range_is_refused() -> None:
+    with pytest.raises(MismatchError):
+        convert(Decimal("9223372036854775807.5"), INT)
+    with pytest.raises(MismatchError):
+        convert(Decimal("0.5"), INT)
+
+
+@pytest.mark.parametrize("digits", ["9" * 5000, "-" + "9" * 400_000, "1" + "0" * 19])
+def test_a_string_of_many_digits_is_out_of_range_for_int(digits: str) -> None:
+    values = with_variable("input", with_input("id", digits))
+    started = time.perf_counter()
+    assert failure("int(input.id)", values)["code"] == "PGX305"
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("digits", "value"),
+    [
+        ("-" + "0" * 5000 + "1", -1),
+        ("0" * 5000, 0),
+        ("9223372036854775807", 2**63 - 1),
+        ("-9223372036854775808", -(2**63)),
+    ],
+)
+def test_a_string_of_many_digits_in_range_is_an_int(digits: str, value: int) -> None:
+    assert evaluated("int(input.id)", with_variable("input", with_input("id", digits))) == value

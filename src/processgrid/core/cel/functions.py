@@ -102,9 +102,15 @@ def parse_duration(text: str) -> Duration | None:
     """
     if _DURATION.fullmatch(text) is None:
         return None
-    total = sum(
-        int(Decimal(number) * _UNITS[unit]) for number, unit in _DURATION_PART.findall(text)
-    )
+    total = 0
+    for written, unit in _DURATION_PART.findall(text):
+        number = Decimal(written)
+        # A number that is still beyond the longest duration in nanoseconds once its fraction of
+        # a nanosecond is truncated is out of range in every unit; it is refused before it is
+        # multiplied, which could overflow the decimal context.
+        if number >= MAX_DURATION + 1:  # pragma: no mutate - '>' gives None at the bound too
+            return None
+        total += int(number * _UNITS[unit])
     return duration_in_range(-total if text.startswith("-") else total)
 
 
