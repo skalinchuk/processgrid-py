@@ -1,0 +1,1260 @@
+[
+  {
+    "expression": "input.id",
+    "value": "A-1"
+  },
+  {
+    "expression": "input.price",
+    "value": {
+      "decimal": "2.5"
+    }
+  },
+  {
+    "expression": "input.count",
+    "value": 3
+  },
+  {
+    "expression": "input.vip",
+    "value": true
+  },
+  {
+    "expression": "input.tags",
+    "value": [
+      "b",
+      "a",
+      "b"
+    ]
+  },
+  {
+    "expression": "input.rates",
+    "value": {
+      "eur": {
+        "decimal": "1.5"
+      },
+      "usd": {
+        "decimal": "1.0"
+      }
+    }
+  },
+  {
+    "expression": "input.closedAt",
+    "value": null
+  },
+  {
+    "expression": "input.payment",
+    "value": {
+      "method": "bank",
+      "iban": "DE1",
+      "holder": "H"
+    }
+  },
+  {
+    "expression": "input.maybe",
+    "value": null
+  },
+  {
+    "expression": "input.empty",
+    "value": []
+  },
+  {
+    "expression": "input.list",
+    "value": [
+      1,
+      2
+    ]
+  },
+  {
+    "expression": "input.level",
+    "value": 4
+  },
+  {
+    "expression": "steps.checkStock.output.available",
+    "value": true
+  },
+  {
+    "expression": "input.items[1].sku",
+    "value": "y"
+  },
+  {
+    "expression": "input.items[2]",
+    "diagnostics": [
+      {
+        "code": "PGX303",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "The index 2 is outside the list of 2 elements.",
+        "expected": 2,
+        "actual": 2
+      }
+    ]
+  },
+  {
+    "expression": "input.items[-1]",
+    "diagnostics": [
+      {
+        "code": "PGX303",
+        "span": {
+          "start": 12,
+          "end": 14
+        },
+        "message": "The index -1 is outside the list of 2 elements.",
+        "expected": 2,
+        "actual": -1
+      }
+    ]
+  },
+  {
+    "expression": "input.rates['eur']",
+    "value": {
+      "decimal": "1.5"
+    }
+  },
+  {
+    "expression": "input.rates['gbp']",
+    "diagnostics": [
+      {
+        "code": "PGX304",
+        "span": {
+          "start": 12,
+          "end": 17
+        },
+        "message": "The key 'gbp' is not in the map.",
+        "actual": "gbp"
+      }
+    ]
+  },
+  {
+    "expression": "input.rates.gbp",
+    "diagnostics": [
+      {
+        "code": "PGX304",
+        "span": {
+          "start": 12,
+          "end": 15
+        },
+        "message": "The key 'gbp' is not in the map.",
+        "actual": "gbp"
+      }
+    ]
+  },
+  {
+    "expression": "has(input.coupon) ? input.coupon.code : 'none'",
+    "value": "C"
+  },
+  {
+    "expression": "has(input.coupon) && has(input.coupon.expires) ? input.coupon.expires : 'none'",
+    "value": "none"
+  },
+  {
+    "expression": "has(input.rates.gbp)",
+    "value": false
+  },
+  {
+    "expression": "has(input.rates.eur)",
+    "value": true
+  },
+  {
+    "expression": "!input.vip",
+    "value": false
+  },
+  {
+    "expression": "-input.count",
+    "value": -3
+  },
+  {
+    "expression": "-input.price",
+    "value": {
+      "decimal": "-2.5"
+    }
+  },
+  {
+    "expression": "-9223372036854775808",
+    "value": -9223372036854775808
+  },
+  {
+    "expression": "-(-9223372036854775807 - 1)",
+    "diagnostics": [
+      {
+        "code": "PGX302",
+        "span": {
+          "start": 0,
+          "end": 26
+        },
+        "message": "The result is outside the range of int."
+      }
+    ]
+  },
+  {
+    "expression": "9223372036854775807 + 1",
+    "diagnostics": [
+      {
+        "code": "PGX302",
+        "span": {
+          "start": 0,
+          "end": 23
+        },
+        "message": "The result is outside the range of int."
+      }
+    ]
+  },
+  {
+    "expression": "-9223372036854775807 - 2",
+    "diagnostics": [
+      {
+        "code": "PGX302",
+        "span": {
+          "start": 0,
+          "end": 24
+        },
+        "message": "The result is outside the range of int."
+      }
+    ]
+  },
+  {
+    "expression": "4611686018427387904 * 2",
+    "diagnostics": [
+      {
+        "code": "PGX302",
+        "span": {
+          "start": 0,
+          "end": 23
+        },
+        "message": "The result is outside the range of int."
+      }
+    ]
+  },
+  {
+    "expression": "7 / 2",
+    "value": 3
+  },
+  {
+    "expression": "-7 / 2",
+    "value": -3
+  },
+  {
+    "expression": "7 % 3",
+    "value": 1
+  },
+  {
+    "expression": "-7 % 3",
+    "value": -1
+  },
+  {
+    "expression": "7 % -3",
+    "value": 1
+  },
+  {
+    "expression": "1 / 0",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 0,
+          "end": 5
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "1 % 0",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 0,
+          "end": 5
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "(-9223372036854775807 - 1) / -1",
+    "diagnostics": [
+      {
+        "code": "PGX302",
+        "span": {
+          "start": 1,
+          "end": 31
+        },
+        "message": "The result is outside the range of int."
+      }
+    ]
+  },
+  {
+    "expression": "(-9223372036854775807 - 1) % -1",
+    "diagnostics": [
+      {
+        "code": "PGX302",
+        "span": {
+          "start": 1,
+          "end": 31
+        },
+        "message": "The remainder overflows the range of int."
+      }
+    ]
+  },
+  {
+    "expression": "7.0 / 2.0",
+    "value": {
+      "decimal": "3.5"
+    }
+  },
+  {
+    "expression": "1.0 / 0.0",
+    "diagnostics": [
+      {
+        "code": "PGX307",
+        "span": {
+          "start": 0,
+          "end": 9
+        },
+        "message": "The value Infinity cannot be represented in JSON."
+      }
+    ]
+  },
+  {
+    "expression": "-1.0 / 0.0",
+    "diagnostics": [
+      {
+        "code": "PGX307",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "The value -Infinity cannot be represented in JSON."
+      }
+    ]
+  },
+  {
+    "expression": "0.0 / 0.0",
+    "diagnostics": [
+      {
+        "code": "PGX307",
+        "span": {
+          "start": 0,
+          "end": 9
+        },
+        "message": "The value NaN cannot be represented in JSON."
+      }
+    ]
+  },
+  {
+    "expression": "1.0 / -0.0",
+    "diagnostics": [
+      {
+        "code": "PGX307",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "The value -Infinity cannot be represented in JSON."
+      }
+    ]
+  },
+  {
+    "expression": "input.price * 2.0",
+    "value": {
+      "decimal": "5.0"
+    }
+  },
+  {
+    "expression": "input.price - 0.5",
+    "value": {
+      "decimal": "2.0"
+    }
+  },
+  {
+    "expression": "input.price + 0.25",
+    "value": {
+      "decimal": "2.75"
+    }
+  },
+  {
+    "expression": "1.0 / 0.0 > 1.0",
+    "value": true
+  },
+  {
+    "expression": "'a' + 'b'",
+    "value": "ab"
+  },
+  {
+    "expression": "[1] + [2, 3]",
+    "value": [
+      1,
+      2,
+      3
+    ]
+  },
+  {
+    "expression": "1 == 1.0",
+    "value": true
+  },
+  {
+    "expression": "1 != 1.0",
+    "value": false
+  },
+  {
+    "expression": "[1, 2] == [1]",
+    "value": false
+  },
+  {
+    "expression": "'a' == 'a'",
+    "value": true
+  },
+  {
+    "expression": "true == true",
+    "value": true
+  },
+  {
+    "expression": "null == null",
+    "value": true
+  },
+  {
+    "expression": "input.closedAt == null",
+    "value": true
+  },
+  {
+    "expression": "input.closedAt != null ? input.closedAt : 'open'",
+    "value": "open"
+  },
+  {
+    "expression": "input.level != null ? input.level + 1 : 0",
+    "value": 5
+  },
+  {
+    "expression": "'b' in input.tags",
+    "value": true
+  },
+  {
+    "expression": "'z' in input.tags",
+    "value": false
+  },
+  {
+    "expression": "'eur' in input.rates",
+    "value": true
+  },
+  {
+    "expression": "'gbp' in input.rates",
+    "value": false
+  },
+  {
+    "expression": "1 in [1.0]",
+    "value": true
+  },
+  {
+    "expression": "input.status in ['open', 'closed']",
+    "value": true
+  },
+  {
+    "expression": "1 < 2",
+    "value": true
+  },
+  {
+    "expression": "2 <= 2",
+    "value": true
+  },
+  {
+    "expression": "3 > 2.5",
+    "value": true
+  },
+  {
+    "expression": "2 >= 3",
+    "value": false
+  },
+  {
+    "expression": "'a' < 'b'",
+    "value": true
+  },
+  {
+    "expression": "'b' <= 'a'",
+    "value": false
+  },
+  {
+    "expression": "'é' > 'z'",
+    "value": true
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') < timestamp('2024-01-01T00:00:01Z')",
+    "value": true
+  },
+  {
+    "expression": "duration('1h') > duration('59m')",
+    "value": true
+  },
+  {
+    "expression": "duration('1h') <= duration('60m')",
+    "value": true
+  },
+  {
+    "expression": "duration('1h') >= duration('2h')",
+    "value": false
+  },
+  {
+    "expression": "true || 1 / 0 == 1",
+    "value": true
+  },
+  {
+    "expression": "1 / 0 == 1 || true",
+    "value": true
+  },
+  {
+    "expression": "false && 1 / 0 == 1",
+    "value": false
+  },
+  {
+    "expression": "1 / 0 == 1 && false",
+    "value": false
+  },
+  {
+    "expression": "1 / 0 == 1 || false",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 0,
+          "end": 5
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "false || 1 / 0 == 1",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 9,
+          "end": 14
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "true && 1 / 0 == 1",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 8,
+          "end": 13
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "1 % 0 == 1 && 1 / 0 == 1",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 0,
+          "end": 5
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "input.vip ? 'yes' : 1 / 0 == 1 ? 'a' : 'b'",
+    "value": "yes"
+  },
+  {
+    "expression": "input.vip && input.count > 2",
+    "value": true
+  },
+  {
+    "expression": "input.vip || input.count > 2",
+    "value": true
+  },
+  {
+    "expression": "input.tags.all(t, t != 'c')",
+    "value": true
+  },
+  {
+    "expression": "input.tags.all(t, t == 'b')",
+    "value": false
+  },
+  {
+    "expression": "input.tags.exists(t, t == 'a')",
+    "value": true
+  },
+  {
+    "expression": "input.tags.exists(t, t == 'c')",
+    "value": false
+  },
+  {
+    "expression": "input.items.exists(i, 1 / (i.qty - 1) == 1)",
+    "value": true
+  },
+  {
+    "expression": "input.items.exists(i, 1 / (i.qty - 2) == 1)",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 22,
+          "end": 36
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "input.items.all(i, 1 / (i.qty - 1) == 1)",
+    "diagnostics": [
+      {
+        "code": "PGX301",
+        "span": {
+          "start": 19,
+          "end": 33
+        },
+        "message": "Integer division or remainder by zero."
+      }
+    ]
+  },
+  {
+    "expression": "input.items.all(i, 1 / (i.qty - 2) == 1)",
+    "value": false
+  },
+  {
+    "expression": "input.items.all(i, 1 / (i.qty - 2) == 0)",
+    "value": false
+  },
+  {
+    "expression": "input.items.map(i, i.qty * 10)",
+    "value": [
+      20,
+      10
+    ]
+  },
+  {
+    "expression": "input.items.filter(i, i.qty > 1)",
+    "value": [
+      {
+        "sku": "x",
+        "qty": 2
+      }
+    ]
+  },
+  {
+    "expression": "input.rates.map(k, k)",
+    "value": [
+      "eur",
+      "usd"
+    ]
+  },
+  {
+    "expression": "input.rates.filter(k, k != 'eur')",
+    "value": [
+      "usd"
+    ]
+  },
+  {
+    "expression": "input.rates.all(k, input.rates[k] > 0.5)",
+    "value": true
+  },
+  {
+    "expression": "[].all(x, x)",
+    "value": true
+  },
+  {
+    "expression": "[].exists(x, x)",
+    "value": false
+  },
+  {
+    "expression": "input.tags.map(t, t + '!')",
+    "value": [
+      "b!",
+      "a!",
+      "b!"
+    ]
+  },
+  {
+    "expression": "size(input.id)",
+    "value": 3
+  },
+  {
+    "expression": "size('héllo')",
+    "value": 5
+  },
+  {
+    "expression": "size(input.tags)",
+    "value": 3
+  },
+  {
+    "expression": "size(input.rates)",
+    "value": 2
+  },
+  {
+    "expression": "input.tags.size()",
+    "value": 3
+  },
+  {
+    "expression": "'Héllo'.size()",
+    "value": 5
+  },
+  {
+    "expression": "input.id.contains('-')",
+    "value": true
+  },
+  {
+    "expression": "input.id.startsWith('A')",
+    "value": true
+  },
+  {
+    "expression": "input.id.endsWith('1')",
+    "value": true
+  },
+  {
+    "expression": "input.id.endsWith('A')",
+    "value": false
+  },
+  {
+    "expression": "'ÀbC-Z'.lowerAscii()",
+    "value": "Àbc-z"
+  },
+  {
+    "expression": "'àbc-z'.upperAscii()",
+    "value": "àBC-Z"
+  },
+  {
+    "expression": "input.tags.slice(1, 3)",
+    "value": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "expression": "input.tags.slice(0, 0)",
+    "value": []
+  },
+  {
+    "expression": "input.tags.slice(-1, 2)",
+    "diagnostics": [
+      {
+        "code": "PGX303",
+        "span": {
+          "start": 0,
+          "end": 23
+        },
+        "message": "slice(-1, 2) has a negative index.",
+        "expected": 3,
+        "actual": [
+          -1,
+          2
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.slice(2, 1)",
+    "diagnostics": [
+      {
+        "code": "PGX310",
+        "span": {
+          "start": 0,
+          "end": 22
+        },
+        "message": "slice(2, 1) starts after it ends.",
+        "actual": [
+          2,
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.slice(1, 4)",
+    "diagnostics": [
+      {
+        "code": "PGX303",
+        "span": {
+          "start": 0,
+          "end": 22
+        },
+        "message": "slice(1, 4) ends after the list of 3 elements.",
+        "expected": 3,
+        "actual": [
+          1,
+          4
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.slice(3, 3)",
+    "value": []
+  },
+  {
+    "expression": "input.tags.distinct()",
+    "value": [
+      "b",
+      "a"
+    ]
+  },
+  {
+    "expression": "int('42')",
+    "value": 42
+  },
+  {
+    "expression": "int('-42')",
+    "value": -42
+  },
+  {
+    "expression": "int(' 42')",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "' 42' cannot be converted to an int.",
+        "actual": "' 42'"
+      }
+    ]
+  },
+  {
+    "expression": "int('4.2')",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "'4.2' cannot be converted to an int.",
+        "actual": "'4.2'"
+      }
+    ]
+  },
+  {
+    "expression": "int('9223372036854775808')",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 26
+        },
+        "message": "'9223372036854775808' cannot be converted to an int.",
+        "actual": "'9223372036854775808'"
+      }
+    ]
+  },
+  {
+    "expression": "int(4.9)",
+    "value": 4
+  },
+  {
+    "expression": "int(-4.9)",
+    "value": -4
+  },
+  {
+    "expression": "int(9.3e18)",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "9300000000000000000 cannot be converted to an int.",
+        "actual": "9300000000000000000"
+      }
+    ]
+  },
+  {
+    "expression": "int(1.0 / 0.0)",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "Infinity cannot be converted to an int.",
+        "actual": "Infinity"
+      }
+    ]
+  },
+  {
+    "expression": "int(42)",
+    "value": 42
+  },
+  {
+    "expression": "double('2.5')",
+    "value": {
+      "decimal": "2.5"
+    }
+  },
+  {
+    "expression": "double('-1e3')",
+    "value": {
+      "decimal": "-1000.0"
+    }
+  },
+  {
+    "expression": "double('1e400')",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 15
+        },
+        "message": "'1e400' cannot be converted to a double.",
+        "actual": "1e400"
+      }
+    ]
+  },
+  {
+    "expression": "double('abc')",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 13
+        },
+        "message": "'abc' cannot be converted to a double.",
+        "actual": "abc"
+      }
+    ]
+  },
+  {
+    "expression": "double('.5')",
+    "diagnostics": [
+      {
+        "code": "PGX305",
+        "span": {
+          "start": 0,
+          "end": 12
+        },
+        "message": "'.5' cannot be converted to a double.",
+        "actual": ".5"
+      }
+    ]
+  },
+  {
+    "expression": "double(3)",
+    "value": {
+      "decimal": "3.0"
+    }
+  },
+  {
+    "expression": "double(2.5)",
+    "value": {
+      "decimal": "2.5"
+    }
+  },
+  {
+    "expression": "string(42)",
+    "value": "42"
+  },
+  {
+    "expression": "string(2.5)",
+    "value": "2.5"
+  },
+  {
+    "expression": "string(1e21)",
+    "value": "1e+21"
+  },
+  {
+    "expression": "string(1e-7)",
+    "value": "1e-7"
+  },
+  {
+    "expression": "string(0.1)",
+    "value": "0.1"
+  },
+  {
+    "expression": "string(100.0)",
+    "value": "100"
+  },
+  {
+    "expression": "string(-0.0)",
+    "value": "0"
+  },
+  {
+    "expression": "string(true)",
+    "value": "true"
+  },
+  {
+    "expression": "string('x')",
+    "value": "x"
+  },
+  {
+    "expression": "string(timestamp('2024-01-01T00:00:00.120Z'))",
+    "value": "2024-01-01T00:00:00.120Z"
+  },
+  {
+    "expression": "string(timestamp('2024-01-01T00:00:00.123456Z'))",
+    "value": "2024-01-01T00:00:00.123456Z"
+  },
+  {
+    "expression": "string(timestamp('2024-01-01T00:00:00.123456789Z'))",
+    "value": "2024-01-01T00:00:00.123456789Z"
+  },
+  {
+    "expression": "string(timestamp('2024-01-01T01:00:00+01:00'))",
+    "value": "2024-01-01T00:00:00Z"
+  },
+  {
+    "expression": "string(timestamp('2024-01-01T00:00:00-02:30'))",
+    "value": "2024-01-01T02:30:00Z"
+  },
+  {
+    "expression": "string(duration('1h30m'))",
+    "value": "5400s"
+  },
+  {
+    "expression": "string(duration('-1.5h'))",
+    "value": "-5400s"
+  },
+  {
+    "expression": "string(duration('1ms'))",
+    "value": "0.001s"
+  },
+  {
+    "expression": "string(duration('1us'))",
+    "value": "0.000001s"
+  },
+  {
+    "expression": "string(duration('1ns'))",
+    "value": "0.000000001s"
+  },
+  {
+    "expression": "string(duration('0s'))",
+    "value": "0s"
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z')",
+    "value": "2024-01-01T00:00:00Z"
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') + duration('1h')",
+    "value": "2024-01-01T01:00:00Z"
+  },
+  {
+    "expression": "duration('1h') + timestamp('2024-01-01T00:00:00Z')",
+    "value": "2024-01-01T01:00:00Z"
+  },
+  {
+    "expression": "timestamp('2024-01-02T00:00:00Z') - timestamp('2024-01-01T00:00:00Z')",
+    "value": "86400s"
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') - duration('25h')",
+    "value": "2023-12-30T23:00:00Z"
+  },
+  {
+    "expression": "duration('1h') + duration('30m')",
+    "value": "5400s"
+  },
+  {
+    "expression": "duration('1h') - duration('2h')",
+    "value": "-3600s"
+  },
+  {
+    "expression": "-duration('1h')",
+    "value": "-3600s"
+  },
+  {
+    "expression": "duration('1h')",
+    "value": "3600s"
+  },
+  {
+    "expression": "timestamp('9999-12-31T23:59:59Z') + duration('1s')",
+    "diagnostics": [
+      {
+        "code": "PGX308",
+        "span": {
+          "start": 0,
+          "end": 50
+        },
+        "message": "The result is outside the range of timestamps or durations."
+      }
+    ]
+  },
+  {
+    "expression": "timestamp('0001-01-01T00:00:00Z') - duration('1ns')",
+    "diagnostics": [
+      {
+        "code": "PGX308",
+        "span": {
+          "start": 0,
+          "end": 51
+        },
+        "message": "The result is outside the range of timestamps or durations."
+      }
+    ]
+  },
+  {
+    "expression": "duration('2562047h') + duration('2562047h')",
+    "value": "18446738400s"
+  },
+  {
+    "expression": "timestamp(input.id)",
+    "diagnostics": [
+      {
+        "code": "PGX308",
+        "span": {
+          "start": 0,
+          "end": 19
+        },
+        "message": "'A-1' is not a timestamp in range.",
+        "actual": "A-1"
+      }
+    ]
+  },
+  {
+    "expression": "duration(input.id)",
+    "diagnostics": [
+      {
+        "code": "PGX308",
+        "span": {
+          "start": 0,
+          "end": 18
+        },
+        "message": "'A-1' is not a duration in range.",
+        "actual": "A-1"
+      }
+    ]
+  },
+  {
+    "expression": "math.greatest(1, 3, 2)",
+    "value": 3
+  },
+  {
+    "expression": "math.least(1, 3, 2)",
+    "value": 1
+  },
+  {
+    "expression": "math.greatest([1.5, 0.5])",
+    "value": {
+      "decimal": "1.5"
+    }
+  },
+  {
+    "expression": "math.least([2, 1])",
+    "value": 1
+  },
+  {
+    "expression": "math.least([1.0, -1.0])",
+    "value": {
+      "decimal": "-1.0"
+    }
+  },
+  {
+    "expression": "{'a': 1, 'b': 2}",
+    "value": {
+      "a": 1,
+      "b": 2
+    }
+  },
+  {
+    "expression": "{'b': 2, 'a': 1}",
+    "value": {
+      "b": 2,
+      "a": 1
+    }
+  },
+  {
+    "expression": "{input.id: 1}",
+    "value": {
+      "A-1": 1
+    }
+  },
+  {
+    "expression": "[1, 'a'.size()]",
+    "value": [
+      1,
+      1
+    ]
+  },
+  {
+    "expression": "input['lot-number']",
+    "value": "L7"
+  },
+  {
+    "expression": "input.payment.method",
+    "value": "bank"
+  },
+  {
+    "expression": "input.payment.method == 'bank' ? input.payment.iban : 'none'",
+    "value": "DE1"
+  },
+  {
+    "expression": "[1.5, 2.5]",
+    "value": [
+      {
+        "decimal": "1.5"
+      },
+      {
+        "decimal": "2.5"
+      }
+    ]
+  },
+  {
+    "expression": "[1.0 / 0.0]",
+    "diagnostics": [
+      {
+        "code": "PGX307",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "The value Infinity cannot be represented in JSON."
+      }
+    ]
+  },
+  {
+    "expression": "{'x': 0.0 / 0.0}",
+    "diagnostics": [
+      {
+        "code": "PGX307",
+        "span": {
+          "start": 0,
+          "end": 16
+        },
+        "message": "The value NaN cannot be represented in JSON."
+      }
+    ]
+  },
+  {
+    "expression": "math.greatest(input.items.map(i, i.qty).filter(q, q > 5))",
+    "diagnostics": [
+      {
+        "code": "PGX310",
+        "span": {
+          "start": 0,
+          "end": 57
+        },
+        "message": "math.greatest() of an empty list has no value.",
+        "actual": []
+      }
+    ]
+  },
+  {
+    "expression": "math.least(input.items.map(i, i.qty).filter(q, q > 5))",
+    "diagnostics": [
+      {
+        "code": "PGX310",
+        "span": {
+          "start": 0,
+          "end": 54
+        },
+        "message": "math.least() of an empty list has no value.",
+        "actual": []
+      }
+    ]
+  }
+]

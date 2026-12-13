@@ -1,0 +1,5644 @@
+[
+  {
+    "expression": "inptu.id",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 5
+        },
+        "message": "The variable 'inptu' is not known here; did you mean 'input'?",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "inptu",
+        "fix": {
+          "description": "Replace 'inptu' with 'input'.",
+          "replacement": "input.id"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "zzz",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "undefined",
+    "diagnostics": [
+      {
+        "code": "PGX108",
+        "span": {
+          "start": 0,
+          "end": 9
+        },
+        "message": "'undefined' does not exist in CEL; an absent field is tested with has().",
+        "actual": "undefined",
+        "fix": {
+          "description": "Test presence with has(), as has(input.field)."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.anything",
+    "diagnostics": [
+      {
+        "code": "PGX217",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.anything has a schema without a type in the expression profile, so it cannot be read in an expression.",
+        "actual": "/properties/anything"
+      }
+    ]
+  },
+  {
+    "expression": "input.items.map(i, i.sku)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "input.items.exists(input, true)",
+    "diagnostics": [
+      {
+        "code": "PGX211",
+        "span": {
+          "start": 19,
+          "end": 24
+        },
+        "message": "The iteration variable 'input' hides a name that is already in use; choose another.",
+        "actual": "input"
+      }
+    ]
+  },
+  {
+    "expression": "input.items.all(math, true)",
+    "diagnostics": [
+      {
+        "code": "PGX211",
+        "span": {
+          "start": 16,
+          "end": 20
+        },
+        "message": "The iteration variable 'math' hides a name that is already in use; choose another.",
+        "actual": "math"
+      }
+    ]
+  },
+  {
+    "expression": "input.items.all(i, input.items.all(i, true))",
+    "diagnostics": [
+      {
+        "code": "PGX211",
+        "span": {
+          "start": 35,
+          "end": 36
+        },
+        "message": "The iteration variable 'i' hides a name that is already in use; choose another.",
+        "actual": "i"
+      }
+    ]
+  },
+  {
+    "expression": "input.items.all(i.x, true)",
+    "diagnostics": [
+      {
+        "code": "PGX211",
+        "span": {
+          "start": 16,
+          "end": 19
+        },
+        "message": "The first argument of all() must be the name of a variable.",
+        "actual": "i.x"
+      }
+    ]
+  },
+  {
+    "expression": "input.items.all(i)",
+    "diagnostics": [
+      {
+        "code": "PGX211",
+        "span": {
+          "start": 12,
+          "end": 15
+        },
+        "message": "all() takes two arguments, a variable and an expression; it was given 1.",
+        "actual": 1
+      }
+    ]
+  },
+  {
+    "expression": "input.id.all(c, true)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 12
+        },
+        "message": "There is no function or method 'all' in the expression profile.",
+        "expected": [],
+        "actual": [
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.closedAt.all(c, true)",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "zzz.all(c, true)",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.rates.all(k, k.startsWith('a'))",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.rates.filter(k, k == 'a')",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "input.rates.map(k, input.rates[k])",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    }
+  },
+  {
+    "expression": "input.items.filter(i, i.qty > 1)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "sku",
+          "qty"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "expression": "input.items.map(i, i.qty)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "expression": "input.items.all(i, i.qty)",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 19,
+          "end": 24
+        },
+        "message": "A condition must be a bool; i.qty is an int, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "int",
+        "fix": {
+          "description": "Write i.qty != 0.",
+          "replacement": "input.items.all(i, i.qty != 0)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.items.exists(i, i.zzz)",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 24,
+          "end": 27
+        },
+        "message": "The field 'zzz' does not exist on i.",
+        "expected": [
+          "qty",
+          "sku"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "[].all(x, x)",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "[].map(x, x)",
+    "schema": {
+      "type": "array",
+      "maxItems": 0
+    }
+  },
+  {
+    "expression": "[].filter(x, x)",
+    "schema": {
+      "type": "array",
+      "maxItems": 0
+    }
+  },
+  {
+    "expression": "input.empty.exists(x, 1)",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.tags.exists(t, t)",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 21,
+          "end": 22
+        },
+        "message": "A condition must be a bool; t is a string, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "string",
+        "fix": {
+          "description": "Write size(t) > 0.",
+          "replacement": "input.tags.exists(t, size(t) > 0)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.filter(t, t == 'a')",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "[1, 2].filter(x, x > 1)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "expression": "input.idd",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 9
+        },
+        "message": "The field 'idd' does not exist on input; did you mean 'id'?",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "idd",
+        "fix": {
+          "description": "Replace 'idd' with 'id'.",
+          "replacement": "input.id"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input['idd']",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 11
+        },
+        "message": "The field 'idd' does not exist on input; did you mean 'id'?",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "idd",
+        "fix": {
+          "description": "Replace 'idd' with 'id'.",
+          "replacement": "input['id']"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.qqqqqq",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 12
+        },
+        "message": "The field 'qqqqqq' does not exist on input.",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "qqqqqq"
+      }
+    ]
+  },
+  {
+    "expression": "input.coupon.code",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 12
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "has(input.coupon) ? input.coupon.code : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "has(input.coupon) && input.coupon.code == 'x'",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "!has(input.coupon) || input.coupon.code == 'x'",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id.foo",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 9,
+          "end": 12
+        },
+        "message": "input.id is a string, which has no field 'foo'.",
+        "expected": [],
+        "actual": "foo"
+      }
+    ]
+  },
+  {
+    "expression": "input.closedAt.foo",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.rates.eur",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "input.rates['eur']",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "input.payment.method",
+    "schema": {
+      "type": "string",
+      "enum": [
+        "card",
+        "bank",
+        "voucher"
+      ]
+    }
+  },
+  {
+    "expression": "input.payment.holder",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 20
+        },
+        "message": "The field input.payment.holder is optional; test its presence with has(input.payment.holder) before reading it.",
+        "actual": "input.payment.holder",
+        "fix": {
+          "description": "Write has(input.payment.holder) ? input.payment.holder : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.payment.iban",
+    "diagnostics": [
+      {
+        "code": "PGX209",
+        "span": {
+          "start": 14,
+          "end": 18
+        },
+        "message": "The field 'iban' is not in every variant of input.payment alike; test input.payment.method first.",
+        "expected": [
+          "bank"
+        ],
+        "actual": [
+          "card",
+          "bank",
+          "voucher"
+        ],
+        "fix": {
+          "description": "Write input.payment.method == 'bank' ? input.payment.iban : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.payment.zzz",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 14,
+          "end": 17
+        },
+        "message": "The field 'zzz' does not exist on input.payment.",
+        "expected": [
+          "code",
+          "holder",
+          "iban",
+          "last4",
+          "method"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.payment.method == 'bank' ? input.payment.iban : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.payment.method != 'bank' ? '' : input.payment.iban",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.payment.method in ['bank'] ? input.payment.iban : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.payment['method'] == 'bank' ? input.payment['iban'] : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.payment.method == 'cash'",
+    "diagnostics": [
+      {
+        "code": "PGX207",
+        "span": {
+          "start": 24,
+          "end": 30
+        },
+        "message": "input.payment.method is one of card, bank, voucher; it is never 'cash'.",
+        "expected": [
+          "card",
+          "bank",
+          "voucher"
+        ],
+        "actual": "cash"
+      }
+    ]
+  },
+  {
+    "expression": "input.payment.method == 'card' ? input.payment : input.payment",
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "card"
+            },
+            "last4": {
+              "type": "string"
+            },
+            "holder": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "last4",
+            "holder"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "bank"
+            },
+            "iban": {
+              "type": "string"
+            },
+            "holder": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "iban",
+            "holder"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "voucher"
+            },
+            "code": {
+              "type": "string"
+            },
+            "holder": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "expression": "has(input.payment.code)",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "has(input.payment.zzz)",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 18,
+          "end": 21
+        },
+        "message": "The field 'zzz' does not exist on input.payment.",
+        "expected": [
+          "code",
+          "holder",
+          "iban",
+          "last4",
+          "method"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "has(input.coupon.zzz)",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 4,
+          "end": 16
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "has(input.id.x)",
+    "diagnostics": [
+      {
+        "code": "PGX210",
+        "span": {
+          "start": 4,
+          "end": 14
+        },
+        "message": "input.id is a string, which has no fields to test with has()."
+      }
+    ]
+  },
+  {
+    "expression": "has(input)",
+    "diagnostics": [
+      {
+        "code": "PGX210",
+        "span": {
+          "start": 4,
+          "end": 9
+        },
+        "message": "The argument of has() must be a field selection, such as has(input.note)."
+      }
+    ]
+  },
+  {
+    "expression": "has(input.a, input.b)",
+    "diagnostics": [
+      {
+        "code": "PGX211",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "has() takes one argument, a field selection; it was given 2.",
+        "actual": 2
+      }
+    ]
+  },
+  {
+    "expression": "has(input.rates.eur)",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "has(input.closedAt.x)",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 4,
+          "end": 18
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "has(zzz.x)",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 4,
+          "end": 7
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.items[0].sku",
+    "schema": {
+      "type": "string",
+      "maxLength": 12
+    }
+  },
+  {
+    "expression": "input.items[0]",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "sku": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "sku",
+        "qty"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "expression": "input.items[input.count]",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "sku": {
+          "type": "string"
+        },
+        "qty": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sku",
+        "qty"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "expression": "input.tags['a']",
+    "diagnostics": [
+      {
+        "code": "PGX213",
+        "span": {
+          "start": 11,
+          "end": 14
+        },
+        "message": "The index of input.tags must be int; 'a' is a string.",
+        "expected": "int",
+        "actual": "string"
+      }
+    ]
+  },
+  {
+    "expression": "input.rates[1]",
+    "diagnostics": [
+      {
+        "code": "PGX213",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "The index of input.rates must be string; 1 is an int.",
+        "expected": "string",
+        "actual": "int"
+      }
+    ]
+  },
+  {
+    "expression": "input.id[0]",
+    "diagnostics": [
+      {
+        "code": "PGX213",
+        "span": {
+          "start": 9,
+          "end": 10
+        },
+        "message": "input.id is a string, which cannot be indexed.",
+        "actual": "string"
+      }
+    ]
+  },
+  {
+    "expression": "input.payment[1]",
+    "diagnostics": [
+      {
+        "code": "PGX213",
+        "span": {
+          "start": 14,
+          "end": 15
+        },
+        "message": "The index of input.payment must be a string literal that names a field; 1 is an int.",
+        "expected": "a string literal that names a field",
+        "actual": "int"
+      }
+    ]
+  },
+  {
+    "expression": "input.list[0]",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "input.list may be null; test it with input.list != null before using it.",
+        "expected": "list(int)",
+        "actual": "list(int)?",
+        "fix": {
+          "description": "Write input.list != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input['lot-number']",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.rates[input.id]",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "{'a': {'b': 1}}['a']",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "b": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "b"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "expression": "input.items[zzz]",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 12,
+          "end": 15
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.level + 1",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "foo()",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "There is no function or method 'foo' in the expression profile.",
+        "expected": [],
+        "actual": []
+      }
+    ]
+  },
+  {
+    "expression": "input.id.foo()",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 12
+        },
+        "message": "There is no function or method 'foo' in the expression profile.",
+        "expected": [],
+        "actual": [
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.closedAt.foo()",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.id.length()",
+    "diagnostics": [
+      {
+        "code": "PGX105",
+        "span": {
+          "start": 9,
+          "end": 15
+        },
+        "message": "Lists and strings have no field 'length'; use size().",
+        "actual": "length()",
+        "fix": {
+          "description": "Replace '.length()' with '.size()'.",
+          "replacement": "input.id.size()"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.some(t, t == 'a')",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 11,
+          "end": 15
+        },
+        "message": "Lists have no method 'some'; CEL writes exists().",
+        "actual": "some",
+        "fix": {
+          "description": "Write input.tags.exists(t, t == 'a').",
+          "replacement": "input.tags.exists(t, t == 'a')"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.every(t, t == 'a')",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 11,
+          "end": 16
+        },
+        "message": "Lists have no method 'every'; CEL writes all().",
+        "actual": "every",
+        "fix": {
+          "description": "Write input.tags.all(t, t == 'a').",
+          "replacement": "input.tags.all(t, t == 'a')"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.find(t, t == 'a')",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 11,
+          "end": 15
+        },
+        "message": "Lists have no method 'find'; CEL writes filter(…)[0].",
+        "actual": "find",
+        "fix": {
+          "description": "Write input.tags.filter(t, t == 'a')[0].",
+          "replacement": "input.tags.filter(t, t == 'a')[0]"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.count.toString()",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 12,
+          "end": 20
+        },
+        "message": "Values have no method 'toString'; CEL converts with string().",
+        "actual": "toString",
+        "fix": {
+          "description": "Write string(input.count).",
+          "replacement": "string(input.count)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.indexOf('a')",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 11,
+          "end": 18
+        },
+        "message": "Lists have no method 'indexOf'; membership is written with 'in', and a substring is tested with contains().",
+        "actual": "indexOf"
+      }
+    ]
+  },
+  {
+    "expression": "input.id.includes('a')",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 9,
+          "end": 17
+        },
+        "message": "Strings have no method 'includes'; a substring is tested with contains().",
+        "actual": "includes",
+        "fix": {
+          "description": "Write input.id.contains('a').",
+          "replacement": "input.id.contains('a')"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.id.trim()",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 13
+        },
+        "message": "There is no function or method 'trim' in the expression profile.",
+        "expected": [],
+        "actual": [
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "size(input.id)",
+    "schema": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "input.tags.size()",
+    "schema": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "size(input.rates)",
+    "schema": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "size(1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 0,
+          "end": 4
+        },
+        "message": "size() cannot be applied to (int).",
+        "expected": [
+          "size(string) -> int",
+          "string.size() -> int",
+          "size(list(A)) -> int",
+          "list(A).size() -> int",
+          "size(map(A)) -> int",
+          "map(A).size() -> int"
+        ],
+        "actual": [
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "size(input.id, 1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 0,
+          "end": 4
+        },
+        "message": "size() cannot be applied to (string, int).",
+        "expected": [
+          "size(string) -> int",
+          "string.size() -> int",
+          "size(list(A)) -> int",
+          "list(A).size() -> int",
+          "size(map(A)) -> int",
+          "map(A).size() -> int"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.id.size(1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 13
+        },
+        "message": "size() cannot be applied to (string, int).",
+        "expected": [
+          "size(string) -> int",
+          "string.size() -> int",
+          "size(list(A)) -> int",
+          "list(A).size() -> int",
+          "size(map(A)) -> int",
+          "map(A).size() -> int"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "int('1')",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "double(1)",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "string(1)",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "string(input.tags)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "string() cannot be applied to (list(string)).",
+        "expected": [
+          "string(string) -> string",
+          "string(int) -> string",
+          "string(double) -> string",
+          "string(bool) -> string",
+          "string(timestamp) -> string",
+          "string(duration) -> string"
+        ],
+        "actual": [
+          "list(string)"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z')",
+    "schema": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  {
+    "expression": "timestamp('nope')",
+    "diagnostics": [
+      {
+        "code": "PGX218",
+        "span": {
+          "start": 10,
+          "end": 16
+        },
+        "message": "'nope' is not a timestamp.",
+        "actual": "nope"
+      }
+    ]
+  },
+  {
+    "expression": "duration('1h')",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "duration('1x')",
+    "diagnostics": [
+      {
+        "code": "PGX218",
+        "span": {
+          "start": 9,
+          "end": 13
+        },
+        "message": "'1x' is not a duration.",
+        "actual": "1x"
+      }
+    ]
+  },
+  {
+    "expression": "timestamp(input.id)",
+    "schema": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  {
+    "expression": "input.id.contains('a')",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id.contains(1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 17
+        },
+        "message": "contains() cannot be applied to (string, int).",
+        "expected": [
+          "string.contains(string) -> bool"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.id.lowerAscii()",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.id.lowerAscii(1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 19
+        },
+        "message": "lowerAscii() cannot be applied to (string, int).",
+        "expected": [
+          "string.lowerAscii() -> string"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.slice(0, 1)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "input.tags.slice(0)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 11,
+          "end": 16
+        },
+        "message": "slice() cannot be applied to (list(string), int).",
+        "expected": [
+          "list(A).slice(int, int) -> list(A)"
+        ],
+        "actual": [
+          "list(string)",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.distinct()",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "input.id.distinct()",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 17
+        },
+        "message": "distinct() cannot be applied to (string).",
+        "expected": [
+          "list(A).distinct() -> list(A)"
+        ],
+        "actual": [
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "matches(input.id, input.id)",
+    "diagnostics": [
+      {
+        "code": "PGX212",
+        "span": {
+          "start": 18,
+          "end": 26
+        },
+        "message": "The pattern of matches() must be a string literal, so that it is checked before the expression runs.",
+        "actual": "input.id"
+      }
+    ]
+  },
+  {
+    "expression": "input.id.matches(input.id)",
+    "diagnostics": [
+      {
+        "code": "PGX212",
+        "span": {
+          "start": 17,
+          "end": 25
+        },
+        "message": "The pattern of matches() must be a string literal, so that it is checked before the expression runs.",
+        "actual": "input.id"
+      }
+    ]
+  },
+  {
+    "expression": "input.id.matches(1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 9,
+          "end": 16
+        },
+        "message": "matches() cannot be applied to (string, int).",
+        "expected": [
+          "string.matches(string) -> bool",
+          "matches(string, string) -> bool"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "1.matches('a')",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 2,
+          "end": 9
+        },
+        "message": "matches() cannot be applied to (int, string).",
+        "expected": [
+          "string.matches(string) -> bool",
+          "matches(string, string) -> bool"
+        ],
+        "actual": [
+          "int",
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.id.size(zzz)",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 14,
+          "end": 17
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "math.greatest(1, 2)",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "math.greatest(1.0, 2)",
+    "diagnostics": [
+      {
+        "code": "PGX115",
+        "span": {
+          "start": 5,
+          "end": 13
+        },
+        "message": "math.greatest() does not mix double and int.",
+        "actual": [
+          "double",
+          "int"
+        ],
+        "fix": {
+          "description": "Write every argument as a double, or every argument as an int."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "math.least(input.tags)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 5,
+          "end": 10
+        },
+        "message": "math.least() cannot be applied to (list(string)).",
+        "expected": [
+          "math.least(int, ...) -> int",
+          "math.least(double, ...) -> double",
+          "math.least(list(int)) -> int",
+          "math.least(list(double)) -> double"
+        ],
+        "actual": [
+          "list(string)"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "math.greatest([1, 2])",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "math.greatest([1.5])",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "math.greatest()",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 5,
+          "end": 13
+        },
+        "message": "math.greatest() cannot be applied to ().",
+        "expected": [
+          "math.greatest(int, ...) -> int",
+          "math.greatest(double, ...) -> double",
+          "math.greatest(list(int)) -> int",
+          "math.greatest(list(double)) -> double"
+        ],
+        "actual": []
+      }
+    ]
+  },
+  {
+    "expression": "math.abs(1)",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 5,
+          "end": 8
+        },
+        "message": "There is no function or method 'abs' in the expression profile.",
+        "expected": [],
+        "actual": [
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "math.greatest(input.level)",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 14,
+          "end": 25
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "math.greatest(zzz)",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 14,
+          "end": 17
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "math.least(1.5, 2.5)",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "parseFloat(input.id)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "'parseFloat' is a function of JavaScript; CEL converts with double().",
+        "actual": "parseFloat",
+        "fix": {
+          "description": "Write double(input.id).",
+          "replacement": "double(input.id)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "Number(input.id)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "'Number' is a function of JavaScript; CEL converts with double().",
+        "actual": "Number",
+        "fix": {
+          "description": "Write double(input.id).",
+          "replacement": "double(input.id)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "String(input.count)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "'String' is a function of JavaScript; CEL converts with string().",
+        "actual": "String",
+        "fix": {
+          "description": "Write string(input.count).",
+          "replacement": "string(input.count)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "len(input.tags)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "'len' is a function of Python; CEL counts with size().",
+        "actual": "len",
+        "fix": {
+          "description": "Write size(input.tags).",
+          "replacement": "size(input.tags)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "str(1)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "'str' is a function of Python; CEL converts with string().",
+        "actual": "str",
+        "fix": {
+          "description": "Write string(1).",
+          "replacement": "string(1)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "Math.max(1, 2)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 8
+        },
+        "message": "'Math.max' is a function of JavaScript; CEL writes math.greatest().",
+        "actual": "Math.max",
+        "fix": {
+          "description": "Write math.greatest(1, 2).",
+          "replacement": "math.greatest(1, 2)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "Math.min(1, 2)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 8
+        },
+        "message": "'Math.min' is a function of JavaScript; CEL writes math.least().",
+        "actual": "Math.min",
+        "fix": {
+          "description": "Write math.least(1, 2).",
+          "replacement": "math.least(1, 2)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "Math.round(1.5)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "'Math.round' is a function of JavaScript; it has no counterpart in CEL.",
+        "actual": "Math.round"
+      }
+    ]
+  },
+  {
+    "expression": "JSON.stringify(input)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "'JSON.stringify' is a function of JavaScript; it has no counterpart in CEL.",
+        "actual": "JSON.stringify"
+      }
+    ]
+  },
+  {
+    "expression": "Object.keys(input.rates)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "'Object.keys' is a function of JavaScript; it has no counterpart in CEL.",
+        "actual": "Object.keys"
+      }
+    ]
+  },
+  {
+    "expression": "Array.isArray(input.tags)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 13
+        },
+        "message": "'Array.isArray' is a function of JavaScript; it has no counterpart in CEL.",
+        "actual": "Array.isArray"
+      }
+    ]
+  },
+  {
+    "expression": "parseInt(zzz)",
+    "diagnostics": [
+      {
+        "code": "PGX113",
+        "span": {
+          "start": 0,
+          "end": 8
+        },
+        "message": "'parseInt' is a function of JavaScript; CEL converts with int().",
+        "actual": "parseInt",
+        "fix": {
+          "description": "Write int(zzz).",
+          "replacement": "int(zzz)"
+        }
+      },
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 9,
+          "end": 12
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "!input.id",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 1,
+          "end": 9
+        },
+        "message": "A condition must be a bool; input.id is a string, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "string",
+        "fix": {
+          "description": "Write size(input.id) > 0.",
+          "replacement": "!(size(input.id) > 0)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "!input.vip",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "-input.count",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "-input.id",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 0,
+          "end": 9
+        },
+        "message": "'-' cannot be applied to a string.",
+        "expected": [
+          "int",
+          "double",
+          "duration"
+        ],
+        "actual": [
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "-input.level",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 1,
+          "end": 12
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "!input.closedAt",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 1,
+          "end": 15
+        },
+        "message": "A condition must be a bool; input.closedAt is a string?, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null.",
+          "replacement": "!(input.closedAt != null)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "!input.payment",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 1,
+          "end": 14
+        },
+        "message": "A condition must be a bool; input.payment is a union(method).",
+        "expected": "bool",
+        "actual": "union(method)"
+      }
+    ]
+  },
+  {
+    "expression": "-duration('1h')",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "-input.price",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "input.vip && input.id",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 13,
+          "end": 21
+        },
+        "message": "A condition must be a bool; input.id is a string, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "string",
+        "fix": {
+          "description": "Write size(input.id) > 0.",
+          "replacement": "input.vip && size(input.id) > 0"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.count || input.vip",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "A condition must be a bool; input.count is an int, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "int",
+        "fix": {
+          "description": "Write input.count != 0.",
+          "replacement": "input.count != 0 || input.vip"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.vip || zzz",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 13,
+          "end": 16
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.id == 1",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 9,
+          "end": 11
+        },
+        "message": "'==' cannot compare a string with an int.",
+        "expected": [
+          "A, A",
+          "int, double"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.count == 1.0",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.closedAt == null",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id == null",
+    "diagnostics": [
+      {
+        "code": "PGX215",
+        "span": {
+          "start": 0,
+          "end": 16
+        },
+        "message": "input.id is a string, which is never null.",
+        "actual": "string"
+      }
+    ]
+  },
+  {
+    "expression": "null == input.closedAt",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.coupon != null",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 20
+        },
+        "message": "input.coupon reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon).",
+          "replacement": "has(input.coupon)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.note == null",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 18
+        },
+        "message": "input.note reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input.note",
+        "fix": {
+          "description": "Write !has(input.note).",
+          "replacement": "!has(input.note)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.payment.holder == null",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 28
+        },
+        "message": "input.payment.holder reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input.payment.holder",
+        "fix": {
+          "description": "Write !has(input.payment.holder).",
+          "replacement": "!has(input.payment.holder)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.remark == null",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 12
+        },
+        "message": "The field input.remark is optional; test its presence with has(input.remark) before reading it.",
+        "actual": "input.remark",
+        "fix": {
+          "description": "Write has(input.remark) && input.remark == null."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.closedAt != null ? input.closedAt : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.closedAt == null ? '' : input.closedAt",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.closedAt + 'x'",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "[1] == null",
+    "diagnostics": [
+      {
+        "code": "PGX215",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "[1] is a list(int), which is never null.",
+        "actual": "list(int)"
+      }
+    ]
+  },
+  {
+    "expression": "null == null",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "undefined == input.items[0]",
+    "diagnostics": [
+      {
+        "code": "PGX108",
+        "span": {
+          "start": 0,
+          "end": 27
+        },
+        "message": "'undefined' does not exist in CEL; an absent field is tested with has().",
+        "actual": "undefined",
+        "fix": {
+          "description": "Test presence with has(), as has(input.field)."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "zzz == undefined",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.status == 'opne'",
+    "diagnostics": [
+      {
+        "code": "PGX207",
+        "span": {
+          "start": 16,
+          "end": 22
+        },
+        "message": "input.status is one of open, closed; it is never 'opne'.",
+        "expected": [
+          "open",
+          "closed"
+        ],
+        "actual": "opne"
+      }
+    ]
+  },
+  {
+    "expression": "'opne' == input.status",
+    "diagnostics": [
+      {
+        "code": "PGX207",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "input.status is one of open, closed; it is never 'opne'.",
+        "expected": [
+          "open",
+          "closed"
+        ],
+        "actual": "opne"
+      }
+    ]
+  },
+  {
+    "expression": "input.status == 'open'",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "'a' in input.tags",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "1 in input.tags",
+    "diagnostics": [
+      {
+        "code": "PGX214",
+        "span": {
+          "start": 2,
+          "end": 4
+        },
+        "message": "'in' cannot test an int in a list(string); the right operand is a list of values like the left one, or a map with string keys."
+      }
+    ]
+  },
+  {
+    "expression": "1 in [1.0]",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "'a' in input.rates",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "1 in input.rates",
+    "diagnostics": [
+      {
+        "code": "PGX214",
+        "span": {
+          "start": 2,
+          "end": 4
+        },
+        "message": "'in' cannot test an int in a map(string, double); the right operand is a list of values like the left one, or a map with string keys."
+      }
+    ]
+  },
+  {
+    "expression": "1 in []",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "'a' in input.closedAt",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 7,
+          "end": 21
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.closedAt in ['a']",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.status in ['open', 'x']",
+    "diagnostics": [
+      {
+        "code": "PGX207",
+        "span": {
+          "start": 25,
+          "end": 28
+        },
+        "message": "input.status is one of open, closed; it is never 'x'.",
+        "expected": [
+          "open",
+          "closed"
+        ],
+        "actual": "x"
+      }
+    ]
+  },
+  {
+    "expression": "'x' in [input.status]",
+    "diagnostics": [
+      {
+        "code": "PGX207",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "[input.status] is one of open, closed; it is never 'x'.",
+        "expected": [
+          "open",
+          "closed"
+        ],
+        "actual": "x"
+      }
+    ]
+  },
+  {
+    "expression": "input.payment.method in ['bank', 'card'] ? input.payment.holder : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.payment.method in ['bank', 1] ? 1 : 2",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 33,
+          "end": 34
+        },
+        "message": "The elements of a list have one type; 1 is an int and the elements before it are string.",
+        "expected": "string",
+        "actual": "int"
+      }
+    ]
+  },
+  {
+    "expression": "input.id in 1",
+    "diagnostics": [
+      {
+        "code": "PGX214",
+        "span": {
+          "start": 9,
+          "end": 11
+        },
+        "message": "'in' cannot test a string in an int; the right operand is a list of values like the left one, or a map with string keys."
+      }
+    ]
+  },
+  {
+    "expression": "zzz in [1]",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.id < 'b'",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.count < 1.5",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id < 1",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 9,
+          "end": 10
+        },
+        "message": "'<' cannot order a string and an int.",
+        "expected": [
+          "num, num",
+          "string, string",
+          "timestamp, timestamp",
+          "duration, duration"
+        ],
+        "actual": [
+          "string",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') < timestamp('2024-01-02T00:00:00Z')",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.level < 1",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "1 < input.level",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 4,
+          "end": 15
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "duration('1h') > duration('2h')",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "zzz < 1",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "steps.check-x",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 11
+        },
+        "message": "The field 'check' does not exist on steps.",
+        "expected": [
+          "checkStock"
+        ],
+        "actual": "check"
+      },
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "The variable 'x' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "x"
+      }
+    ]
+  },
+  {
+    "expression": "input.id - x",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 11,
+          "end": 12
+        },
+        "message": "The variable 'x' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "x"
+      }
+    ]
+  },
+  {
+    "expression": "1 - input.lot",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 10,
+          "end": 13
+        },
+        "message": "The field 'lot' does not exist on input.",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "lot"
+      }
+    ]
+  },
+  {
+    "expression": "input.lot-number.size()",
+    "diagnostics": [
+      {
+        "code": "PGX119",
+        "span": {
+          "start": 6,
+          "end": 16
+        },
+        "message": "'lot-number' is read as 'lot' minus 'number'; a field whose name is not an identifier is read with an index.",
+        "actual": "lot-number",
+        "fix": {
+          "description": "Write input['lot-number'].size().",
+          "replacement": "input['lot-number'].size()"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.lot - size(x)",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 9
+        },
+        "message": "The field 'lot' does not exist on input.",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "lot"
+      },
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 17,
+          "end": 18
+        },
+        "message": "The variable 'x' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "x"
+      }
+    ]
+  },
+  {
+    "expression": "input.lot-input",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 9
+        },
+        "message": "The field 'lot' does not exist on input.",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "lot"
+      }
+    ]
+  },
+  {
+    "expression": "steps.check-stock.output",
+    "diagnostics": [
+      {
+        "code": "PGX119",
+        "span": {
+          "start": 6,
+          "end": 17
+        },
+        "message": "'check-stock' is read as 'check' minus 'stock'; step identifiers are lower camelCase.",
+        "actual": "check-stock",
+        "fix": {
+          "description": "Write steps.checkStock.output.",
+          "replacement": "steps.checkStock.output"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.count + input.price",
+    "diagnostics": [
+      {
+        "code": "PGX115",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "Arithmetic does not mix double and int: input.price is a double and input.count is an int.",
+        "actual": [
+          "int",
+          "double"
+        ],
+        "fix": {
+          "description": "Convert it with double(input.count)."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.price - input.count",
+    "diagnostics": [
+      {
+        "code": "PGX115",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "Arithmetic does not mix double and int: input.price is a double and input.count is an int.",
+        "actual": [
+          "double",
+          "int"
+        ],
+        "fix": {
+          "description": "Convert it with double(input.count)."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "1.5 + 2",
+    "diagnostics": [
+      {
+        "code": "PGX115",
+        "span": {
+          "start": 4,
+          "end": 5
+        },
+        "message": "Arithmetic does not mix double and int: 1.5 is a double and 2 is an int.",
+        "actual": [
+          "double",
+          "int"
+        ],
+        "fix": {
+          "description": "Write the literal as 2.0.",
+          "replacement": "1.5 + 2.0"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "2 + 1.5",
+    "diagnostics": [
+      {
+        "code": "PGX115",
+        "span": {
+          "start": 2,
+          "end": 3
+        },
+        "message": "Arithmetic does not mix double and int: 1.5 is a double and 2 is an int.",
+        "actual": [
+          "int",
+          "double"
+        ],
+        "fix": {
+          "description": "Write the literal as 2.0.",
+          "replacement": "2.0 + 1.5"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.count % 2",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "input.price % 2.0",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "'%' cannot be applied to a double and a double.",
+        "actual": [
+          "double",
+          "double"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "'a' + 'b'",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "[1] + [2]",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "expression": "[1] + ['a']",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 4,
+          "end": 5
+        },
+        "message": "'+' cannot be applied to a list(int) and a list(string).",
+        "actual": [
+          "list(int)",
+          "list(string)"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags + 1",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 11,
+          "end": 12
+        },
+        "message": "'+' cannot be applied to a list(string) and an int.",
+        "actual": [
+          "list(string)",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.vip + 'a'",
+    "diagnostics": [
+      {
+        "code": "PGX112",
+        "span": {
+          "start": 0,
+          "end": 9
+        },
+        "message": "'+' joins two strings; the left operand is a bool.",
+        "actual": "bool",
+        "fix": {
+          "description": "Convert it with string(input.vip).",
+          "replacement": "string(input.vip) + 'a'"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.tags + 'a'",
+    "diagnostics": [
+      {
+        "code": "PGX112",
+        "span": {
+          "start": 0,
+          "end": 10
+        },
+        "message": "'+' joins two strings; the left operand is a list(string).",
+        "actual": "list(string)"
+      }
+    ]
+  },
+  {
+    "expression": "'a' + null",
+    "diagnostics": [
+      {
+        "code": "PGX112",
+        "span": {
+          "start": 6,
+          "end": 10
+        },
+        "message": "'+' joins two strings; the right operand is a null.",
+        "actual": "null"
+      }
+    ]
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') + duration('1h')",
+    "schema": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  {
+    "expression": "duration('1h') + timestamp('2024-01-01T00:00:00Z')",
+    "schema": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  {
+    "expression": "duration('1h') + duration('1h')",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') - timestamp('2024-01-01T00:00:00Z')",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "timestamp('2024-01-01T00:00:00Z') - duration('1h')",
+    "schema": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  {
+    "expression": "duration('1h') - duration('1h')",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "duration('1h') * 2",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 15,
+          "end": 16
+        },
+        "message": "'*' cannot be applied to a duration and an int.",
+        "actual": [
+          "duration",
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.price / 2.0",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "1 / 0",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "input.level * 2",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "2 * input.level",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 4,
+          "end": 15
+        },
+        "message": "input.level may be null; test it with input.level != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write input.level != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "zzz + 1",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.vip ? 1 : 'a'",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 16,
+          "end": 19
+        },
+        "message": "The branches of '?:' have no common type: 1 is an int and 'a' is a string.",
+        "expected": "int",
+        "actual": "string"
+      }
+    ]
+  },
+  {
+    "expression": "input.id ? 1 : 2",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 0,
+          "end": 8
+        },
+        "message": "A condition must be a bool; input.id is a string, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "string",
+        "fix": {
+          "description": "Write size(input.id) > 0.",
+          "replacement": "size(input.id) > 0 ? 1 : 2"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.vip ? 1 : 2.0",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 16,
+          "end": 19
+        },
+        "message": "The branches of '?:' have no common type: 1 is an int and 2.0 is a double.",
+        "expected": "int",
+        "actual": "double"
+      }
+    ]
+  },
+  {
+    "expression": "input.count ? 1 : 2",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 0,
+          "end": 11
+        },
+        "message": "A condition must be a bool; input.count is an int, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "int",
+        "fix": {
+          "description": "Write input.count != 0.",
+          "replacement": "input.count != 0 ? 1 : 2"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.vip ? null : 1",
+    "schema": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  {
+    "expression": "input.vip ? input.items : []",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sku",
+          "qty"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "expression": "zzz ? 1 : 2",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.vip ? zzz : 2",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 12,
+          "end": 15
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "[1, 'a']",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 4,
+          "end": 7
+        },
+        "message": "The elements of a list have one type; 'a' is a string and the elements before it are int.",
+        "expected": "int",
+        "actual": "string"
+      }
+    ]
+  },
+  {
+    "expression": "[]",
+    "schema": {
+      "type": "array",
+      "maxItems": 0
+    }
+  },
+  {
+    "expression": "[input.status, 'x']",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "[1, zzz]",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 4,
+          "end": 7
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "{'a': 1}",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "expression": "{input.id: 1, 'b': 2}",
+    "schema": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "expression": "{1: 2}",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 1,
+          "end": 2
+        },
+        "message": "The keys of a map are strings; 1 is an int.",
+        "expected": "string",
+        "actual": "int"
+      }
+    ]
+  },
+  {
+    "expression": "{input.id: 1, 'b': 'x'}",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 19,
+          "end": 22
+        },
+        "message": "The values of a map have one type; 'x' is a string and the values before it are int.",
+        "expected": "int",
+        "actual": "string"
+      }
+    ]
+  },
+  {
+    "expression": "{zzz: 1}",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 1,
+          "end": 4
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "{input.id: zzz}",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 11,
+          "end": 14
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "{'a': zzz}",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 6,
+          "end": 9
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.count",
+    "schema": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "input.price",
+    "schema": {
+      "type": "number"
+    }
+  },
+  {
+    "expression": "input.vip",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.tags",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "input.rates",
+    "schema": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  },
+  {
+    "expression": "input.status",
+    "schema": {
+      "type": "string",
+      "enum": [
+        "open",
+        "closed"
+      ]
+    }
+  },
+  {
+    "expression": "input.closedAt",
+    "schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  {
+    "expression": "input.payment",
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "card"
+            },
+            "last4": {
+              "type": "string"
+            },
+            "holder": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "last4",
+            "holder"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "bank"
+            },
+            "iban": {
+              "type": "string"
+            },
+            "holder": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "iban",
+            "holder"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "voucher"
+            },
+            "code": {
+              "type": "string"
+            },
+            "holder": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  {
+    "expression": "input.maybe",
+    "schema": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Item"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "$defs": {
+        "Item": {
+          "type": "object",
+          "properties": {
+            "sku": {
+              "type": "string",
+              "maxLength": 12
+            },
+            "qty": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  {
+    "expression": "input.empty",
+    "schema": {
+      "type": "array",
+      "maxItems": 0
+    }
+  },
+  {
+    "expression": "input.list",
+    "schema": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "expression": "input",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "price": {
+          "type": "number"
+        },
+        "vip": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "maxItems": 5
+        },
+        "rates": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "closedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "coupon": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "additionalProperties": false
+        },
+        "payment": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "card"
+                },
+                "last4": {
+                  "type": "string"
+                },
+                "holder": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "last4",
+                "holder"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "bank"
+                },
+                "iban": {
+                  "type": "string"
+                },
+                "holder": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "iban",
+                "holder"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "voucher"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "holder": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "anything": {},
+        "maybe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Item"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lot-number": {
+          "type": "string"
+        },
+        "flag": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "empty": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "list": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          }
+        },
+        "remark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bag": {
+          "type": "array",
+          "items": {}
+        },
+        "loose": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "count",
+        "price",
+        "vip",
+        "tags",
+        "items",
+        "rates",
+        "closedAt",
+        "payment",
+        "anything",
+        "maybe",
+        "lot-number",
+        "level",
+        "empty",
+        "list",
+        "bag",
+        "loose"
+      ],
+      "additionalProperties": false,
+      "$defs": {
+        "Item": {
+          "type": "object",
+          "properties": {
+            "sku": {
+              "type": "string",
+              "maxLength": 12
+            },
+            "qty": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "sku",
+            "qty"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  {
+    "expression": "steps",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "checkStock": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "object",
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "available"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "output"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "checkStock"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "expression": "input.coupon",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 12
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.coupon.code == null",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 25
+        },
+        "message": "input.coupon.code reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input.coupon.code",
+        "fix": {
+          "description": "Test the presence of each optional field on the path with has()."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input[\"coupon\"] == null",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 23
+        },
+        "message": "input[\"coupon\"] reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input[\"coupon\"]",
+        "fix": {
+          "description": "Test the presence of each optional field on the path with has()."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.coupon.code != null",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 25
+        },
+        "message": "input.coupon.code reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input.coupon.code",
+        "fix": {
+          "description": "Test the presence of each optional field on the path with has()."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.bag[0]",
+    "diagnostics": [
+      {
+        "code": "PGX217",
+        "span": {
+          "start": 0,
+          "end": 12
+        },
+        "message": "input.bag[0] has a schema without a type in the expression profile, so it cannot be read in an expression.",
+        "actual": "/properties/bag/items"
+      }
+    ]
+  },
+  {
+    "expression": "input.bag",
+    "schema": {
+      "type": "array",
+      "items": {}
+    }
+  },
+  {
+    "expression": "input.loose[input.id]",
+    "diagnostics": [
+      {
+        "code": "PGX217",
+        "span": {
+          "start": 0,
+          "end": 21
+        },
+        "message": "input.loose[input.id] has a schema without a type in the expression profile, so it cannot be read in an expression.",
+        "actual": "/properties/loose/additionalProperties"
+      }
+    ]
+  },
+  {
+    "expression": "input.loose['a']",
+    "diagnostics": [
+      {
+        "code": "PGX217",
+        "span": {
+          "start": 0,
+          "end": 16
+        },
+        "message": "input.loose['a'] has a schema without a type in the expression profile, so it cannot be read in an expression.",
+        "actual": "/properties/loose/additionalProperties"
+      }
+    ]
+  },
+  {
+    "expression": "input.loose.a",
+    "diagnostics": [
+      {
+        "code": "PGX217",
+        "span": {
+          "start": 0,
+          "end": 13
+        },
+        "message": "input.loose.a has a schema without a type in the expression profile, so it cannot be read in an expression.",
+        "actual": "/properties/loose/additionalProperties"
+      }
+    ]
+  },
+  {
+    "expression": "-zzz",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 1,
+          "end": 4
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "zzz == null",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "zzz ?? 1",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 0,
+          "end": 3
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "!zzz",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 1,
+          "end": 4
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "input.bag.map(x, 1)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  },
+  {
+    "expression": "input.payment.method == 'card' ? input.payment.last4 : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.payment['method'] == 'card' ? input.payment['last4'] : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input[\"idd\"]",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 6,
+          "end": 11
+        },
+        "message": "The field 'idd' does not exist on input; did you mean 'id'?",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "idd",
+        "fix": {
+          "description": "Replace 'idd' with 'id'.",
+          "replacement": "input['id']"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "!(input.payment.method == 'voucher') ? input.payment.holder : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "'card' == input.payment.method ? input.payment.last4 : ''",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "input.status in [input.id]",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.count < 'a'",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 12,
+          "end": 13
+        },
+        "message": "'<' cannot order an int and a string.",
+        "expected": [
+          "num, num",
+          "string, string",
+          "timestamp, timestamp",
+          "duration, duration"
+        ],
+        "actual": [
+          "int",
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.id.toLowerCase()",
+    "diagnostics": [
+      {
+        "code": "PGX111",
+        "span": {
+          "start": 9,
+          "end": 20
+        },
+        "message": "Strings have no method 'toLowerCase'; 'toLowerCase' is a method of JavaScript and has no counterpart in CEL.",
+        "actual": "toLowerCase"
+      }
+    ]
+  },
+  {
+    "expression": "size('a', 'b')",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 0,
+          "end": 4
+        },
+        "message": "size() cannot be applied to (string, string).",
+        "expected": [
+          "size(string) -> int",
+          "string.size() -> int",
+          "size(list(A)) -> int",
+          "list(A).size() -> int",
+          "size(map(A)) -> int",
+          "map(A).size() -> int"
+        ],
+        "actual": [
+          "string",
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "matches(1, 'a')",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 0,
+          "end": 7
+        },
+        "message": "matches() cannot be applied to (int, string).",
+        "expected": [
+          "string.matches(string) -> bool",
+          "matches(string, string) -> bool"
+        ],
+        "actual": [
+          "int",
+          "string"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.tags.length()",
+    "diagnostics": [
+      {
+        "code": "PGX105",
+        "span": {
+          "start": 11,
+          "end": 17
+        },
+        "message": "Lists and strings have no field 'length'; use size().",
+        "actual": "length()",
+        "fix": {
+          "description": "Replace '.length()' with '.size()'.",
+          "replacement": "input.tags.size()"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.count.size()",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 12,
+          "end": 16
+        },
+        "message": "size() cannot be applied to (int).",
+        "expected": [
+          "size(string) -> int",
+          "string.size() -> int",
+          "size(list(A)) -> int",
+          "list(A).size() -> int",
+          "size(map(A)) -> int",
+          "map(A).size() -> int"
+        ],
+        "actual": [
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "has(steps.checkStock.output.foo)",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 28,
+          "end": 31
+        },
+        "message": "The field 'foo' does not exist on steps.checkStock.output.",
+        "expected": [
+          "available"
+        ],
+        "actual": "foo"
+      }
+    ]
+  },
+  {
+    "expression": "has({'a': 1}.a) ? 1 : 2",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "[1].map(Math, Math.max(Math))",
+    "diagnostics": [
+      {
+        "code": "PGX204",
+        "span": {
+          "start": 19,
+          "end": 22
+        },
+        "message": "There is no function or method 'max' in the expression profile.",
+        "expected": [],
+        "actual": [
+          "int"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "[1].map(undefined, undefined == 1)",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "boolean"
+      }
+    }
+  },
+  {
+    "expression": "input.maybe != null ? input.items.map(i, input.maybe.sku) : []",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "has(input.coupon.expires) ? input.items.map(i, input.coupon.expires) : []",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 4,
+          "end": 16
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      },
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 47,
+          "end": 59
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "(nope && true) + 1",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 1,
+          "end": 5
+        },
+        "message": "The variable 'nope' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "nope"
+      }
+    ]
+  },
+  {
+    "expression": "(input.count && true) + 1",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 1,
+          "end": 12
+        },
+        "message": "A condition must be a bool; input.count is an int, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "int",
+        "fix": {
+          "description": "Write input.count != 0.",
+          "replacement": "(input.count != 0 && true) + 1"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "input.level == null || input.maybe == null ? 0 : input.level + input.maybe.qty",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "(nope == 1) + 1",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 1,
+          "end": 5
+        },
+        "message": "The variable 'nope' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "nope"
+      }
+    ]
+  },
+  {
+    "expression": "1 in input.id",
+    "diagnostics": [
+      {
+        "code": "PGX214",
+        "span": {
+          "start": 2,
+          "end": 4
+        },
+        "message": "'in' cannot test an int in a string; the right operand is a list of values like the left one, or a map with string keys."
+      }
+    ]
+  },
+  {
+    "expression": "input.status in input.tags",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "input.id in ['a', 'b']",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "'open' in [input.status]",
+    "schema": {
+      "type": "boolean"
+    }
+  },
+  {
+    "expression": "'opne' in [input.status]",
+    "diagnostics": [
+      {
+        "code": "PGX207",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "[input.status] is one of open, closed; it is never 'opne'.",
+        "expected": [
+          "open",
+          "closed"
+        ],
+        "actual": "opne"
+      }
+    ]
+  },
+  {
+    "expression": "input.remark ?? zzz",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 13,
+          "end": 15
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(input.remark) ? input.remark : zzz, or input.remark != null ? input.remark : zzz for a nullable field.",
+          "replacement": "has(input.remark) ? input.remark : zzz"
+        }
+      },
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 16,
+          "end": 19
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "[1].map(number, input.lot-number)",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 22,
+          "end": 25
+        },
+        "message": "The field 'lot' does not exist on input.",
+        "expected": [
+          "anything",
+          "bag",
+          "closedAt",
+          "count",
+          "coupon",
+          "empty",
+          "flag",
+          "id",
+          "items",
+          "level",
+          "list",
+          "loose",
+          "lot-number",
+          "maybe",
+          "note",
+          "payment",
+          "price",
+          "rates",
+          "remark",
+          "status",
+          "tags",
+          "vip"
+        ],
+        "actual": "lot"
+      }
+    ]
+  },
+  {
+    "expression": "input.id.a-b",
+    "diagnostics": [
+      {
+        "code": "PGX202",
+        "span": {
+          "start": 9,
+          "end": 10
+        },
+        "message": "input.id is a string, which has no field 'a'.",
+        "expected": [],
+        "actual": "a"
+      },
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 11,
+          "end": 12
+        },
+        "message": "The variable 'b' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "b"
+      }
+    ]
+  },
+  {
+    "expression": "[] + null",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 3,
+          "end": 4
+        },
+        "message": "'+' cannot be applied to a list() and a null.",
+        "actual": [
+          "list()",
+          "null"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "null + []",
+    "diagnostics": [
+      {
+        "code": "PGX203",
+        "span": {
+          "start": 5,
+          "end": 6
+        },
+        "message": "'+' cannot be applied to a null and a list().",
+        "actual": [
+          "null",
+          "list()"
+        ]
+      }
+    ]
+  },
+  {
+    "expression": "input.items.filter(i, i.qty)",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 22,
+          "end": 27
+        },
+        "message": "A condition must be a bool; i.qty is an int, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "int",
+        "fix": {
+          "description": "Write i.qty != 0.",
+          "replacement": "input.items.filter(i, i.qty != 0)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "!input.count",
+    "diagnostics": [
+      {
+        "code": "PGX117",
+        "span": {
+          "start": 1,
+          "end": 12
+        },
+        "message": "A condition must be a bool; input.count is an int, and there is no truthiness in CEL.",
+        "expected": "bool",
+        "actual": "int",
+        "fix": {
+          "description": "Write input.count != 0.",
+          "replacement": "!(input.count != 0)"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "has(input.coupon) && has(input.coupon.expires) ? input.items.map(i, input.coupon.expires) : []",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "[nope, input.payment.method == 'card']",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 1,
+          "end": 5
+        },
+        "message": "The variable 'nope' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "nope"
+      }
+    ]
+  },
+  {
+    "expression": "input.closedAt.contains(input.closedAt)",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 0,
+          "end": 14
+        },
+        "message": "input.closedAt may be null; test it with input.closedAt != null before using it.",
+        "expected": "string",
+        "actual": "string?",
+        "fix": {
+          "description": "Write input.closedAt != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "{input.id: 1}.k",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "Order ${ input.id }",
+    "form": "manifest-string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "x ${ input.tags }",
+    "form": "manifest-string",
+    "diagnostics": [
+      {
+        "code": "PGX216",
+        "span": {
+          "start": 5,
+          "end": 15
+        },
+        "message": "input.tags is a list(string), which is not put into a string; only a string, an int, a double or a bool is.",
+        "expected": [
+          "string",
+          "int",
+          "double",
+          "bool"
+        ],
+        "actual": "list(string)"
+      }
+    ]
+  },
+  {
+    "expression": "x ${ input.status }",
+    "form": "manifest-string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "x ${ input.closedAt }",
+    "form": "manifest-string",
+    "diagnostics": [
+      {
+        "code": "PGX216",
+        "span": {
+          "start": 5,
+          "end": 19
+        },
+        "message": "input.closedAt is a string?, which is not put into a string; only a string, an int, a double or a bool is.",
+        "expected": [
+          "string",
+          "int",
+          "double",
+          "bool"
+        ],
+        "actual": "string?"
+      }
+    ]
+  },
+  {
+    "expression": "x ${ input.count } ${ input.price } ${ input.vip }",
+    "form": "manifest-string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "x ${ timestamp('2024-01-01T00:00:00Z') }",
+    "form": "manifest-string",
+    "diagnostics": [
+      {
+        "code": "PGX216",
+        "span": {
+          "start": 5,
+          "end": 38
+        },
+        "message": "timestamp('2024-01-01T00:00:00Z') is a timestamp, which is not put into a string; only a string, an int, a double or a bool is.",
+        "expected": [
+          "string",
+          "int",
+          "double",
+          "bool"
+        ],
+        "actual": "timestamp"
+      }
+    ]
+  },
+  {
+    "expression": "x ${ zzz }",
+    "form": "manifest-string",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 5,
+          "end": 8
+        },
+        "message": "The variable 'zzz' is not known here.",
+        "expected": [
+          "input",
+          "steps"
+        ],
+        "actual": "zzz"
+      }
+    ]
+  },
+  {
+    "expression": "x ${ input.payment }",
+    "form": "manifest-string",
+    "diagnostics": [
+      {
+        "code": "PGX216",
+        "span": {
+          "start": 5,
+          "end": 18
+        },
+        "message": "input.payment is a union(method), which is not put into a string; only a string, an int, a double or a bool is.",
+        "expected": [
+          "string",
+          "int",
+          "double",
+          "bool"
+        ],
+        "actual": "union(method)"
+      }
+    ]
+  },
+  {
+    "expression": "${ input.tags }",
+    "form": "manifest-string",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  {
+    "expression": "${ input.coupon.code }",
+    "form": "manifest-string",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 3,
+          "end": 15
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "plain text",
+    "form": "manifest-string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "a ${input.id} b",
+    "form": "manifest-string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "a ${input.price} b",
+    "form": "manifest-string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "${ input.coupon.code }",
+    "form": "member",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "${ input.coupon }",
+    "form": "member",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "expires": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "expression": "${ input.coupon.code.size() }",
+    "form": "member",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 3,
+          "end": 15
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "${ input['coupon']['code'] }",
+    "form": "member",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "${ input.items[0].sku }",
+    "form": "member",
+    "schema": {
+      "type": "string",
+      "maxLength": 12
+    }
+  },
+  {
+    "expression": "${ input.payment.holder }",
+    "form": "member",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "${ input.payment.iban }",
+    "form": "member",
+    "diagnostics": [
+      {
+        "code": "PGX209",
+        "span": {
+          "start": 17,
+          "end": 21
+        },
+        "message": "The field 'iban' is not in every variant of input.payment alike; test input.payment.method first.",
+        "expected": [
+          "bank"
+        ],
+        "actual": [
+          "card",
+          "bank",
+          "voucher"
+        ],
+        "fix": {
+          "description": "Write input.payment.method == 'bank' ? input.payment.iban : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "${ input.note }",
+    "form": "member",
+    "schema": {
+      "type": "string",
+      "maxLength": 200
+    }
+  },
+  {
+    "expression": "${ input.coupon.expires }",
+    "form": "member",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "${ input.coupon.code == null }",
+    "form": "member",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 3,
+          "end": 28
+        },
+        "message": "input.coupon.code reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "input.coupon.code",
+        "fix": {
+          "description": "Test the presence of each optional field on the path with has()."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "Note ${ input.coupon.code }",
+    "form": "member",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 8,
+          "end": 20
+        },
+        "message": "The field input.coupon is optional; test its presence with has(input.coupon) before reading it.",
+        "actual": "input.coupon",
+        "fix": {
+          "description": "Write has(input.coupon) ? input.coupon : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "literal",
+    "form": "member",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "r.scores.k",
+    "variables": "rich",
+    "schema": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "r.scores['k']",
+    "variables": "rich",
+    "schema": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "r.limits.k",
+    "variables": "rich",
+    "schema": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "maximum": 9
+    }
+  },
+  {
+    "expression": "r.codes[0]",
+    "variables": "rich",
+    "schema": {
+      "type": "string",
+      "maxLength": 3
+    }
+  },
+  {
+    "expression": "r.codes.filter(c, c != 'a')",
+    "variables": "rich",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 3
+      }
+    }
+  },
+  {
+    "expression": "r.limits.k != null ? r.limits.k + 1 : 0",
+    "variables": "rich",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "r.limits['k'] != null ? r.limits['k'] + 1 : 0",
+    "variables": "rich",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "r.pay.x",
+    "variables": "rich",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "r.pay.kind",
+    "variables": "rich",
+    "schema": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "expression": "r.opay.kind ?? 'a'",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 12,
+          "end": 14
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.opay.kind) ? r.opay.kind : 'a', or r.opay.kind != null ? r.opay.kind : 'a' for a nullable field."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.opay.x ?? 'y'",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 9,
+          "end": 11
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.opay.x) ? r.opay.x : 'y', or r.opay.x != null ? r.opay.x : 'y' for a nullable field."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.box != null && has(r.box.opt) ? r.box.opt : ''",
+    "variables": "rich",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "r.box != null ? r.box.inner : r.box",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX208",
+        "span": {
+          "start": 30,
+          "end": 35
+        },
+        "message": "The branches of '?:' have no common type: r.box.inner is an object and r.box is an object?.",
+        "expected": "object",
+        "actual": "object?"
+      }
+    ]
+  },
+  {
+    "expression": "r.lot-number",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 6,
+          "end": 12
+        },
+        "message": "The variable 'number' is not known here.",
+        "expected": [
+          "r"
+        ],
+        "actual": "number"
+      }
+    ]
+  },
+  {
+    "expression": "r.on ?? 'x'",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 5,
+          "end": 7
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.on) ? r.on : 'x', or r.on != null ? r.on : 'x' for a nullable field.",
+          "replacement": "has(r.on) ? r.on : 'x'"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.on == null",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 4
+        },
+        "message": "The field r.on is optional; test its presence with has(r.on) before reading it.",
+        "actual": "r.on",
+        "fix": {
+          "description": "Write has(r.on) && r.on == null."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.pay.kind == 'a' && has(r.pay.opt) ? r.pay.opt : ''",
+    "variables": "rich",
+    "schema": {
+      "type": "string"
+    }
+  },
+  {
+    "expression": "r.nest.filter(n, true)",
+    "variables": "rich",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/$defs/Pay"
+          }
+        },
+        "required": [
+          "p"
+        ]
+      },
+      "$defs": {
+        "Pay": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "a"
+                },
+                "x": {
+                  "type": "string",
+                  "maxLength": 4
+                },
+                "opt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "x"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "b"
+                },
+                "x": {
+                  "type": "string",
+                  "maxLength": 4
+                },
+                "opt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "x"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "expression": "r.omap.k ?? 'x'",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 9,
+          "end": 11
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.omap.k) ? r.omap.k : 'x', or r.omap.k != null ? r.omap.k : 'x' for a nullable field."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.olist[0] ?? 'x'",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 11,
+          "end": 13
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.olist[0]) ? r.olist[0] : 'x', or r.olist[0] != null ? r.olist[0] : 'x' for a nullable field."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.nums[0] != null ? r.nums[0] + 1 : 0",
+    "variables": "rich",
+    "schema": {
+      "type": "integer"
+    }
+  },
+  {
+    "expression": "r.limits['k'] != null ? r.limits['j'] + 1 : 0",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 24,
+          "end": 37
+        },
+        "message": "r.limits['j'] may be null; test it with r.limits['j'] != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write r.limits['j'] != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.on != null ? (r.on ?? 'x') : ''",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 4
+        },
+        "message": "The field r.on is optional; test its presence with has(r.on) before reading it.",
+        "actual": "r.on",
+        "fix": {
+          "description": "Write has(r.on) && r.on != null."
+        }
+      },
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 21,
+          "end": 23
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.on) ? r.on : 'x', or r.on != null ? r.on : 'x' for a nullable field.",
+          "replacement": "r.on != null ? (has(r.on) ? r.on : 'x') : ''"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.opay.kind == 'a' ? r.opay.opt : ''",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "The field r.opay is optional; test its presence with has(r.opay) before reading it.",
+        "actual": "r.opay",
+        "fix": {
+          "description": "Write has(r.opay) ? r.opay : <default>."
+        }
+      },
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 21,
+          "end": 27
+        },
+        "message": "The field r.opay is optional; test its presence with has(r.opay) before reading it.",
+        "actual": "r.opay",
+        "fix": {
+          "description": "Write has(r.opay) ? r.opay : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.pay.opt",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 9
+        },
+        "message": "The field r.pay.opt is optional; test its presence with has(r.pay.opt) before reading it.",
+        "actual": "r.pay.opt",
+        "fix": {
+          "description": "Write has(r.pay.opt) ? r.pay.opt : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.opay ?? 'x'",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX104",
+        "span": {
+          "start": 7,
+          "end": 9
+        },
+        "message": "'??' does not exist in CEL; choose a default with has() and '?:'.",
+        "actual": "??",
+        "fix": {
+          "description": "Write has(r.opay) ? r.opay : 'x', or r.opay != null ? r.opay : 'x' for a nullable field.",
+          "replacement": "has(r.opay) ? r.opay : 'x'"
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.limits.k != null ? r.limits.j + 1 : 0",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 21,
+          "end": 31
+        },
+        "message": "r.limits.j may be null; test it with r.limits.j != null before using it.",
+        "expected": "int",
+        "actual": "int?",
+        "fix": {
+          "description": "Write r.limits.j != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.opay.kind == null",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX114",
+        "span": {
+          "start": 0,
+          "end": 19
+        },
+        "message": "r.opay.kind reads an optional field: when the field is absent it is not null, and reading it is an error; test presence with has().",
+        "actual": "r.opay.kind",
+        "fix": {
+          "description": "Test the presence of each optional field on the path with has()."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "r.meta.lot-number",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX205",
+        "span": {
+          "start": 0,
+          "end": 6
+        },
+        "message": "The field r.meta is optional; test its presence with has(r.meta) before reading it.",
+        "actual": "r.meta",
+        "fix": {
+          "description": "Write has(r.meta) ? r.meta : <default>."
+        }
+      },
+      {
+        "code": "PGX201",
+        "span": {
+          "start": 11,
+          "end": 17
+        },
+        "message": "The variable 'number' is not known here.",
+        "expected": [
+          "r"
+        ],
+        "actual": "number"
+      }
+    ]
+  },
+  {
+    "expression": "${r.scores.k}",
+    "form": "member",
+    "variables": "rich",
+    "schema": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  {
+    "expression": "${r.opay.kind}",
+    "form": "member",
+    "variables": "rich",
+    "schema": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "expression": "${r.box.opt}",
+    "form": "member",
+    "variables": "rich",
+    "diagnostics": [
+      {
+        "code": "PGX206",
+        "span": {
+          "start": 2,
+          "end": 7
+        },
+        "message": "r.box may be null; test it with r.box != null before using it.",
+        "expected": "object",
+        "actual": "object?",
+        "fix": {
+          "description": "Write r.box != null ? … : <default>."
+        }
+      }
+    ]
+  },
+  {
+    "expression": "${r.limits.k}",
+    "form": "member",
+    "variables": "rich",
+    "schema": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "maximum": 9
+    }
+  },
+  {
+    "expression": "${r.pay.opt}",
+    "form": "member",
+    "variables": "rich",
+    "schema": {
+      "type": "string"
+    }
+  }
+]

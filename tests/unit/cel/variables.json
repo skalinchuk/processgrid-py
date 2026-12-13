@@ -1,0 +1,258 @@
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "note": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed"
+        ]
+      },
+      "count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "price": {
+        "type": "number"
+      },
+      "vip": {
+        "type": "boolean"
+      },
+      "tags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Item"
+        },
+        "maxItems": 5
+      },
+      "rates": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "number"
+        }
+      },
+      "closedAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "coupon": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "expires": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "payment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "card"
+              },
+              "last4": {
+                "type": "string"
+              },
+              "holder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "last4",
+              "holder"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "bank"
+              },
+              "iban": {
+                "type": "string"
+              },
+              "holder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "iban",
+              "holder"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "const": "voucher"
+              },
+              "code": {
+                "type": "string"
+              },
+              "holder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "code"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "anything": {},
+      "maybe": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Item"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "lot-number": {
+        "type": "string"
+      },
+      "flag": {
+        "type": "boolean"
+      },
+      "level": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "empty": {
+        "type": "array",
+        "maxItems": 0
+      },
+      "list": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "integer"
+        }
+      },
+      "remark": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "bag": {
+        "type": "array",
+        "items": {}
+      },
+      "loose": {
+        "type": "object",
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "id",
+      "status",
+      "count",
+      "price",
+      "vip",
+      "tags",
+      "items",
+      "rates",
+      "closedAt",
+      "payment",
+      "anything",
+      "maybe",
+      "lot-number",
+      "level",
+      "empty",
+      "list",
+      "bag",
+      "loose"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "Item": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "sku",
+          "qty"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "steps": {
+    "type": "object",
+    "properties": {
+      "checkStock": {
+        "type": "object",
+        "properties": {
+          "output": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "available"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "checkStock"
+    ],
+    "additionalProperties": false
+  }
+}
