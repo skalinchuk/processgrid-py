@@ -21,6 +21,7 @@ from processgrid.core.schema.validation import (
     TABLE,
     TOO_DEEP,
     TYPE_REFERENCE,
+    UNRESOLVED,
     SchemaSet,
     check_types,
     is_integral,
@@ -760,3 +761,124 @@ def test_a_cycle_of_inclusions_ends() -> None:
     assert list(_included(cycle, lambda _schema: cycle)) == [cycle]
     assert list(_included(member, lambda _schema: None)) == [member, cycle]
     assert list(_included(member, lambda _schema: member)) == [member, cycle]
+
+
+# --- Schemas that do not decide or forbid everything --------------------------------------------
+
+
+def test_a_not_of_the_empty_schema_is_a_false_schema() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {"a": {"not": {}}, "b": {"not": True}, "c": {"not": {"type": "string"}}},
+        }
+    )
+    assert check({"a": 1}) == [("PGS099", "/a")]
+    assert check({"b": [1]}) == [("PGS099", "/b")]
+    # A not of any other schema keeps its own code.
+    assert check({"c": "x"}) == [("PGS020", "/c")]
+    assert check({}) == []
+    # Under propertyNames it is a failure of the name, like any other.
+    assert checker({"propertyNames": {"not": {}}})({"a": 1}) == [("PGS006", "")]
+
+
+def undecided(schema: JsonObject, value: JsonValue, **more: JsonValue) -> None:
+    diagnostics = with_schema(schema, **more).validate(value, TEST_PATH)
+    assert pairs(diagnostics) == [("PGS021", "")]
+    assert diagnostics[0].message == f"Schema reference could not be resolved: {UNRESOLVED}"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$ref": "#/$defs/missing"},
+        {"$ref": "elsewhere.schema.json"},
+        {"$ref": "#nowhere"},
+        {"$dynamicRef": "#nowhere"},
+        # One diagnostic at the root, whatever else the document gets wrong.
+        {"type": "object", "required": ["z"], "properties": {"a": {"$ref": "#/$defs/missing"}}},
+        {"type": "array", "items": {"$ref": "#/$defs/missing"}},
+    ],
+)
+def test_a_reference_that_cannot_be_resolved_leaves_the_document_undecided(
+    schema: JsonObject,
+) -> None:
+    undecided(schema, {"a": 1} if schema.get("type") == "object" else [1])
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$ref": "#"},
+        {"$ref": "#/$defs/a", "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}},
+        # The chain may hold other keywords and reach the cycle from outside it.
+        {
+            "properties": {"a": {"$ref": "#/$defs/a"}},
+            "$defs": {"a": {"$ref": "#/$defs/b", "type": "string"}, "b": {"$ref": "#/$defs/b"}},
+        },
+        # A cycle under a keyword of one schema, and in a list of schemas.
+        {"properties": {"a": {"not": {"$ref": "#/properties/a/not"}}}},
+        {"allOf": [{"$ref": "#/allOf/0"}]},
+    ],
+)
+def test_references_that_lead_on_for_ever_leave_the_document_undecided(
+    schema: JsonObject,
+) -> None:
+    undecided(schema, {"a": 1})
+
+
+def test_a_cycle_across_schemas_leaves_the_document_undecided() -> None:
+    other: JsonObject = {"$id": "https://example.test/t/other.schema.json", "$ref": TEST_ID}
+    undecided({"$ref": "other.schema.json"}, 1, other=other)
+
+
+def test_a_reference_that_is_not_reached_decides_nothing() -> None:
+    check = checker(
+        {
+            "type": "object",
+            "properties": {
+                "a": {"$ref": "#/$defs/missing"},
+                "b": {"$ref": "#/$defs/loop"},
+                "n": {"type": "integer"},
+            },
+            "$defs": {"loop": {"$ref": "#/$defs/loop"}},
+        }
+    )
+    assert check({"n": "x"}) == [("PGS002", "/n")]
+    assert check({}) == []
+
+
+def test_recursion_through_a_schema_is_not_an_endless_reference() -> None:
+    check = checker(
+        {
+            "$ref": "#/$defs/tree",
+            "$defs": {
+                "tree": {"type": "array", "items": {"$ref": "#/$defs/tree"}},
+            },
+        }
+    )
+    assert check([[], [[]]]) == []
+    assert check([[1]]) == [("PGS002", "/0/0")]
+    # A chain that ends at a boolean schema ends.
+    chain = checker({"$ref": "#/$defs/t", "$defs": {"t": {"$ref": "#/$defs/yes"}, "yes": True}})
+    assert chain(1) == []
+
+
+def test_data_that_looks_like_a_reference_is_never_followed_or_changed() -> None:
+    loop: JsonObject = {"$ref": "#/properties/c/const"}
+    inner: JsonObject = {"$ref": "#/properties/d/const/x"}
+    listed: JsonObject = {"$ref": "#/properties/e/enum/0"}
+    check = checker(
+        {
+            "type": "object",
+            "properties": {
+                "c": {"const": loop},
+                "d": {"const": {"x": inner}},
+                "e": {"enum": [listed]},
+            },
+        }
+    )
+    assert check({"c": {"$ref": "#/properties/c/const"}}) == []
+    assert check({"d": {"x": {"$ref": "#/properties/d/const/x"}}}) == []
+    assert check({"e": {"$ref": "#/properties/e/enum/0"}}) == []
+    assert check({"c": 1}) == [("PGS004", "/c")]

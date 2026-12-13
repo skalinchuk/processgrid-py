@@ -10,7 +10,10 @@ the specification fixes where the library's own differ:
 - ``pattern`` has the meaning the type profile gives it (``processgrid.core.schema.regex``);
 - ``format`` is asserted: a string that does not have a recognised format is invalid
   (``processgrid.core.schema.assignability.formats``);
-- nothing is fetched: a reference resolves among the schemas of the set, by their ``$id``.
+- nothing is fetched: a reference resolves among the schemas of the set, by their ``$id``; a
+  reference that the validation reaches and that cannot be resolved, or whose references lead on
+  for ever without reaching a schema, leaves the document undecided: it has the one diagnostic of
+  ``$ref`` at the root and no other.
 
 The failures are reduced to one diagnostic per mistake (``processgrid.core.schema.reduction``).
 A manifest is validated against the schema its ``kind`` selects, and a document that names no kind
@@ -25,7 +28,7 @@ import re
 from collections.abc import Iterator, Mapping
 from decimal import Decimal
 from functools import lru_cache
-from typing import TypeGuard
+from typing import NoReturn, TypeGuard
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
@@ -33,6 +36,7 @@ from jsonschema.exceptions import ValidationError
 # The stub leaves one parameter of create untyped (version), which this module does not pass.
 from jsonschema.validators import create  # pyright: ignore[reportUnknownVariableType]
 from referencing import Registry, Resource
+from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012, Schema
 
 from processgrid.core._json import JsonObject, JsonValue
@@ -58,6 +62,12 @@ TYPE_REFERENCE = "schemas/common/type-reference.schema.json"
 SCHEMA_SUFFIX = ".schema.json"
 
 TOO_DEEP = "the document is nested too deeply to be validated"
+
+UNRESOLVED = "a reference of the schema cannot be resolved or never reaches a schema"
+
+ENDLESS_KEYWORD = "processgridEndless"
+"""The keyword that replaces the ``$ref`` of a schema whose references lead on for ever: the
+validator would recurse until it ran out of stack, and reports it as a reference not resolved."""
 
 _SINGLE = frozenset(
     {"additionalProperties", "unevaluatedProperties", "items", "unevaluatedItems", "contains"}
@@ -141,6 +151,14 @@ def _format(
         yield ValidationError(f"'{instance}' is not a {name}")
 
 
+class _EndlessReferenceError(Exception):
+    """The validation reached a schema whose references lead on for ever without reaching one."""
+
+
+def _endless(_validator: object, _value: object, _instance: object, _schema: object) -> NoReturn:
+    raise _EndlessReferenceError
+
+
 def _false(
     _validator: object, _value: object, _instance: object, _schema: object
 ) -> Iterator[ValidationError]:
@@ -155,6 +173,7 @@ _Validator = create(
         "pattern": _pattern,
         "format": _format,
         FALSE_KEYWORD: _false,
+        ENDLESS_KEYWORD: _endless,
     },
     type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _integer_type),
 )
@@ -228,6 +247,10 @@ class SchemaSet:
         self._pointers: dict[int, str] = {}
         for schema in self.schemas.values():
             _record_bases(schema, str(schema["$id"]), self._bases, self._pointers)
+        nodes = [node for schema in self.schemas.values() for node in _schema_objects(schema)]
+        for node in [node for node in nodes if self._leads_on_for_ever(node)]:
+            del node["$ref"]
+            node[ENDLESS_KEYWORD] = True  # pragma: no mutate - the value of the marker is not read
         self.kinds = self._kinds(files[INDEX])
 
     def _kinds(self, index: JsonValue) -> dict[str, str]:
@@ -260,6 +283,24 @@ class SchemaSet:
         resolved = self.registry.resolver(base).lookup(reference)
         return data(resolved.contents)
 
+    def _leads_on_for_ever(self, schema: JsonObject) -> bool:
+        """Whether following the ``$ref`` of ``schema``, and of each schema it names, comes back.
+
+        A chain longer than the number of objects of the set comes back to one of them. A
+        reference that cannot be resolved ends the chain: it is reported where it is reached.
+        """
+        current: JsonValue | None = schema
+        for _ in self._bases:
+            if not isinstance(current, dict):
+                return False
+            try:
+                current = self._follow(current)
+            except Unresolvable:
+                # Either answer gives the one diagnostic of an unresolved reference where the
+                # chain is reached: marked as endless, or left to fail when it is resolved.
+                return False  # pragma: no mutate - equivalent, as the comment above says
+        return True
+
     def validate(
         self, instance: JsonValue, path: str, *, source: str | None = None
     ) -> tuple[Diagnostic, ...]:
@@ -277,6 +318,8 @@ class SchemaSet:
             )
         except RecursionError:
             return (reducer.diagnostic(self.table.fallback, "", TOO_DEEP),)
+        except (Unresolvable, _EndlessReferenceError):
+            return (reducer.diagnostic(self.table.code_for("$ref"), "", UNRESOLVED),)
         return reducer.reduce(errors)
 
     def _uri(self, schema: JsonObject) -> str:
@@ -344,6 +387,22 @@ def _record_bases(
     elif isinstance(node, list):
         for index, value in enumerate(node):
             _record_bases(value, base, bases, pointers, child(at, index))
+
+
+def _schema_objects(schema: JsonValue) -> Iterator[JsonObject]:
+    """Yield ``schema`` and every schema object inside it, never the data a keyword holds."""
+    if not isinstance(schema, dict):
+        return
+    yield schema
+    for name, value in schema.items():
+        if name in _SINGLE:
+            yield from _schema_objects(value)
+        elif name in _LISTS and isinstance(value, list):
+            for item in value:
+                yield from _schema_objects(item)
+        elif name in _MAPS and isinstance(value, dict):
+            for item in value.values():
+                yield from _schema_objects(item)
 
 
 def validate_manifest(
