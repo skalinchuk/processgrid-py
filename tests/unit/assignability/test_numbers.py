@@ -29,6 +29,7 @@ from processgrid.core.schema.assignability.values import (
     is_number,
     json_equal,
     kind,
+    significand,
     to_json_number,
 )
 
@@ -131,6 +132,14 @@ def test_a_number_is_written_exactly(value: Fraction, text: str) -> None:
         (Decimal("0"), Fraction(0)),
         (10**1001 - 1, Fraction(10**1001 - 1)),
         (-(10**1001) + 1, Fraction(-(10**1001) + 1)),
+        # Insignificant zeroes count for nothing: the limits are on the value.
+        (Decimal("1." + "0" * 1001), Fraction(1)),
+        (Decimal("-2." + "0" * 4300), Fraction(-2)),
+        (Decimal("0." + "0" * 999 + "1" + "0" * 50), Fraction(1, 10**1000)),
+        (Decimal("1" + "0" * 1000 + "." + "0" * 2000), Fraction(10**1000)),
+        (Decimal("0E+5000"), Fraction(0)),
+        (Decimal("-0E-5000"), Fraction(0)),
+        (Decimal("1E+1001") / 10, Fraction(10**1000)),
     ],
 )
 def test_numbers_up_to_the_limit_are_exact(number: int | Decimal, value: Fraction) -> None:
@@ -150,11 +159,47 @@ def test_numbers_up_to_the_limit_are_exact(number: int | Decimal, value: Fractio
         Decimal("-1e-50000000"),
         10**1001,
         -(10**1001),
+        # Significant digits past the limit, behind zeroes or before them.
+        Decimal("0." + "0" * 1000 + "1" + "0" * 50),
+        Decimal("1." + "0" * 1000 + "1" + "0" * 2000),
+        Decimal("1" + "0" * 1001 + "." + "0" * 2000),
     ],
 )
 def test_numbers_beyond_the_limit_are_not_computed(number: int | Decimal) -> None:
     with pytest.raises(TooLargeNumberError):
         exact(number)
+
+
+@pytest.mark.parametrize(
+    ("number", "parts"),
+    [
+        (Decimal("1.000"), (1, 1, 0)),
+        (Decimal("-0.0100"), (-1, 1, -2)),
+        (Decimal("1200"), (12, 2, 2)),
+        (Decimal("1.2E+5"), (12, 2, 4)),
+        (Decimal("102.30"), (1023, 4, -1)),
+        (Decimal("0.00"), (0, 0, 0)),
+        (Decimal("-0E+7"), (0, 0, 0)),
+        (Decimal("7"), (7, 1, 0)),
+    ],
+)
+def test_a_number_is_split_without_its_insignificant_zeroes(
+    number: Decimal, parts: tuple[int, int, int]
+) -> None:
+    assert significand(number) == parts
+
+
+def test_a_long_coefficient_is_built_beyond_the_limit_of_int_text() -> None:
+    digits = "9" * 5000
+    coefficient, length, exponent = significand(Decimal(digits + "." + "0" * 10))
+    assert (coefficient + 1) == 10**5000
+    assert (length, exponent) == (5000, 0)
+
+
+@pytest.mark.parametrize("number", [Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")])
+def test_a_number_that_is_not_finite_has_no_significand(number: Decimal) -> None:
+    with pytest.raises(ValueError, match=r"is not a finite number$"):
+        significand(number)
 
 
 def test_counts_and_keywords() -> None:

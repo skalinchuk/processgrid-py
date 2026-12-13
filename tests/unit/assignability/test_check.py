@@ -715,6 +715,19 @@ def test_a_number_beyond_the_exponent_limit_is_over_the_limit() -> None:
     assert isinstance(answer({"const": 10**1001}, INTEGER), OverLimit)
 
 
+def test_insignificant_zeroes_count_for_nothing_against_the_limit() -> None:
+    padded = Decimal("1." + "0" * 1001)
+    yes({"const": 1}, INTEGER)
+    yes({"const": padded}, INTEGER)
+    yes({"const": Decimal("2." + "0" * 4300)}, {"type": "integer", "multipleOf": 2})
+    yes(INTEGER | {"minimum": padded, "maximum": Decimal("3." + "0" * 2000)}, INTEGER)
+    # The limit holds for a value whose own digits pass it, however they are padded.
+    beyond = Decimal("1." + "0" * 1000 + "1" + "0" * 2000)
+    assert isinstance(answer({"const": beyond}, NUMBER), OverLimit)
+    assert isinstance(answer({"const": Decimal("1" + "0" * 1001 + ".000")}, INTEGER), OverLimit)
+    yes({"const": Decimal("1." + "0" * 999 + "1" + "0" * 2000)}, NUMBER)
+
+
 def test_the_lengths_of_arrays() -> None:
     yes(array(minItems=2, maxItems=3), array(minItems=1, maxItems=3))
     yes(array(minItems=2, maxItems=1), array(maxItems=0))

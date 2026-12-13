@@ -101,12 +101,28 @@ def test_a_number_is_integral_however_it_is_written(number: int | Decimal, integ
         (Decimal("1.00"), 1, True),
         (Decimal("1.20"), 1, False),
         (Decimal("1.01"), 1, False),
+        # Insignificant zeroes, however many, change nothing.
+        (Decimal("2." + "0" * 4300), 2, True),
+        (Decimal("3." + "0" * 4300), 2, False),
+        (Decimal("2" + "0" * 5000), Decimal("4." + "0" * 4400), True),
+        (Decimal("1" + "0" * 5000 + "1"), 10, False),
+        (6, Decimal("1.50" + "0" * 4300), True),
+        (Decimal("0.1"), Decimal("0.0100"), True),
+        (Decimal("0.0100"), Decimal("0.1"), False),
+        (Decimal("0." + "0" * 5000), 7, True),
     ],
 )
 def test_multiples_are_decided_exactly(
     number: int | Decimal, step: int | Decimal, multiple: bool
 ) -> None:
     assert is_multiple(number, step) is multiple
+
+
+def test_insignificant_zeroes_change_no_validation() -> None:
+    check = checker({"type": "integer", "multipleOf": 2})
+    assert check(Decimal("2." + "0" * 4300)) == []
+    assert check(Decimal("3." + "0" * 4300)) == [("PGS017", "")]
+    assert check(Decimal("2." + "0" * 4300 + "1")) == [("PGS002", ""), ("PGS017", "")]
 
 
 def test_numbers_are_validated_exactly() -> None:

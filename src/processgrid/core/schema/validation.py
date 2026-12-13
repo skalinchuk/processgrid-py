@@ -42,6 +42,7 @@ from referencing.jsonschema import DRAFT202012, Schema
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, child
 from processgrid.core.schema.assignability.formats import FORMATS
+from processgrid.core.schema.assignability.values import significand
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.reduction import FALSE_KEYWORD, DiagnosticTable, Reducer, data
 from processgrid.core.schema.regex import PortablePattern, compile_portable
@@ -79,13 +80,6 @@ _MAPS = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas
 _CLOSING = frozenset({"additionalProperties", "unevaluatedProperties", "items", "unevaluatedItems"})
 
 
-def _digits(number: Decimal) -> tuple[int, int, int]:
-    """Return a finite number as its coefficient, the number of its digits and its exponent."""
-    _, digits, exponent = number.as_tuple()
-    coefficient = int("".join(map(str, digits)))
-    return coefficient, len(digits), int(exponent)
-
-
 def is_integral(number: int | Decimal) -> bool:
     """Whether ``number`` has no fractional part, however it is written: ``1.0`` is integral."""
     # Rounding to an integer is exact whatever the precision of the decimal context.
@@ -94,21 +88,20 @@ def is_integral(number: int | Decimal) -> bool:
 
 def is_multiple(number: int | Decimal, step: int | Decimal) -> bool:
     """Whether ``number`` is an integer multiple of ``step`` (not zero), decided exactly."""
-    value, length, exponent = _digits(Decimal(number))
-    divisor, _, step_exponent = _digits(Decimal(step))
+    # Without their insignificant zeroes, so that the work is that of the values, however they
+    # are written: the value is its coefficient times 10**exponent, the step likewise.
+    value, _, exponent = significand(Decimal(number))
+    divisor, _, step_exponent = significand(Decimal(step))
     if value == 0:
         return True
     shift = exponent - step_exponent
-    if shift >= 0:  # pragma: no mutate - at a shift of 0 both ways compute value % divisor
-        # value * 10**shift, without writing out a power of any size.
-        power: int = pow(10, shift, divisor)  # pragma: no mutate - the modulus bounds the size only
-        return value * power % divisor == 0
-    # The value is below 10**-shift, so no multiple of divisor * 10**-shift but 0: and the power
-    # is never written out, whatever its size.
-    if -shift > length:  # pragma: no mutate - at equality the remainder is the value, never 0
+    if shift < 0:
+        # A multiple of divisor * 10**-shift is a multiple of 10, and a coefficient without
+        # insignificant zeroes is not one.
         return False
-    scale: int = 10**-shift
-    return value % (divisor * scale) == 0
+    # value * 10**shift, without writing out a power of any size.
+    power: int = pow(10, shift, divisor)  # pragma: no mutate - the modulus bounds the size only
+    return value * power % divisor == 0
 
 
 def _is_number(value: object) -> TypeGuard[int | Decimal]:
