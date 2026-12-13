@@ -11,7 +11,11 @@ from processgrid.core.schema.regex import (
     SPACE,
     WORD,
     PortablePattern,
+    _compose,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
     _Parser,  # pyright: ignore[reportPrivateUsage] - the guard against a parser that is stuck
+    _power,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
+    _repeated,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
+    _union,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
     compile_portable,
     depth,
     parse_portable,
@@ -550,6 +554,8 @@ def test_patterns_deeper_than_re_takes_are_matched_by_their_tree() -> None:
     assert depth(parse_portable("a|b")) == 1
     assert depth(parse_portable("(a|b)*c(d|(e|f)g)")) == 2
     assert depth(parse_portable("(a|b)*c(d|(e|f)*g)")) == 3
+    # An empty option nests nothing.
+    assert depth(parse_portable("(a|)")) == 1
 
 
 def test_the_depth_counts_open_groups_only() -> None:
@@ -601,6 +607,31 @@ def test_the_python_pattern_grows_with_the_pattern_not_with_its_nesting() -> Non
     assert len(compile_portable(nested("repeated alternatives", 10_000)).python) < 10**6
 
 
+# A relation lists, for each position, the positions a node started there can end at, as bits.
+SHIFT = [0b0010, 0b0100, 0b1000, 0]
+"""One step forward, as a code point that every position has: 0 to 1, 1 to 2, 2 to 3."""
+
+
+def test_relations_compose_union_and_repeat() -> None:
+    assert _compose([0b011, 0b100, 0], [0b010, 0b100, 0b001]) == [0b110, 0b001, 0]
+    assert _union([0b01, 0, 0b10], [0b10, 0, 0b10]) == [0b11, 0, 0b10]
+    either = _union(SHIFT, [0b0001, 0b0010, 0b0100, 0b1000])
+    assert _power(SHIFT, 0) == [0b0001, 0b0010, 0b0100, 0b1000]
+    assert _power(SHIFT, 1) == SHIFT
+    assert _power(SHIFT, 2) == [0b0100, 0b1000, 0, 0]
+    assert _power(SHIFT, 3) == [0b1000, 0, 0, 0]
+    assert _power(either, 2) == [0b0111, 0b1110, 0b1100, 0b1000]
+    assert _power(either, 5) == [0b1111, 0b1110, 0b1100, 0b1000]
+    # From 1 to 2 steps; at least 2; any number; and counts past the positions alike.
+    assert _repeated(SHIFT, 1, 2) == [0b0110, 0b1100, 0b1000, 0]
+    assert _repeated(SHIFT, 2, None) == [0b1100, 0b1000, 0, 0]
+    assert _repeated(SHIFT, 0, None) == [0b1111, 0b1110, 0b1100, 0b1000]
+    assert _repeated(SHIFT, 3, 3) == [0b1000, 0, 0, 0]
+    assert _repeated(SHIFT, 4, 2**63) == [0, 0, 0, 0]
+    assert _repeated(either, 2**63, 2**63) == [0b1111, 0b1110, 0b1100, 0b1000]
+    assert _repeated(either, 0, 1) == either
+
+
 # The tree is matched as ``re`` matches the pattern written from it.
 TREE_TRIPLES = [
     ("^a{5}$", "aaaaa", True),
@@ -621,6 +652,11 @@ TREE_TRIPLES = [
     ("a$", "ba", True),
     ("a$", "ab", False),
     ("^b", "ab", False),
+    ("b^a", "ab", False),
+    ("(^|b)a", "ba", True),
+    ("(^|b)a", "ca", False),
+    ("a(b|$)", "ac", False),
+    ("a(b|$)", "ca", True),
     ("b", "ab", True),
     ("", "", True),
     ("[^a]", "a", False),
@@ -642,6 +678,14 @@ def test_the_tree_is_matched_as_re_matches_it(pattern: str, text: str, matches: 
     assert matched(compiled) == "re"
     assert compiled.search(text) is matches
     assert search_tree(compiled.tree, text) is matches
+
+
+def test_a_pattern_re_takes_is_searched_by_re() -> None:
+    compiled = compile_portable("a")
+    # Stand-in for the compiled pattern, which the tree of "a" does not match: the one used.
+    other = PortablePattern(compiled.source, compiled.tree, compiled.python, re.compile("b"))
+    assert other.search("b")
+    assert not other.search("a")
 
 
 @pytest.mark.parametrize(("pattern", "text", "matches"), TREE_TRIPLES)

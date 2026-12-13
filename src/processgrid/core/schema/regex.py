@@ -480,7 +480,7 @@ def to_python(node: Node) -> str:
             for index, option in enumerate(reversed(current.options)):
                 pending.extend(("|", option) if index else (option,))
             pending.append("(?:")
-        elif max(current.low, current.high or 0) > _MAX_RE_COUNT:
+        elif max(current.low, current.high or current.low) > _MAX_RE_COUNT:
             # The parser keeps such a count from holding another one: the item is written in full,
             # once, and repeated by ``_repeat``.
             pieces.append(_repeat(current, to_python(current.item)))
@@ -528,27 +528,29 @@ def _compose(first: _Relation, then: _Relation) -> _Relation:
     """Return the relation of ``first`` followed by ``then``."""
     composed: _Relation = []
     for row in first:
-        reached, left = 0, row
-        while left:
-            lowest = left & -left
-            reached |= then[lowest.bit_length() - 1]
-            left ^= lowest
+        reached = 0
+        # The bits of the row, from position 0 on.
+        for position, bit in enumerate(reversed(bin(row)[2:])):
+            if bit == "1":
+                reached |= then[position]
         composed.append(reached)
     return composed
 
 
 def _union(left: _Relation, right: _Relation) -> _Relation:
-    return [a | b for a, b in zip(left, right, strict=True)]
+    # The relations of one text have the same length: strict or not, zip pairs every row.
+    rows = zip(left, right, strict=True)  # pragma: no mutate - see above
+    return [a | b for a, b in rows]
 
 
 def _power(relation: _Relation, count: int) -> _Relation:
     """Return ``relation`` composed with itself ``count`` times; 0 times is the identity."""
     result = _identity(len(relation))
-    while count:
-        if count & 1:
+    # By squaring, over the bits of the count from the lowest on.
+    for bit in reversed(bin(count)[2:]):
+        if bit == "1":
             result = _compose(result, relation)
         relation = _compose(relation, relation)
-        count >>= 1
     return result
 
 
@@ -571,7 +573,8 @@ def _contains(intervals: Intervals, code_point: int) -> bool:
     return index >= 0 and code_point <= intervals[index][1]
 
 
-def _relation(node: Node, text: str, parts: list[_Relation]) -> _Relation:
+def _leaf(node: CharSet | Start | End, text: str) -> _Relation:
+    """Return the relation of a node that has no parts, over ``text``."""
     size = len(text) + 1
     if isinstance(node, CharSet):
         return [
@@ -581,9 +584,12 @@ def _relation(node: Node, text: str, parts: list[_Relation]) -> _Relation:
             for position in range(size)
         ]
     if isinstance(node, Start):
-        return [1] + [0] * (size - 1)
-    if isinstance(node, End):
-        return [0] * (size - 1) + [1 << (size - 1)]
+        return [1 if position == 0 else 0 for position in range(size)]
+    return [0] * (size - 1) + [1 << (size - 1)]
+
+
+def _combined(node: Seq | Alt | Repeat, parts: list[_Relation], size: int) -> _Relation:
+    """Return the relation of a node from those of its parts, over ``size`` positions."""
     if isinstance(node, Seq):
         result = _identity(size)
         for part in parts:
@@ -607,11 +613,12 @@ def search_tree(node: Node, text: str) -> bool:
     relations: dict[int, _Relation] = {}
     for index in reversed(range(len(nodes))):
         current = nodes[index]
-        parts: list[_Relation] = []
         if isinstance(current, Seq | Alt | Repeat):
             first = firsts[index]
             parts = [relations.pop(part) for part in range(first, first + len(_parts(current)))]
-        relations[index] = _relation(current, text, parts)
+            relations[index] = _combined(current, parts, len(text) + 1)
+        else:
+            relations[index] = _leaf(current, text)
     return any(relations[0])
 
 

@@ -14,6 +14,7 @@ from processgrid.core.schema.assignability.patterns import (
     Language,
     RepetitionError,
     TooLargeError,
+    _Automaton,  # pyright: ignore[reportPrivateUsage] - the guard of the closure
     check_repetitions,
     counterexample,
     representatives,
@@ -312,3 +313,12 @@ def test_a_deep_choice_is_compared() -> None:
     verdict = assignable(Type(deep), Type({"type": "string", "pattern": "^[a-y]$"}))
     assert verdict == NotAssignable("", "", "the source admits 'z'; the target does not", "z")
     assert compile_portable(chosen(1000)).search("z")
+
+
+def test_a_closure_that_takes_a_state_twice_is_stopped() -> None:
+    automaton = _Automaton(None)
+    assert automaton.closure(1 << automaton.begin) == 1 << automaton.begin | 1 << automaton.final
+    # Fewer states than the closure finds stand for one that takes a state again: a defect.
+    automaton.moves = automaton.moves[:1]
+    with pytest.raises(RuntimeError, match=r"^the closure takes a state twice$"):
+        automaton.closure(1 << automaton.begin, first=True)

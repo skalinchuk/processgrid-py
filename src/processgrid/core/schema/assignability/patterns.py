@@ -191,10 +191,10 @@ class _Automaton:
 
     def _close(self, states: int, *, first: bool, last: bool) -> int:
         found = states
-        # Each state is taken once, when it is first found: the work is that of the edges.
+        # Each state is taken once, when it is first found: the work is that of the edges. The list
+        # grows as it is read, never past the count of states; a longer one is a defect, and fails.
         pending = _members(states)
-        while pending:
-            state = pending.pop()
+        for state in pending:
             targets = self.empty[state]
             if first:
                 targets = targets + self.at_start[state]
@@ -204,6 +204,8 @@ class _Automaton:
                 if not found >> target & 1:
                     found |= 1 << target
                     pending.append(target)
+                    if len(pending) > len(self.moves):  # pragma: no mutate - see above
+                        raise RuntimeError("the closure takes a state twice")  # pragma: no mutate
         return found
 
     def initial(self) -> int:
