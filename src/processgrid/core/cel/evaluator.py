@@ -378,12 +378,24 @@ class _Evaluator:
                 "PGX306", expr.span, f"The value of '{name}' does not match its schema."
             )
             # The type keeps the kind of each value only; the schema asserts the rest.
-            if not Declared(self.checked.variables[name]).admits(value):
+            declared = Declared(self.checked.variables[name])
+            if not declared.admits(value):
                 raise mismatch
             try:
-                self.converted[name] = convert(value, self.checked.types[name])
+                converted = convert(value, self.checked.types[name])
             except MismatchError:
                 raise mismatch from None
+            # A number converted to the nearest double may no longer be one the schema admits,
+            # as 9007199254740993 under const: 9007199254740993 becomes 9007199254740992.
+            back = _to_json(converted, expr.span)
+            if back != value and not declared.admits(back):
+                raise _fail(
+                    "PGX306",
+                    expr.span,
+                    f"The value of '{name}' does not match its schema once its numbers are "
+                    "converted to double.",
+                )
+            self.converted[name] = converted
         return self.converted[name]
 
     def member(self, expr: Expr, operand: CelValue, name: str, span: Span) -> CelValue:

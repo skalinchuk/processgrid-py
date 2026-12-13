@@ -37,7 +37,7 @@ from processgrid.core.cel.types import (
     Union,
     Untyped,
 )
-from processgrid.core.diagnostics import ABSENT, Absent
+from processgrid.core.diagnostics import ABSENT, Absent, Span
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.schema.types import Type
 
@@ -915,3 +915,58 @@ def test_a_schema_whose_references_do_not_resolve_admits_nothing() -> None:
         "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}},
     }
     assert outcome("input.n", endless, {"n": 1, "t": 2}) == "PGX306"
+
+
+@pytest.mark.parametrize(
+    ("schema", "value", "expected"),
+    [
+        ({"type": "number", "const": 9007199254740993}, 9007199254740993, "PGX306"),
+        ({"type": "number", "enum": [9007199254740993, 1]}, 9007199254740993, "PGX306"),
+        (
+            {"type": "number", "enum": [9007199254740993, 9007199254740992]},
+            9007199254740993,
+            Decimal("9007199254740992.0"),
+        ),
+        ({"type": "number", "maximum": Decimal("0.1")}, Decimal("0.1"), Decimal("0.1")),
+        (
+            {"type": "number", "exclusiveMinimum": Decimal("0.1")},
+            Decimal("0.10000000000000000001"),
+            "PGX306",
+        ),
+        ({"type": "number", "multipleOf": Decimal("0.3")}, Decimal("0.3"), Decimal("0.3")),
+        (
+            {"type": "array", "items": {"type": "number", "const": 9007199254740993}},
+            [9007199254740993],
+            "PGX306",
+        ),
+        ({"type": "integer", "const": 9007199254740993}, 9007199254740993, 9007199254740993),
+    ],
+    ids=str,
+)
+def test_a_number_its_schema_no_longer_admits_once_converted_to_double_is_pgx306(
+    schema: JsonObject, value: JsonValue, expected: object
+) -> None:
+    assert outcome("input", schema, value) == expected
+
+
+def test_the_counterexample_of_a_double_that_leaves_its_const() -> None:
+    schema: JsonObject = {"type": "number", "const": 9007199254740993}
+    checked = check("input", {"input": Type(schema)})
+    assert isinstance(checked, Checked)
+    failed = evaluate(checked, {"input": 9007199254740993})
+    assert isinstance(failed, Failed)
+    (diagnostic,) = failed.diagnostics
+    assert (diagnostic.code, diagnostic.span) == ("PGX306", Span(0, 5))
+    assert "converted to double" in diagnostic.message
+    assert outcome("input", {"type": "number", "const": 9007199254740992}, 9007199254740992) == (
+        Decimal("9007199254740992.0")
+    )
+
+
+def test_a_number_that_changes_but_stays_admitted_is_converted() -> None:
+    exact = Decimal("0.30000000000000000001")
+    assert outcome("input", {"type": "number"}, exact) == Decimal("0.3")
+    assert outcome("input", {"type": "number", "minimum": Decimal("0.3")}, exact) == Decimal("0.3")
+    assert (
+        outcome("input", {"type": "number", "exclusiveMinimum": Decimal("0.3")}, exact) == "PGX306"
+    )

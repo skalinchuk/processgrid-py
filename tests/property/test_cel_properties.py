@@ -7,8 +7,9 @@ any input: text of any shape, in any form, with values of the declared types or 
 """
 
 import decimal
+from decimal import Decimal
 
-from hypothesis import event, given
+from hypothesis import event, example, given
 from hypothesis import strategies as st
 from tests.property.strategies import (
     any_json,
@@ -50,6 +51,22 @@ FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
 
 
 @given(checked_inputs())
+# A number that the nearest double does not keep: its schema, by const, admits only the number.
+@example(({"type": "number", "const": 9007199254740993}, "input", 9007199254740993))
+@example(
+    (
+        {"type": "number", "enum": [Decimal("0.30000000000000000001")]},
+        "input",
+        Decimal("0.30000000000000000001"),
+    )
+)
+@example(
+    (
+        {"type": "number", "exclusiveMinimum": Decimal("0.1")},
+        "input",
+        Decimal("0.10000000000000000001"),
+    )
+)
 def test_a_checked_expression_yields_a_value_of_its_type_or_a_declared_error(
     drawn: tuple[JsonObject, str, JsonValue],
 ) -> None:
