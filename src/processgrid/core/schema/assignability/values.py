@@ -48,10 +48,11 @@ def significand(number: Decimal) -> tuple[int, int, int]:
     if not number.is_finite():
         raise ValueError(f"{number} is not a finite number")
     sign, digits, exponent = number.as_tuple()
-    significant = "".join(map(str, digits)).rstrip("0")
-    if not significant:
+    kept = len(digits)
+    while kept and digits[kept - 1] == 0:
+        kept -= 1
+    if not kept:
         return 0, 0, 0
-    kept = len(significant)
     # The conversion of a decimal of exponent 0 to an int is exact, and writes no text.
     coefficient = int(Decimal((sign, digits[:kept], 0)))
     return coefficient, kept, int(exponent) + len(digits) - kept
