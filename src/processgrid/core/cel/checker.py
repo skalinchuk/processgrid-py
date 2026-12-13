@@ -1072,7 +1072,14 @@ class _Checker:
         operand = self.check(expr.operand, scope)
         found = operand.type
         if isinstance(found, Error):
-            return FAILED
+            # A mistake inside '!' keeps the facts its operand has, swapped, as '&&' does; '-'
+            # keeps none, since it takes a number.
+            negated = expr.op == "!"
+            return Result(
+                ERROR,
+                when_true=operand.when_false if negated else NO_FACTS,
+                when_false=operand.when_true if negated else NO_FACTS,
+            )
         if expr.op == "!":
             if found != BOOL:
                 return self.condition(expr.operand, operand, "({})")
@@ -1112,11 +1119,16 @@ class _Checker:
         for part, result in ((expr.left, left), (expr.right, right)):
             if not isinstance(result.type, Error) and result.type != BOOL:
                 failed.append(self.condition(part, result, "{}"))
-        if failed:
-            return FAILED
+        # The facts of the operands that are bools hold also when another operand is a mistake, so
+        # that the expression around it is checked with them and reports no second mistake.
+        known = NO_FACTS
+        for result in (left, right):
+            if result.type == BOOL:
+                known = known.merge(result.when_true if expr.op == "&&" else result.when_false)
+        found = ERROR if failed else BOOL
         if expr.op == "&&":
-            return Result(BOOL, when_true=left.when_true.merge(right.when_true))
-        return Result(BOOL, when_false=left.when_false.merge(right.when_false))
+            return Result(found, when_true=known)
+        return Result(found, when_false=known)
 
     def equality(self, expr: Binary, scope: Scope) -> Result:  # noqa: PLR0911 - one return for each case
         for side, other in ((expr.right, expr.left), (expr.left, expr.right)):

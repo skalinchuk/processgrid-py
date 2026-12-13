@@ -687,3 +687,75 @@ def test_a_pattern_of_any_nesting_is_checked_without_failing(depth: int) -> None
     assert found["code"] == "PGX212"
     assert "nested more than 100 deep" in str(found["message"])
 
+
+NARROWING = {
+    "input": Type(
+        {
+            "type": "object",
+            "properties": {
+                "o": {
+                    "type": ["object", "null"],
+                    "properties": {"p": {"type": ["integer", "null"]}},
+                    "required": ["p"],
+                    "additionalProperties": False,
+                },
+                "opt": {
+                    "type": "object",
+                    "properties": {"x": {"type": "integer"}},
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["o", "opt"],
+            "additionalProperties": False,
+        }
+    )
+}
+"""``input.o`` may be null; ``input.opt.x`` is optional."""
+
+
+def narrowing_codes(text: str) -> list[str]:
+    result = check(text, NARROWING)
+    assert isinstance(result, Rejected), text
+    return [diagnostic.code for diagnostic in result.diagnostics]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "input.o != null && input.opt.x > 0 && input.o.p == null",
+        "input.o != null && (input.opt.x > 0 && input.o.p == null)",
+        "input.o == null || input.opt.x > 0 || input.o.p == null",
+        "input.o == null || (input.opt.x > 0 || input.o.p == null)",
+        "input.o != null && input.opt.x > 0 ? input.o.p == null : false",
+        "input.o == null || input.opt.x > 0 ? true : input.o.p == null",
+        "!(input.o == null || input.opt.x > 0) && input.o.p == null",
+        "!(input.o != null && input.opt.x > 0) || input.o.p == null",
+        "input.opt.x > 0 && input.o != null && input.o.p == null",
+    ],
+)
+def test_a_mistake_in_a_logical_expression_keeps_the_facts_of_the_rest(text: str) -> None:
+    assert narrowing_codes(text) == ["PGX205"]
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        # Without the test of null, both mistakes are real.
+        ("input.opt.x > 0 && input.o.p == null", ["PGX205", "PGX206"]),
+        # The facts of '&&' hold where it is true, those of '||' where it is false.
+        ("input.o != null || input.opt.x > 0 || input.o.p == null", ["PGX205", "PGX206"]),
+        ("input.o == null && input.opt.x > 0 && input.o.p == null", ["PGX205", "PGX206"]),
+        ("input.o != null && input.opt.x > 0 ? false : input.o.p == null", ["PGX205", "PGX206"]),
+        ("!(input.o != null && input.opt.x > 0) && input.o.p == null", ["PGX205", "PGX206"]),
+        # An operand that is not a bool brings no facts.
+        ("input.o != null && 1 && input.o.p == null", ["PGX117"]),
+        ("-(input.o != null && input.opt.x > 0) && input.o.p == null", ["PGX205", "PGX206"]),
+        ("-(input.o == null || input.opt.x > 0) && input.o.p == null", ["PGX205", "PGX206"]),
+        ("-(input.o == null || input.opt.x > 0) || input.o.p == null", ["PGX205", "PGX206"]),
+        ("-(input.o != null && input.opt.x > 0) || input.o.p == null", ["PGX205", "PGX206"]),
+    ],
+)
+def test_the_facts_kept_past_a_mistake_are_only_those_that_hold(
+    text: str, found: list[str]
+) -> None:
+    assert narrowing_codes(text) == found
