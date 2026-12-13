@@ -422,6 +422,19 @@ def test_a_span_at_the_end_of_a_pattern() -> None:
     assert empty.span == Span(0, 1)
 
 
+@pytest.mark.parametrize("depth", [100, 101, 400, 1000])
+def test_a_pattern_of_any_nesting_is_checked_without_failing(depth: int) -> None:
+    pattern = "(" * depth + "a" + ")" * depth
+    diagnostics = check_profile(Type({"type": "string", "pattern": pattern}))
+    if depth <= 100:
+        assert diagnostics == ()
+        return
+    (diagnostic,) = diagnostics
+    assert (diagnostic.code, diagnostic.pointer) == ("PGV004", "/pattern")
+    assert diagnostic.span == Span(100, 101)
+    assert "nested more than 100 deep" in diagnostic.message
+
+
 def test_one_diagnostic_per_rule_and_place() -> None:
     schema: JsonValue = {"type": "integer", "const": Decimal("2.5"), "enum": [1]}
     diagnostics = check_profile(Type(schema))
