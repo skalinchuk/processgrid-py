@@ -324,7 +324,7 @@ def test_a_value_converts_by_its_type(value: JsonValue, found: PType, expected: 
         ({"qty": 1}, ITEM),
         ({"sku": "x", "other": 1}, ITEM),
         ({"sku": 1}, ITEM),
-        ({"sku": "x", "more": Decimal("NaN")}, OPEN),
+        ({"more": Decimal("9007199254740993.5")}, OPEN),
         ([], TAGGED),
         ({"k": "c"}, TAGGED),
         ({"k": 1}, TAGGED),
@@ -613,14 +613,60 @@ def test_a_function_that_the_checker_did_not_accept_is_an_internal_error() -> No
         evaluate(unknown, {})
 
 
-def test_a_value_of_no_known_type_converts_as_json() -> None:
-    converted = convert([Decimal("1.5"), {"n": Decimal("2.5")}], Untyped(Type({})))
-    assert converted == [1.5, {"n": 2.5}]
+def test_a_value_of_no_known_type_is_kept_as_it_is() -> None:
+    value: JsonValue = [Decimal("1.5"), {"n": Decimal("9007199254740993.5"), "m": [10**30]}]
+    converted = convert(value, Untyped(Type({})))
+    assert converted == value
     assert isinstance(converted, list)
     first, second = converted
-    assert type(first) is float
+    assert type(first) is Decimal
     assert isinstance(second, dict)
-    assert type(second["n"]) is float
+    assert type(second["n"]) is Decimal
+    assert second["m"] == [10**30]
+
+
+EXTRA: JsonValue = {
+    "sku": "x",
+    "big": Decimal("9007199254740993.5"),
+    "tiny": Decimal("1e-400"),
+    "huge": Decimal("1e400"),
+    "whole": 123456789012345678901234567890,
+    "nested": {"deeper": [Decimal("0.1000000000000000000001"), {"n": Decimal("-2.5e-30")}]},
+}
+"""An open object with undeclared members that a binary64 number would not keep exactly."""
+
+
+@pytest.mark.parametrize("text", ["input", "true ? input : input", "[input][0]", "{'o': input}"])
+def test_the_undeclared_members_of_an_open_object_are_kept_exactly(text: str) -> None:
+    schema: JsonObject = {
+        "type": "object",
+        "properties": {"sku": {"type": "string"}},
+        "required": ["sku"],
+        "additionalProperties": True,
+    }
+    checked = check(text, {"input": Type(schema)})
+    assert isinstance(checked, Checked)
+    result = evaluate(checked, {"input": EXTRA})
+    found = result["o"] if isinstance(result, dict) and "o" in result else result
+    assert not isinstance(found, Absent | Failed)
+    assert same_json(found, EXTRA), found
+    assert found == EXTRA
+
+
+def test_undeclared_members_compare_on_one_number_line() -> None:
+    schema: JsonObject = {"type": "object", "properties": {}, "additionalProperties": True}
+    variables = {"a": Type(schema), "b": Type(schema)}
+    checked = check("a == b", variables)
+    assert isinstance(checked, Checked)
+    assert evaluate(checked, {"a": {"x": 1}, "b": {"x": Decimal("1.0")}}) is True
+    assert evaluate(checked, {"a": {"x": [Decimal("2.5")]}, "b": {"x": [Decimal("2.50")]}}) is True
+    assert (
+        evaluate(
+            checked,
+            {"a": {"x": Decimal("9007199254740993")}, "b": {"x": Decimal("9007199254740992")}},
+        )
+        is False
+    )
 
 
 def test_a_member_reading_an_optional_field_of_a_union_is_absent() -> None:

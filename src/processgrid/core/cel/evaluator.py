@@ -63,9 +63,21 @@ from processgrid.core.cel.types import (
 from processgrid.core.diagnostics import ABSENT, Absent, Diagnostic, Span
 
 type CelValue = (
-    bool | int | float | str | Timestamp | Duration | list[CelValue] | dict[str, CelValue] | None
+    bool
+    | int
+    | float
+    | Decimal
+    | str
+    | Timestamp
+    | Duration
+    | list[CelValue]
+    | dict[str, CelValue]
+    | None
 )
-"""A value at run time: a ``double`` is a ``float``, a list a ``list`` and a map a ``dict``."""
+"""A value at run time: a ``double`` is a ``float``, a list a ``list`` and a map a ``dict``.
+
+A ``Decimal`` is a number of a member that an open object does not declare, kept as it is written.
+"""
 
 type Value = JsonValue
 """The value of an expression, as JSON data: a ``double`` is a ``Decimal`` of its shortest form."""
@@ -136,7 +148,7 @@ def _text(value: CelValue) -> str:
 def _to_json(value: CelValue, span: Span) -> JsonValue:
     """Convert a value of CEL to JSON data (``PGX307`` for a number that is not finite)."""
     match value:
-        case bool() | int() | str() | None:
+        case bool() | int() | Decimal() | str() | None:
             return value
         case float():
             if not math.isfinite(value):
@@ -164,13 +176,11 @@ class MismatchError(Exception):
 
 
 def _generic(value: JsonValue) -> CelValue:
-    """Convert a JSON value of no known schema: a member that an open object does not declare."""
+    """Keep a JSON value of no known type as it is: a member that an open object does not declare.
+
+    It cannot be read, only passed on with its object, so its numbers stay exact.
+    """
     match value:
-        case Decimal():
-            number = float(value)
-            if not math.isfinite(number):
-                raise MismatchError
-            return number
         case list():
             return [_generic(item) for item in value]
         case dict():
@@ -279,8 +289,8 @@ def equal(first: CelValue, second: CelValue) -> bool:
     """Equality of CEL: lists by element, maps by key, numbers on one number line."""
     if isinstance(first, bool) or isinstance(second, bool):
         return type(first) is type(second) and first == second
-    if isinstance(first, int | float):
-        return isinstance(second, int | float) and first == second
+    if isinstance(first, int | float | Decimal):
+        return isinstance(second, int | float | Decimal) and first == second
     if isinstance(first, list):
         return (
             isinstance(second, list)
