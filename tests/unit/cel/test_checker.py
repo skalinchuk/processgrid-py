@@ -759,3 +759,84 @@ def test_the_facts_kept_past_a_mistake_are_only_those_that_hold(
     text: str, found: list[str]
 ) -> None:
     assert narrowing_codes(text) == found
+
+
+# --- Types that differ only in the order their schemas list things ------------------------------
+
+XY: JsonObject = {"type": "string", "enum": ["x", "y"]}
+YX: JsonObject = {"type": "string", "enum": ["y", "x"]}
+VARIANT_A: JsonObject = {
+    "type": "object",
+    "properties": {"kind": {"type": "string", "const": "a"}, "n": {"type": "integer"}},
+    "required": ["kind", "n"],
+    "additionalProperties": False,
+}
+VARIANT_B: JsonObject = {
+    "type": "object",
+    "properties": {"kind": {"type": "string", "const": "b"}, "s": {"type": "string"}},
+    "required": ["kind", "s"],
+    "additionalProperties": False,
+}
+AB_UNION: JsonObject = {"oneOf": [VARIANT_A, VARIANT_B]}
+BA: list[JsonValue] = [VARIANT_B, VARIANT_A]
+BA_UNION: JsonObject = {"anyOf": BA}
+
+
+def _within(kind: str, schema: JsonObject) -> JsonObject:
+    match kind:
+        case "map":
+            return {"type": "object", "additionalProperties": schema}
+        case "list":
+            return {"type": "array", "items": schema}
+        case "object":
+            return {
+                "type": "object",
+                "properties": {"f": schema},
+                "required": ["f"],
+                "additionalProperties": False,
+            }
+        case _:
+            return schema
+
+
+@pytest.mark.parametrize("kind", ["plain", "map", "list", "object"])
+@pytest.mark.parametrize(
+    ("first", "second"), [(XY, YX), (AB_UNION, BA_UNION)], ids=["enum", "union"]
+)
+def test_a_conditional_joins_types_listed_in_another_order(
+    kind: str, first: JsonObject, second: JsonObject
+) -> None:
+    variables = {"a": Type(_within(kind, first)), "b": Type(_within(kind, second))}
+    for text in ("true ? a : b", "false ? b : a", "a == b", "[a, b]", "{'p': a, 'q': b}"):
+        assert isinstance(check(text, variables), Checked), text
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (
+            {"type": ["string", "null"], "enum": ["x", "y", None]},
+            {"type": ["null", "string"], "enum": [None, "y", "x"]},
+        ),
+        ({"oneOf": [VARIANT_A, VARIANT_B, {"type": "null"}]}, {"anyOf": [{"type": "null"}, *BA]}),
+    ],
+    ids=["enum", "union"],
+)
+def test_a_conditional_joins_nullable_types_listed_in_another_order(
+    first: JsonObject, second: JsonObject
+) -> None:
+    assert isinstance(check("true ? a : b", {"a": Type(first), "b": Type(second)}), Checked)
+
+
+def test_a_conditional_still_refuses_different_enumerations_and_variants() -> None:
+    other_enum: JsonObject = {"type": "string", "enum": ["x", "z"]}
+    variables = {
+        "a": Type(_within("map", XY)),
+        "b": Type(_within("map", other_enum)),
+        "u": Type(AB_UNION),
+        "v": Type({"oneOf": [VARIANT_A, {**VARIANT_B, "required": ["kind"]}]}),
+    }
+    for text in ("true ? a : b", "true ? u : v"):
+        result = check(text, variables)
+        assert isinstance(result, Rejected), text
+        assert [d.code for d in result.diagnostics] == ["PGX208"], text

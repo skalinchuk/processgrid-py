@@ -840,6 +840,31 @@ def pairs(draw: st.DrawFn) -> tuple[JsonObject, JsonObject]:  # noqa: PLR0911 - 
 _SPEC_FILES: dict[str, JsonValue] = {}
 
 
+_UNORDERED = frozenset({"enum", "required", "anyOf", "oneOf", "type"})
+"""The keywords whose lists mean the same in any order."""
+
+
+@st.composite
+def permuted(draw: st.DrawFn, value: JsonValue) -> JsonValue:
+    """Draw ``value`` with the lists and objects whose order means nothing in another order.
+
+    The members of every object, and the lists of ``enum``, ``required``, ``anyOf``, ``oneOf``
+    and ``type``, are drawn in any order; the items of ``prefixItems`` and other data keep theirs.
+    """
+    if isinstance(value, list):
+        return [draw(permuted(item)) for item in value]
+    if not isinstance(value, dict):
+        return value
+    names = draw(st.permutations(list(value)))
+    result: JsonObject = {}
+    for name in names:
+        member = draw(permuted(value[name])) if name not in ("const", "enum") else value[name]
+        if name in _UNORDERED and isinstance(member, list):
+            member = draw(st.permutations(member))
+        result[name] = member
+    return result
+
+
 decimal_contexts: st.SearchStrategy[decimal.Context] = st.builds(
     decimal.Context,
     prec=st.integers(min_value=1, max_value=100),

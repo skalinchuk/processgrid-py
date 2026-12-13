@@ -469,8 +469,14 @@ def _nullable_schema(inner: PType) -> JsonValue:
 # --- Common types -------------------------------------------------------------------------------
 
 
-def same(first: PType, second: PType) -> bool:
-    """Whether two types are equal: the order of the fields of an object does not matter."""
+def same(first: PType, second: PType) -> bool:  # noqa: PLR0911 - one return for each case
+    """Whether two types are equal, whatever the order their schemas list them in.
+
+    An object is its fields by name, an enumeration the set of its strings, and a union the
+    mapping of its tags to its variants.
+    """
+    if isinstance(first, Enum) and isinstance(second, Enum):
+        return set(first.values) == set(second.values)
     if isinstance(first, Object) and isinstance(second, Object):
         mine, theirs = dict(first.fields), dict(second.fields)
         return (
@@ -483,10 +489,11 @@ def same(first: PType, second: PType) -> bool:
             )
         )
     if isinstance(first, Union) and isinstance(second, Union):
+        variants, others = dict(first.live()), dict(second.live())
         return (
             first.tag == second.tag
-            and first.tags() == second.tags()
-            and all(map(same, _variants(first), _variants(second)))
+            and variants.keys() == others.keys()
+            and all(same(variants[tag], others[tag]) for tag in variants)
         )
     if isinstance(first, ListOf) and isinstance(second, ListOf):
         return same(first.element, second.element)
@@ -537,10 +544,6 @@ def _joined(first: Union, second: Union) -> Union | None:
 
 def _pair(tag: str, variant: Object) -> tuple[str, Object]:
     return tag, variant
-
-
-def _variants(union: Union) -> list[Object]:
-    return [variant for _, variant in union.live()]
 
 
 def _strip(found: PType) -> PType:

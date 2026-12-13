@@ -18,11 +18,28 @@ from tests.property.strategies import (
     expressions,
     input_types,
     instances,
+    permuted,
+    profile_types,
     validator,
 )
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel import Checked, Failed, Form, Value, check, evaluate
+from processgrid.core.cel.types import (
+    EmptyList,
+    Enum,
+    Error,
+    ListOf,
+    MapOf,
+    Nullable,
+    Object,
+    PType,
+    Scalar,
+    Union,
+    Untyped,
+    from_schema,
+    same,
+)
 from processgrid.core.diagnostics import ABSENT, Absent
 from processgrid.core.schema.types import Type
 
@@ -108,3 +125,40 @@ def test_the_result_does_not_depend_on_the_decimal_context(
     expected = _outcome(schema, expression, value)
     with decimal.localcontext(context):
         assert _outcome(schema, expression, value) == expected, (expression, value)
+
+
+def _typed(found: PType) -> bool:
+    """Whether ``found`` has a type everywhere: an untyped schema is told apart by its place."""
+    match found:
+        case Untyped() | Error():
+            return False
+        case Scalar() | Enum() | EmptyList():
+            return True
+        case ListOf(element=inner) | MapOf(value=inner) | Nullable(inner=inner):
+            return _typed(inner)
+        case Object():
+            return all(_typed(field.type) for _, field in found.fields)
+        case Union():
+            return all(_typed(variant) for _, variant in found.variants)
+
+
+@st.composite
+def reordered(draw: st.DrawFn) -> tuple[JsonObject, JsonValue]:
+    schema = draw(profile_types)
+    return schema, draw(permuted(schema))
+
+
+@given(reordered())
+def test_the_order_a_schema_lists_things_in_does_not_change_its_type(
+    drawn: tuple[JsonObject, JsonValue],
+) -> None:
+    schema, other = drawn
+    first, second = from_schema(Type(schema)), from_schema(Type(other))
+    if not _typed(first):
+        event("untyped")
+        return
+    assert same(first, second), (schema, other)
+    assert same(second, first), (schema, other)
+    variables = {"a": Type(schema), "b": Type(other)}
+    assert isinstance(check("true ? a : b", variables), Checked), (schema, other)
+    assert isinstance(check("[a, b, a]", variables), Checked), (schema, other)
