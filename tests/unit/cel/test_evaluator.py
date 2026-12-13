@@ -507,6 +507,52 @@ def test_the_edges_of_arithmetic_and_order(text: str, value: JsonValue) -> None:
     assert evaluated(text) == value
 
 
+NAN = "(0.0 / 0.0)"
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        *((f"{NAN} {op} 1.0", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"1.0 {op} {NAN}", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"{NAN} {op} {NAN}", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"{NAN} {op} 1", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+        *((f"1 {op} {NAN}", op == "!=") for op in ("<", "<=", ">", ">=", "==", "!=")),
+    ],
+    ids=plain,
+)
+def test_nan_is_in_no_order_and_equal_to_nothing(text: str, value: bool) -> None:
+    assert evaluated(text) is value
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("1 <= 1", True),
+        ("1 <= 2", True),
+        ("2 <= 1", False),
+        ("1 >= 1", True),
+        ("2 >= 1", True),
+        ("1 >= 2", False),
+        ("1.5 <= 1.5", True),
+        ("2.5 <= 1.5", False),
+        ("1.5 >= 2.5", False),
+        ("'a' <= 'a'", True),
+        ("'b' <= 'a'", False),
+        ("'a' >= 'b'", False),
+        ("'b' >= 'a'", True),
+        ("duration('1s') <= duration('1s')", True),
+        ("duration('2s') <= duration('1s')", False),
+        ("duration('1s') >= duration('2s')", False),
+        ("timestamp('2024-01-01T00:00:00Z') >= timestamp('2024-01-01T00:00:00Z')", True),
+        ("timestamp('2024-01-02T00:00:00Z') <= timestamp('2024-01-01T00:00:00Z')", False),
+    ],
+    ids=plain,
+)
+def test_the_inclusive_orders(text: str, value: bool) -> None:
+    assert evaluated(text) is value
+
+
 @pytest.mark.parametrize(
     "text",
     [

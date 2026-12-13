@@ -292,23 +292,31 @@ def equal(first: CelValue, second: CelValue) -> bool:
     return type(first) is type(second) and first == second
 
 
-def _less(first: CelValue, second: CelValue) -> bool:
+def _less(first: CelValue, second: CelValue, *, inclusive: bool = False) -> bool:
+    """Whether ``first`` comes before ``second``, or is equal to it when ``inclusive``.
+
+    The inclusive order is not the negation of the strict one: NaN is in no order, as in CEL.
+    """
     if isinstance(first, Timestamp | Duration):
         assert isinstance(second, Timestamp | Duration)  # noqa: S101 - the checker allowed one type
-        return first.nanos < second.nanos
+        return _before(first.nanos, second.nanos, inclusive=inclusive)
     if isinstance(first, str):
         assert isinstance(second, str)  # noqa: S101 - the checker allowed one type
-        return first < second
+        return first <= second if inclusive else first < second
     assert isinstance(first, int | float)  # noqa: S101 - the checker allowed only numbers here
     assert isinstance(second, int | float)  # noqa: S101 - the checker allowed only numbers here
-    return first < second
+    return _before(first, second, inclusive=inclusive)
+
+
+def _before(first: float, second: float, *, inclusive: bool) -> bool:
+    return first <= second if inclusive else first < second
 
 
 _ORDER: dict[str, Callable[[CelValue, CelValue], bool]] = {
     "<": _less,
     ">": lambda a, b: _less(b, a),
-    "<=": lambda a, b: not _less(b, a),
-    ">=": lambda a, b: not _less(a, b),
+    "<=": lambda a, b: _less(a, b, inclusive=True),
+    ">=": lambda a, b: _less(b, a, inclusive=True),
 }
 
 
