@@ -3,7 +3,8 @@
 Values are compared as JSON data: ``true`` is not ``1``, ``1`` is ``1.0``, and ``"1"`` is neither.
 Numbers are compared as the exact rationals they stand for, never as binary floating point. The
 exact integers grow with the exponents of the numbers, so a number beyond ``MAX_EXPONENT`` stops
-the comparison: ``TooLargeNumberError``, which the comparison answers as over its limits.
+the comparison: ``TooLargeNumberError``, which the comparison answers as over its limits. The limit
+is on the value, not on how it is written: insignificant zeroes are not counted.
 """
 
 from decimal import Decimal, localcontext
@@ -17,6 +18,8 @@ type Number = int | Decimal
 
 MAX_EXPONENT = 1000
 """The largest power of ten of a number compared exactly, and the most decimal places it has.
+
+The decimal places are those of its value: ``1.000`` has none, and ``0.0100`` has two.
 
 It is the limit the profile's own check puts on the exponents it computes with exactly. Within it
 the exact integers have a few thousand digits at most, and every step of the comparison is quick.
@@ -34,17 +37,41 @@ def is_number(value: JsonValue) -> TypeGuard[Number]:
     return isinstance(value, int | Decimal) and not isinstance(value, bool)
 
 
+def significand(number: Decimal) -> tuple[int, int, int]:
+    """Return a finite number as its coefficient, the number of its digits and its exponent.
+
+    The coefficient has no insignificant zeroes: ``1.000`` is 1, 1 digit and exponent 0, and
+    ``0.00`` is 0, no digit and exponent 0. It is built from the digits of the decimal, never by
+    reading a decimal string as an ``int``, which the interpreter refuses beyond its limit. A
+    number that is not finite is no JSON number: ``ValueError``.
+    """
+    if not number.is_finite():
+        raise ValueError(f"{number} is not a finite number")
+    sign, digits, exponent = number.as_tuple()
+    kept = len(digits)
+    while kept and digits[kept - 1] == 0:
+        kept -= 1
+    if not kept:
+        return 0, 0, 0
+    # The conversion of a decimal of exponent 0 to an int is exact, and writes no text.
+    coefficient = int(Decimal((sign, digits[:kept], 0)))
+    return coefficient, kept, int(exponent) + len(digits) - kept
+
+
 def exact(number: Number) -> Fraction:
     """Return the exact rational value of a JSON number.
 
     A number of 10 to the power ``MAX_EXPONENT`` + 1 or more, or with more than ``MAX_EXPONENT``
-    decimal places, raises ``TooLargeNumberError``: its exact value is not computed.
+    decimal places, raises ``TooLargeNumberError``: its exact value is not computed. Both are
+    measured on the value, without its insignificant zeroes.
     """
     if isinstance(number, Decimal):
-        places = len(number.as_tuple().digits) - 1 - number.adjusted()
-        if number.adjusted() > MAX_EXPONENT or places > MAX_EXPONENT:
+        coefficient, length, exponent = significand(number)
+        # The power of ten of the first digit, the same as the decimal's ``adjusted``.
+        if length - 1 + exponent > MAX_EXPONENT or -exponent > MAX_EXPONENT:
             raise TooLargeNumberError
-    elif abs(number) >= _TOO_LARGE:
+        return Fraction(coefficient) * Fraction(10) ** exponent
+    if abs(number) >= _TOO_LARGE:
         raise TooLargeNumberError
     return Fraction(number)
 

@@ -418,7 +418,13 @@ def test_a_finite_part_of_the_source_is_enumerated() -> None:
 
 def test_the_empty_string_stands_for_a_source_of_length_0_even_against_its_format() -> None:
     empty_date: JsonObject = {"type": "string", "maxLength": 0, "format": "date"}
-    assert decided_no(empty_date, empty_date).counterexample == ""
+    verdict = decided_no(empty_date, empty_date)
+    # The empty string is not a date: the source does not accept it, so it is no counterexample.
+    assert verdict.counterexample is ABSENT
+    assert verdict.reason == (
+        "the target rejects the value '', which stands for the source's values of its type "
+        "although the source does not accept it"
+    )
     yes(empty_date, {"type": "string", "maxLength": 0})
 
 
@@ -461,6 +467,23 @@ def test_formats_are_opaque() -> None:
     assert "format 'date'" in verdict.reason
     decided_no({"type": "string", "format": "date"}, {"type": "string", "format": "date-time"})
     decided_no({"type": "string", "format": "uuid"}, {"type": "string", "maxLength": 36})
+
+
+@pytest.mark.parametrize(
+    ("text", "valid"),
+    [
+        ("2016-12-31T23:59:60Z", True),
+        ("2017-01-01T08:59:60+09:00", True),
+        ("2026-03-02T12:34:60Z", False),
+        ("2026-03-15T23:59:60Z", False),
+    ],
+)
+def test_a_listed_leap_second_is_checked_against_the_format(text: str, valid: bool) -> None:
+    target: JsonObject = {"type": "string", "format": "date-time"}
+    if valid:
+        yes({"const": text}, target)
+    else:
+        assert decided_no({"const": text}, target).counterexample == text
 
 
 def test_lengths_alone() -> None:
@@ -698,6 +721,84 @@ def test_a_number_beyond_the_exponent_limit_is_over_the_limit() -> None:
     assert isinstance(answer({"const": 10**1001}, INTEGER), OverLimit)
 
 
+def test_a_string_the_source_format_excludes_is_no_counterexample() -> None:
+    date: JsonObject = {"type": "string", "format": "date"}
+    patterned: JsonObject = date | {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+    verdict = decided_no(date, patterned)
+    assert verdict == NotAssignable(
+        "",
+        "",
+        "the source's pattern and lengths admit strings that the target's do not; "
+        "the source's format is not used to exclude them",
+    )
+    # Without a format, the string found is a counterexample, and the reason names it.
+    plain: JsonObject = {"type": "string", "pattern": patterned["pattern"]}
+    assert decided_no(STRING, plain) == NotAssignable(
+        "", "", "the source admits ''; the target does not", ""
+    )
+
+
+def test_a_value_that_cannot_be_validated_is_no_counterexample() -> None:
+    # The source's pattern is not portable: the empty string that stands for the source cannot be
+    # validated against it, and is not given; the comparison itself never reads the pattern.
+    unchecked: JsonObject = {"type": "string", "maxLength": 0, "pattern": "(?=x)"}
+    verdict = decided_no(unchecked, {"type": "string", "minLength": 1})
+    assert verdict.counterexample is ABSENT
+    assert verdict.reason.startswith("the target rejects the value '', which stands for")
+    # With a portable pattern the source accepts, it is one.
+    accepted: JsonObject = {"type": "string", "maxLength": 0, "pattern": "^$"}
+    assert decided_no(accepted, {"type": "string", "minLength": 1}).counterexample == ""
+
+
+def test_a_number_source_with_only_integer_points_has_no_counterexample() -> None:
+    # Not integral by its type or step, so not assignable, though its one number is an integer.
+    verdict = decided_no({"type": "number", "minimum": 2, "maximum": 2}, INTEGER)
+    assert verdict.reason == "the source admits numbers that are not integers"
+    assert verdict.counterexample is ABSENT
+    halves: JsonObject = {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 2,
+        "multipleOf": Decimal("0.5"),
+    }
+    assert decided_no(halves, INTEGER).counterexample == Decimal("1.5")
+
+
+def test_a_counterexample_is_validated_through_the_references_of_its_position() -> None:
+    target: JsonObject = {
+        "anyOf": [{"$ref": "#/$defs/a"}, NULL],
+        "$defs": {"a": {"type": "string", "const": "a"}},
+    }
+    yes({"enum": ["a", None]}, target)
+    verdict = decided_no({"enum": ["a", "b"]}, target)
+    assert (verdict.counterexample, verdict.reason) == ("b", "the target rejects the value 'b'")
+
+
+def test_a_key_is_no_instance_of_its_map() -> None:
+    # The key schema of a map without propertyNames stands at the pointer of the map.
+    verdict = decided_no(a_map(INTEGER), a_map(INTEGER, {"pattern": "^a"}))
+    assert verdict.counterexample is ABSENT
+    assert verdict.reason == (
+        "the source's pattern and lengths admit strings that the target's do not"
+    )
+    keyed = a_map(INTEGER, {"maxLength": 3})
+    verdict = decided_no(keyed, a_map(INTEGER, {"pattern": "^a"}))
+    assert (verdict.source_pointer, verdict.counterexample) == ("/propertyNames", "")
+
+
+def test_insignificant_zeroes_count_for_nothing_against_the_limit() -> None:
+    padded = Decimal("1." + "0" * 1001)
+    yes({"const": 1}, INTEGER)
+    yes({"const": padded}, INTEGER)
+    yes({"const": Decimal("2." + "0" * 4300)}, {"type": "integer", "multipleOf": 2})
+    yes(INTEGER | {"minimum": padded, "maximum": Decimal("3." + "0" * 2000)}, INTEGER)
+    # The limit holds for a value whose own digits pass it, however they are padded.
+    beyond = Decimal("1." + "0" * 1000 + "1" + "0" * 2000)
+    assert isinstance(answer({"const": beyond}, NUMBER), OverLimit)
+    assert isinstance(answer({"const": Decimal("1" + "0" * 1001 + ".000")}, INTEGER), OverLimit)
+    yes({"const": Decimal("1." + "0" * 999 + "1" + "0" * 2000)}, NUMBER)
+
+
 def test_the_lengths_of_arrays() -> None:
     yes(array(minItems=2, maxItems=3), array(minItems=1, maxItems=3))
     yes(array(minItems=2, maxItems=1), array(maxItems=0))
@@ -780,7 +881,9 @@ def test_record_into_map() -> None:
     yes(record({"a": INTEGER}), a_map(NUMBER))
     yes(record({"ab": INTEGER}), a_map(NUMBER, {"maxLength": 2}))
     verdict = decided_no(record({"abc": INTEGER}), a_map(NUMBER, {"maxLength": 2}))
-    assert verdict.counterexample == "abc"
+    # A name is no instance of the record, so it is named in the reason, not given as one.
+    assert verdict.reason == "the target's keys exclude 'abc'"
+    assert verdict.counterexample is ABSENT
     assert verdict.target_pointer == "/propertyNames"
     verdict = decided_no(record({"a": STRING}), a_map(NUMBER))
     assert verdict.target_pointer == "/additionalProperties"
@@ -792,7 +895,8 @@ def test_record_into_map() -> None:
     decided_no(record({"a": STRING}, closed=False), a_map({}, {"pattern": "^a$"}))
     yes(record({"a": STRING}), a_map(STRING, {"pattern": "^a$"}))
     verdict = decided_no(record({"b": STRING}), a_map(STRING, {"pattern": "^a$"}))
-    assert verdict.counterexample == "b"
+    assert verdict.reason == "the target's keys exclude 'b'"
+    assert verdict.counterexample is ABSENT
 
 
 def test_map_into_map() -> None:
@@ -1098,7 +1202,7 @@ TAGGED_UNION: JsonObject = {"anyOf": [tagged("a"), tagged("b")]}
         (
             record({"abc": STRING}),
             a_map({}, {"maxLength": 2}),
-            NotAssignable("", "/propertyNames", "the target's keys exclude 'abc'", "abc"),
+            NotAssignable("", "/propertyNames", "the target's keys exclude 'abc'"),
         ),
         (
             record({}, closed=False),

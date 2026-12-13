@@ -101,12 +101,28 @@ def test_a_number_is_integral_however_it_is_written(number: int | Decimal, integ
         (Decimal("1.00"), 1, True),
         (Decimal("1.20"), 1, False),
         (Decimal("1.01"), 1, False),
+        # Insignificant zeroes, however many, change nothing.
+        (Decimal("2." + "0" * 4300), 2, True),
+        (Decimal("3." + "0" * 4300), 2, False),
+        (Decimal("2" + "0" * 5000), Decimal("4." + "0" * 4400), True),
+        (Decimal("1" + "0" * 5000 + "1"), 10, False),
+        (6, Decimal("1.50" + "0" * 4300), True),
+        (Decimal("0.1"), Decimal("0.0100"), True),
+        (Decimal("0.0100"), Decimal("0.1"), False),
+        (Decimal("0." + "0" * 5000), 7, True),
     ],
 )
 def test_multiples_are_decided_exactly(
     number: int | Decimal, step: int | Decimal, multiple: bool
 ) -> None:
     assert is_multiple(number, step) is multiple
+
+
+def test_insignificant_zeroes_change_no_validation() -> None:
+    check = checker({"type": "integer", "multipleOf": 2})
+    assert check(Decimal("2." + "0" * 4300)) == []
+    assert check(Decimal("3." + "0" * 4300)) == [("PGS017", "")]
+    assert check(Decimal("2." + "0" * 4300 + "1")) == [("PGS002", ""), ("PGS017", "")]
 
 
 def test_numbers_are_validated_exactly() -> None:
@@ -142,6 +158,23 @@ def test_a_format_is_asserted() -> None:
     assert checker({"type": "string", "format": ["date"]})("x") == []
     (diagnostic,) = with_schema({"format": "date"}).validate("2026-02-30", TEST_PATH)
     assert "'2026-02-30' is not a date" in diagnostic.message
+
+
+LEAP_SECONDS = {
+    "2016-12-31T23:59:60Z": True,
+    "2017-01-01T08:59:60+09:00": True,
+    "2026-03-02T12:34:60Z": False,
+    "2026-03-15T23:59:60Z": False,
+}
+"""A leap second at an insertion, the same with an offset, and two that are none."""
+
+
+@pytest.mark.parametrize(("text", "valid"), LEAP_SECONDS.items())
+def test_a_leap_second_is_a_date_time_only_at_the_end_of_a_month_in_utc(
+    text: str, valid: bool
+) -> None:
+    check = checker({"type": "string", "format": "date-time"})
+    assert check(text) == ([] if valid else [("PGS015", "")])
 
 
 def test_a_pattern_has_the_profile_meaning() -> None:
@@ -766,7 +799,7 @@ def test_a_cycle_of_inclusions_ends() -> None:
 # --- Schemas that do not decide or forbid everything --------------------------------------------
 
 
-def test_a_not_of_the_empty_schema_is_a_false_schema() -> None:
+def test_a_not_of_the_empty_schema_object_is_a_false_schema() -> None:
     check = checker(
         {
             "type": "object",
@@ -774,7 +807,11 @@ def test_a_not_of_the_empty_schema_is_a_false_schema() -> None:
         }
     )
     assert check({"a": 1}) == [("PGS099", "/a")]
-    assert check({"b": [1]}) == [("PGS099", "/b")]
+    # Only the empty object takes the fallback code: a not of true keeps the code of not, as
+    # the table of locations of the diagnostics gives it.
+    assert check({"b": [1]}) == [("PGS020", "/b")]
+    assert checker({"not": True})(1) == [("PGS020", "")]
+    assert checker({"not": {}})(1) == [("PGS099", "")]
     # A not of any other schema keeps its own code.
     assert check({"c": "x"}) == [("PGS020", "/c")]
     assert check({}) == []
@@ -846,6 +883,43 @@ def test_a_reference_that_is_not_reached_decides_nothing() -> None:
     )
     assert check({"n": "x"}) == [("PGS002", "/n")]
     assert check({}) == []
+
+
+def test_a_reference_that_cannot_be_resolved_is_no_evidence_of_a_discriminator() -> None:
+    kind: JsonObject = {"$ref": "#/$defs/missing"}
+    tagged: JsonObject = {"type": "object", "required": ["kind"], "properties": {"kind": kind}}
+    check = checker({"anyOf": [tagged, {"type": "array"}]})
+    # The member is missing: the validation never follows the reference, and the failure it found
+    # is reduced as it is, without the reference read for a discriminator.
+    assert check({}) == [("PGS001", "")]
+    # The member is there: the validation follows the reference and leaves the document undecided.
+    assert check({"kind": "a"}) == [("PGS021", "")]
+    assert check([]) == []
+    # Beside a branch that fixes the member, and one whose reference leads on for ever: no branch
+    # is ruled out, and no discriminator is found, so the union is reported at the value.
+    fixed: JsonObject = {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {"kind": {"const": "b"}},
+    }
+    loop: JsonObject = {"$ref": "#/$defs/loop"}
+    looped: JsonObject = {"type": "object", "required": ["kind"], "properties": {"kind": loop}}
+    schema: JsonObject = {"anyOf": [tagged, fixed, looped], "$defs": {"loop": loop}}
+    assert checker(schema)({}) == [("PGS019", "")]
+
+
+def test_a_branch_of_a_union_left_undecided_holds_no_type_position() -> None:
+    missing: JsonObject = {"properties": {"k": {"$ref": "#/$defs/missing"}, "t": TYPE}}
+    loop: JsonObject = {"properties": {"k": {"$ref": "#/$defs/loop"}, "t": TYPE}}
+    schema: JsonObject = {"anyOf": [{"properties": {"t": {}}}, missing, loop]}
+    schema["$defs"] = {"loop": {"$ref": "#/$defs/loop"}}
+    assert checker(schema)({"k": 1, "t": {}}) == []
+    assert positions(schema, {"k": 1, "t": {}}) == ()
+    # The schema of a member that patternProperties admits is not the additional one.
+    beside: JsonObject = {"patternProperties": {"^t": TYPE}}
+    beside["additionalProperties"] = {"$ref": "#/$defs/missing"}
+    assert checker(beside)({"t": {}}) == []
+    assert positions(beside, {"t": {}}) == ()
 
 
 def test_recursion_through_a_schema_is_not_an_endless_reference() -> None:

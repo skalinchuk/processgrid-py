@@ -62,9 +62,43 @@ type Walk = Generator[Request, Verdict, Verdict]
 
 
 def _no(
-    source: Node, target: Node, reason: str, counterexample: JsonValue | Absent = ABSENT
+    source: Node,
+    target: Node,
+    reason: str,
+    counterexample: JsonValue | Absent = ABSENT,
+    *,
+    unwitnessed: str | None = None,
 ) -> NotAssignable:
+    """Answer "not assignable" at the two positions, with ``counterexample`` if it is one.
+
+    A candidate is given only when it is valid against the source and invalid against the target,
+    each by its whole schema: a step that compares only part of a schema (the pattern of a source
+    whose format excludes the string found, or the empty string that stands for a source of length
+    0) can find a value that is not one. Without it, the answer is the same, with the reason
+    ``unwitnessed`` when the given one is about the value.
+    """
+    if not isinstance(counterexample, Absent) and not _witnesses(counterexample, source, target):
+        return NotAssignable(source.pointer, target.pointer, unwitnessed or reason)
     return NotAssignable(source.pointer, target.pointer, reason, counterexample)
+
+
+def _witnesses(value: JsonValue, source: Node, target: Node) -> bool:
+    """Tell whether ``value`` is valid against the source and invalid against the target.
+
+    Each is the schema of its document at the pointer the answer names, not a schema the
+    comparison made there: the key schema ``{}`` of a map without ``propertyNames`` stands at the
+    pointer of the map, and a name valid against it is no instance of the map.
+    """
+    try:
+        return valid(value, _written(source)) and not valid(value, _written(target))
+    except (UndecidedError, TooLargeNumberError):
+        # A value that cannot be validated is not shown to be a counterexample.
+        return False
+
+
+def _written(node: Node) -> Node:
+    """Return the position of the schema the document holds at the pointer of ``node``."""
+    return node.at(Type(node.document, node.pointer).schema, node.pointer)
 
 
 def is_anything(schema: JsonObject) -> bool:
@@ -211,7 +245,14 @@ class _Comparison:
         """Check that every value of a finite source is valid against the target."""
         for value in values:
             if not valid(value, target):
-                return _no(source, target, f"the target rejects the value {value!r}", value)
+                return _no(
+                    source,
+                    target,
+                    f"the target rejects the value {value!r}",
+                    value,
+                    unwitnessed=f"the target rejects the value {value!r}, which stands for the "
+                    "source's values of its type although the source does not accept it",
+                )
         return _YES
 
     # One return for each step of the algorithm, in the order of the specification.
@@ -248,16 +289,13 @@ class _Comparison:
                 return self._numbers(source, target)
             # ``None`` would be as false as ``False``: the mutants of this line are equivalent.
             found = numbers(source.schema, integer=False)  # pragma: no mutate - see above
-            fractional = (
-                off_step(found, Fraction(1))
-                if found.points is None
-                else next((point for point in found.points if point.denominator != 1), None)
-            )
+            # A number of the source off the step 1 when it has one; when every point it lists is
+            # an integer, the one found is not a counterexample, and ``_no`` gives none.
             return _no(
                 source,
                 target,
                 "the source admits numbers that are not integers",
-                ABSENT if fractional is None else to_json_number(fractional),
+                to_json_number(off_step(found, Fraction(1))),
             )
         return _no(source, target, f"the source admits {name} values; the target does not")
 
@@ -485,7 +523,8 @@ class _Comparison:
         values = target.child("additionalProperties")
         for name in _members(source.schema):
             if not valid(name, keys):
-                return _no(source, keys, f"the target's keys exclude {name!r}", name)
+                # A name is no instance of the record, so it is no counterexample.
+                return _no(source, keys, f"the target's keys exclude {name!r}")
             verdict = yield source.property(name), values
             if verdict != _YES:
                 return verdict
@@ -547,7 +586,16 @@ def _languages(source: Node, target: Node) -> Verdict:
         )
     if found is None:
         return _YES
-    return _no(source, target, f"the source admits {found!r}; the target does not", found)
+    unwitnessed = "the source's pattern and lengths admit strings that the target's do not"
+    if "format" in source.schema:
+        unwitnessed += "; the source's format is not used to exclude them"
+    return _no(
+        source,
+        target,
+        f"the source admits {found!r}; the target does not",
+        found,
+        unwitnessed=unwitnessed,
+    )
 
 
 def _followed(node: Node) -> Node:

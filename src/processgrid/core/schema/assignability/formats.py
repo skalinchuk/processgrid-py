@@ -11,7 +11,7 @@ from collections.abc import Callable
 _DIGITS = re.compile(r"[0-9]+")
 _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 _TIME = re.compile(
-    r"([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(?:[Zz]|[+-]([0-9]{2}):([0-9]{2}))"
+    r"([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))"
 )
 _DURATION_TIME = r"T(?:[0-9]+H(?:[0-9]+M(?:[0-9]+S)?)?|[0-9]+M(?:[0-9]+S)?|[0-9]+S)"
 _DURATION_DATE = r"(?:[0-9]+D|[0-9]+M(?:[0-9]+D)?|[0-9]+Y(?:[0-9]+M(?:[0-9]+D)?)?)"
@@ -33,6 +33,9 @@ _IP_FUTURE = re.compile(r"[Vv][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+")
 _PORT = re.compile(r"[0-9]*")
 
 _LAST_HOUR, _LAST_MINUTE, _LAST_SECOND = 23, 59, 60
+# The minute of a leap second in UTC, counted from the start of the day of the local date: 23:59
+# of that day, or of the day before it (the local date is then the first of a month).
+_LEAP_MINUTE, _LEAP_MINUTE_BEFORE = 23 * 60 + 59, -1
 _MONTHS, _LAST_BYTE, _BYTES, _GROUPS = 12, 255, 4, 8
 _MAX_HOSTNAME = 253
 
@@ -57,22 +60,58 @@ def date(text: str) -> bool:
     return 1 <= month <= _MONTHS and 1 <= day <= _days(year, month)
 
 
-def time(text: str) -> bool:
-    """``full-time`` of RFC 3339, with its offset; ``Z`` may be lower case."""
+def _clock(text: str) -> tuple[int, int] | None:
+    """Read a ``full-time``: its minute in UTC and its second; ``None`` if it is not one.
+
+    The minute is counted from the start of the local day: the local one less the offset, from
+    -1439 to 2878.
+    """
     found = _match(_TIME, text)
     if found is None:
-        return False
+        return None
     hour, minute, second = int(found[1]), int(found[2]), int(found[3])
     if hour > _LAST_HOUR or minute > _LAST_MINUTE or second > _LAST_SECOND:
+        return None
+    hours, minutes = int(found[5] or "00"), int(found[6] or "00")
+    if hours > _LAST_HOUR or minutes > _LAST_MINUTE:
+        return None
+    offset = hours * 60 + minutes
+    return hour * 60 + minute - (-offset if found[4] == "-" else offset), second
+
+
+def time(text: str) -> bool:
+    """``full-time`` of RFC 3339, with its offset; ``Z`` may be lower case.
+
+    Second 60, a leap second, is only in the last minute of a day in UTC (RFC 3339, section 5.7):
+    the local time less the offset is 23:59.
+    """
+    clock = _clock(text)
+    if clock is None:
         return False
-    hours, minutes = found[4] or "00", found[5] or "00"
-    return int(hours) <= _LAST_HOUR and int(minutes) <= _LAST_MINUTE
+    minute, second = clock
+    return second < _LAST_SECOND or minute in (_LEAP_MINUTE, _LEAP_MINUTE_BEFORE)
 
 
 def date_time(text: str) -> bool:
-    """``date-time`` of RFC 3339: a ``full-date``, ``T`` (or ``t``) and a ``full-time``."""
+    """``date-time`` of RFC 3339: a ``full-date``, ``T`` (or ``t``) and a ``full-time``.
+
+    Second 60, a leap second, is only at the end of a month in UTC (RFC 3339, section 5.7, and
+    Appendix D): the local date and time less the offset are 23:59 of the last day of a month.
+    Which months had one is not checked: that is a table of the past, which a format cannot keep
+    up to date.
+    """
     day, separator, rest = text[:10], text[10:11], text[11:]
-    return separator in ("T", "t") and date(day) and time(rest)
+    clock = _clock(rest)
+    if separator not in ("T", "t") or not date(day) or clock is None:
+        return False
+    minute, second = clock
+    if second < _LAST_SECOND:
+        return True
+    year, month, of_month = int(day[:4]), int(day[5:7]), int(day[8:])
+    if minute == _LEAP_MINUTE:
+        return of_month == _days(year, month)
+    # 23:59 of the day before, which is the last of its month if this one is the first.
+    return minute == _LEAP_MINUTE_BEFORE and of_month == 1
 
 
 def duration(text: str) -> bool:

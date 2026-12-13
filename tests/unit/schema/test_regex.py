@@ -7,12 +7,19 @@ import pytest
 from processgrid.core.schema.regex import (
     ANY_BUT_LINE_TERMINATORS,
     DIGITS,
-    MAX_GROUP_DEPTH,
+    RE_DEPTH,
     SPACE,
     WORD,
+    PortablePattern,
+    _compose,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
     _Parser,  # pyright: ignore[reportPrivateUsage] - the guard against a parser that is stuck
+    _power,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
+    _repeated,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
+    _union,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
     compile_portable,
+    depth,
     parse_portable,
+    search_tree,
     to_python,
 )
 from processgrid.core.schema.regex_syntax import (
@@ -447,7 +454,9 @@ def test_the_set_of_a_class(pattern: str, intervals: tuple[tuple[int, int], ...]
         ("\\t\\v", Seq((CharSet(((9, 9),)), CharSet(((11, 11),))))),
         ("\\$", Seq((CharSet(((0x24, 0x24),)),))),
         ("^$", Seq((Start(), End()))),
-        ("(a)", Seq((Seq((CharSet(((0x61, 0x61),)),)),))),
+        # A group of one item only groups it, and leaves nothing in the tree.
+        ("(a)", Seq((CharSet(((0x61, 0x61),)),))),
+        ("((ab))", Seq((Seq((CharSet(((0x61, 0x61),)), CharSet(((0x62, 0x62),)))),))),
         (
             "(?:a|b)c",
             Seq(
@@ -460,7 +469,8 @@ def test_the_set_of_a_class(pattern: str, intervals: tuple[tuple[int, int], ...]
         ("a{12,345}?", Seq((Repeat(CharSet(((0x61, 0x61),)), 12, 345),))),
         ("a{0}", Seq((Repeat(CharSet(((0x61, 0x61),)), 0, 0),))),
         ("a*", Seq((Repeat(CharSet(((0x61, 0x61),)), 0, None),))),
-        ("(a)?b", Seq((Repeat(Seq((CharSet(((0x61, 0x61),)),)), 0, 1), CharSet(((0x62, 0x62),))))),
+        ("(a)?b", Seq((Repeat(CharSet(((0x61, 0x61),)), 0, 1), CharSet(((0x62, 0x62),))))),
+        ("(a|)", Seq((Alt((Seq((CharSet(((0x61, 0x61),)),)), Seq(()))),))),
     ],
 )
 def test_the_tree_of_each_construct(pattern: str, tree: object) -> None:
@@ -501,31 +511,84 @@ def nested(kind: str, depth: int) -> str:
     return opening * depth + middle + closing * depth
 
 
+def matched(compiled: PortablePattern) -> str:
+    """Return how a compiled pattern is matched: by ``re``, or by its tree."""
+    inner = compiled._compiled  # pyright: ignore[reportPrivateUsage] - the matcher chosen
+    return "tree" if inner is None else "re"
+
+
 @pytest.mark.parametrize("kind", sorted(NESTINGS))
-def test_groups_nested_to_the_limit_are_read_and_compiled(kind: str) -> None:
-    assert MAX_GROUP_DEPTH == 100
-    compiled = compile_portable("^" + nested(kind, MAX_GROUP_DEPTH) + "$")
+@pytest.mark.parametrize("deep", [RE_DEPTH, RE_DEPTH + 1, 1000, 10_000])
+def test_groups_nested_to_any_depth_are_read_and_matched(kind: str, deep: int) -> None:
+    compiled = compile_portable("^" + nested(kind, deep) + "$")
     assert compiled.search("b" if kind.endswith("alternatives") else "a")
+    assert not compiled.search("x")
+    assert compiled.search("") is (kind in ("repeated", "optional"))
+
+
+@pytest.mark.parametrize("deep", [1, RE_DEPTH + 1, 1000, 10_000, 100_000])
+def test_groups_that_only_group_leave_nothing_in_the_tree(deep: int) -> None:
+    letter = CharSet(((0x61, 0x61),))
+    assert parse_portable(nested("plain", deep)) == Seq((letter,))
+    assert parse_portable(nested("non-capturing", deep) + "b") == Seq(
+        (letter, CharSet(((0x62, 0x62),)))
+    )
+    compiled = compile_portable(nested("plain", deep))
+    assert matched(compiled) == "re"
+    assert compiled.search("xa")
     assert not compiled.search("x")
 
 
-@pytest.mark.parametrize("kind", sorted(NESTINGS))
-@pytest.mark.parametrize("depth", [MAX_GROUP_DEPTH + 1, 1000, 100_000])
-def test_groups_nested_beyond_the_limit_are_refused(kind: str, depth: int) -> None:
-    opening = NESTINGS[kind][0]
-    with pytest.raises(NotPortableError) as raised:
-        parse_portable(nested(kind, depth))
-    assert raised.value.position == MAX_GROUP_DEPTH * len(opening)
-    assert raised.value.reason == (
-        "groups are nested more than 100 deep, more than this engine supports"
-    )
+def test_patterns_deeper_than_re_takes_are_matched_by_their_tree() -> None:
+    assert RE_DEPTH == 100
+    for kind in ("repeated", "optional", "alternatives"):
+        assert depth(parse_portable(nested(kind, RE_DEPTH))) == RE_DEPTH, kind
+        assert matched(compile_portable(nested(kind, RE_DEPTH))) == "re", kind
+        assert depth(parse_portable(nested(kind, RE_DEPTH + 1))) == RE_DEPTH + 1, kind
+        assert matched(compile_portable(nested(kind, RE_DEPTH + 1))) == "tree", kind
+    # A repeated choice counts twice.
+    assert depth(parse_portable(nested("repeated alternatives", 50))) == RE_DEPTH
+    assert matched(compile_portable(nested("repeated alternatives", 51))) == "tree"
+    # A choice and a repetition each count once; a sequence, a class and an anchor not at all.
+    assert depth(parse_portable("^ab[c]$")) == 0
+    assert depth(parse_portable("a|b")) == 1
+    assert depth(parse_portable("(a|b)*c(d|(e|f)g)")) == 2
+    assert depth(parse_portable("(a|b)*c(d|(e|f)*g)")) == 3
+    # An empty option nests nothing.
+    assert depth(parse_portable("(a|)")) == 1
 
 
 def test_the_depth_counts_open_groups_only() -> None:
-    side_by_side = "(a)" * (MAX_GROUP_DEPTH + 1)
-    assert compile_portable(side_by_side).search("a" * (MAX_GROUP_DEPTH + 1))
-    closed_then_nested = "(a)" + nested("plain", MAX_GROUP_DEPTH)
-    assert compile_portable(closed_then_nested).search("aa")
+    side_by_side = "(a|b)" * (RE_DEPTH + 1)
+    assert matched(compile_portable(side_by_side)) == "re"
+    assert compile_portable(side_by_side).search("a" * (RE_DEPTH + 1))
+    closed_then_nested = "(a)" + nested("alternatives", RE_DEPTH)
+    assert compile_portable(closed_then_nested).search("ab")
+
+
+def choices(deep: int) -> str:
+    """``(a|(b|(c|…)))``, ``deep`` choices deep, the letters taken in turn."""
+    letters = [chr(0x61 + index % 26) for index in range(deep + 1)]
+    return "(" + "|(".join(letters[:-1]) + "|" + letters[-1] + ")" * deep
+
+
+def steps(deep: int) -> str:
+    """``(x|y(x|y(…)))``: a choice inside a sequence inside a choice, ``deep`` times."""
+    return "(x|y" * deep + ")" * deep
+
+
+def test_a_deep_choice_is_matched_by_its_tree() -> None:
+    compiled = compile_portable("^" + choices(1000) + "$")
+    assert matched(compiled) == "tree"
+    assert compiled.search("a")
+    assert compiled.search("l")
+    assert not compiled.search("ab")
+    walk = compile_portable("^" + steps(300) + "$")
+    assert matched(walk) == "tree"
+    assert walk.search("y" * 299 + "x")
+    assert walk.search("y" * 300)
+    assert not walk.search("y" * 301)
+    assert not walk.search("y" * 10 + "xy")
 
 
 def test_the_python_pattern_grows_with_the_pattern_not_with_its_nesting() -> None:
@@ -535,6 +598,102 @@ def test_the_python_pattern_grows_with_the_pattern_not_with_its_nesting() -> Non
         assert long - short == short - len(compile_portable(nested(kind, 0)).python), kind
     assert to_python(Repeat(CharSet(((0x61, 0x61),)), 0, None)) == "(?:[\\U00000061]){0,}"
     assert to_python(Repeat(CharSet(((0x61, 0x61),)), 2, 7)) == "(?:[\\U00000061]){2,7}"
+    a, b = CharSet(((0x61, 0x61),)), CharSet(((0x62, 0x62),))
+    assert to_python(Alt((Seq((a, b)), Seq(()), b))) == (
+        "(?:[\\U00000061][\\U00000062]||[\\U00000062])"
+    )
+    assert to_python(Seq((Start(), Alt((a,)), End()))) == "\\A(?:[\\U00000061])\\Z"
+    # The pattern of a deep tree is written in time and length that grow with the tree only.
+    assert len(compile_portable(nested("repeated alternatives", 10_000)).python) < 10**6
+
+
+# A relation lists, for each position, the positions a node started there can end at, as bits.
+SHIFT = [0b0010, 0b0100, 0b1000, 0]
+"""One step forward, as a code point that every position has: 0 to 1, 1 to 2, 2 to 3."""
+
+
+def test_relations_compose_union_and_repeat() -> None:
+    assert _compose([0b011, 0b100, 0], [0b010, 0b100, 0b001]) == [0b110, 0b001, 0]
+    assert _union([0b01, 0, 0b10], [0b10, 0, 0b10]) == [0b11, 0, 0b10]
+    either = _union(SHIFT, [0b0001, 0b0010, 0b0100, 0b1000])
+    assert _power(SHIFT, 0) == [0b0001, 0b0010, 0b0100, 0b1000]
+    assert _power(SHIFT, 1) == SHIFT
+    assert _power(SHIFT, 2) == [0b0100, 0b1000, 0, 0]
+    assert _power(SHIFT, 3) == [0b1000, 0, 0, 0]
+    assert _power(either, 2) == [0b0111, 0b1110, 0b1100, 0b1000]
+    assert _power(either, 5) == [0b1111, 0b1110, 0b1100, 0b1000]
+    # From 1 to 2 steps; at least 2; any number; and counts past the positions alike.
+    assert _repeated(SHIFT, 1, 2) == [0b0110, 0b1100, 0b1000, 0]
+    assert _repeated(SHIFT, 2, None) == [0b1100, 0b1000, 0, 0]
+    assert _repeated(SHIFT, 0, None) == [0b1111, 0b1110, 0b1100, 0b1000]
+    assert _repeated(SHIFT, 3, 3) == [0b1000, 0, 0, 0]
+    assert _repeated(SHIFT, 4, 2**63) == [0, 0, 0, 0]
+    assert _repeated(either, 2**63, 2**63) == [0b1111, 0b1110, 0b1100, 0b1000]
+    assert _repeated(either, 0, 1) == either
+
+
+# The tree is matched as ``re`` matches the pattern written from it.
+TREE_TRIPLES = [
+    ("^a{5}$", "aaaaa", True),
+    ("^a{5}$", "aaaa", False),
+    ("^a{5}$", "aaaaaa", False),
+    ("^a{2,3}$", "a", False),
+    ("^a{2,3}$", "aaa", True),
+    ("^a{2,3}$", "aaaa", False),
+    ("^a{2,}$", "aaaaaaa", True),
+    ("^(ab)*$", "abab", True),
+    ("^(ab)*$", "aba", False),
+    ("^(a|)*$", "", True),
+    ("^(a|){3}b$", "ab", True),
+    ("^(a|){0}b$", "ab", False),
+    ("(^|$)*x", "x", True),
+    ("^$", "", True),
+    ("^$", "a", False),
+    ("a$", "ba", True),
+    ("a$", "ab", False),
+    ("^b", "ab", False),
+    ("b^a", "ab", False),
+    ("(^|b)a", "ba", True),
+    ("(^|b)a", "ca", False),
+    ("a(b|$)", "ac", False),
+    ("a(b|$)", "ca", True),
+    ("b", "ab", True),
+    ("", "", True),
+    ("[^a]", "a", False),
+    ("[^a]", "", False),
+    ("\\u00e9.", "\u00e9\n", False),
+    ("\\u00e9.", "\u00e9\u00e9", True),
+    ("^(a{4294967296}|b)$", "b", True),
+    ("^(a{4294967296}|b)$", "aaaa", False),
+    ("^a{0,4294967296}$", "aaaa", True),
+    ("^a{4294967296,}$", "aaaa", False),
+    ("^(a*)*b{1,2}$", "aaabb", True),
+    ("^(a*)*b{1,2}$", "aaabbb", False),
+]
+
+
+@pytest.mark.parametrize(("pattern", "text", "matches"), TREE_TRIPLES)
+def test_the_tree_is_matched_as_re_matches_it(pattern: str, text: str, matches: bool) -> None:
+    compiled = compile_portable(pattern)
+    assert matched(compiled) == "re"
+    assert compiled.search(text) is matches
+    assert search_tree(compiled.tree, text) is matches
+
+
+def test_a_pattern_re_takes_is_searched_by_re() -> None:
+    compiled = compile_portable("a")
+    # Stand-in for the compiled pattern, which the tree of "a" does not match: the one used.
+    other = PortablePattern(compiled.source, compiled.tree, compiled.python, re.compile("b"))
+    assert other.search("b")
+    assert not other.search("a")
+
+
+@pytest.mark.parametrize(("pattern", "text", "matches"), TREE_TRIPLES)
+def test_a_deep_tree_is_matched_by_the_same_rules(pattern: str, text: str, matches: bool) -> None:
+    # The pattern inside choices deeper than re takes, each with an option no text matches.
+    deep = compile_portable("(?:Z|" * (RE_DEPTH + 1) + pattern + ")" * (RE_DEPTH + 1))
+    assert matched(deep) == "tree"
+    assert deep.search(text) is matches
 
 
 BEYOND_RE = 4294967295

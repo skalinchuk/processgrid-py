@@ -14,6 +14,7 @@ from processgrid.core.schema.assignability.patterns import (
     Language,
     RepetitionError,
     TooLargeError,
+    _Automaton,  # pyright: ignore[reportPrivateUsage] - the guard of the closure
     check_repetitions,
     counterexample,
     representatives,
@@ -214,6 +215,19 @@ def test_the_repetition_limit_is_part_of_the_answer() -> None:
     )
 
 
+@pytest.mark.parametrize("pattern", ["^a{201}$", "a{0,201}", "(b|a{201,})", "^a{201}$|x"])
+def test_a_repetition_beyond_the_bound_is_not_decided_even_against_itself(pattern: str) -> None:
+    # The profile fixes this limit: its answer is "not assignable", reason "not decided", and
+    # never the engine's own over-limit answer, which only an exhausted budget of states gives.
+    schema: JsonObject = {"type": "string", "pattern": pattern}
+    verdict = assignable(Type(schema), Type({**schema}))
+    assert verdict == NotAssignable(
+        "", "", "not decided: a repetition of the pattern counts 201, more than 200"
+    )
+    at_the_bound: JsonObject = {"type": "string", "pattern": pattern.replace("201", "200")}
+    assert assignable(Type(at_the_bound), Type({**at_the_bound})) == Assignable()
+
+
 def test_an_automaton_too_large_is_over_the_limit() -> None:
     nested = language(side(f"^((a{{{MAX_REPETITION}}}){{{MAX_REPETITION}}})$"))
     assert MAX_REPETITION**2 > MAX_AUTOMATON_STATES
@@ -269,3 +283,42 @@ def test_a_search_just_within_the_budget_is_decided() -> None:
     # The subset construction of this pattern has 2 ** 13 states: the product stays within.
     same = language(side("a[ab]{12}$"))
     assert counterexample(same, same) is None
+
+
+def grouped(depth: int) -> str:
+    return "(" * depth + "a" + ")" * depth
+
+
+def chosen(depth: int) -> str:
+    """``(a|(b|(c|…)))``, ``depth`` choices deep, the letters taken in turn."""
+    letters = [chr(0x61 + index % 26) for index in range(depth + 1)]
+    return "(" + "|(".join(letters[:-1]) + "|" + letters[-1] + ")" * depth
+
+
+@pytest.mark.parametrize("depth", [101, 1000, 10_000])
+def test_groups_nested_to_any_depth_are_compared(depth: int) -> None:
+    deep: JsonObject = {"type": "string", "pattern": "^" + grouped(depth) + "$"}
+    assert assignable(Type(deep), Type({"type": "string", "pattern": "^a$"})) == Assignable()
+    assert assignable(Type({"type": "string", "const": "a"}), Type(deep)) == Assignable()
+    verdict = assignable(Type(deep), Type({"type": "string", "pattern": "^b$"}))
+    assert verdict == NotAssignable("", "", "the source admits 'a'; the target does not", "a")
+    assert compile_portable(grouped(depth)).search("xax")
+
+
+def test_a_deep_choice_is_compared() -> None:
+    deep: JsonObject = {"type": "string", "pattern": "^" + chosen(1000) + "$"}
+    letters: JsonObject = {"type": "string", "pattern": "^[a-z]$"}
+    assert assignable(Type(deep), Type(letters)) == Assignable()
+    assert assignable(Type(letters), Type(deep)) == Assignable()
+    verdict = assignable(Type(deep), Type({"type": "string", "pattern": "^[a-y]$"}))
+    assert verdict == NotAssignable("", "", "the source admits 'z'; the target does not", "z")
+    assert compile_portable(chosen(1000)).search("z")
+
+
+def test_a_closure_that_takes_a_state_twice_is_stopped() -> None:
+    automaton = _Automaton(None)
+    assert automaton.closure(1 << automaton.begin) == 1 << automaton.begin | 1 << automaton.final
+    # Fewer states than the closure finds stand for one that takes a state again: a defect.
+    automaton.moves = automaton.moves[:1]
+    with pytest.raises(RuntimeError, match=r"^the closure takes a state twice$"):
+        automaton.closure(1 << automaton.begin, first=True)

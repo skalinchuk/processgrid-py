@@ -42,6 +42,7 @@ from referencing.jsonschema import DRAFT202012, Schema
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, child
 from processgrid.core.schema.assignability.formats import FORMATS
+from processgrid.core.schema.assignability.values import significand
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.reduction import FALSE_KEYWORD, DiagnosticTable, Reducer, data
 from processgrid.core.schema.regex import PortablePattern, compile_portable
@@ -79,13 +80,6 @@ _MAPS = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas
 _CLOSING = frozenset({"additionalProperties", "unevaluatedProperties", "items", "unevaluatedItems"})
 
 
-def _digits(number: Decimal) -> tuple[int, int, int]:
-    """Return a finite number as its coefficient, the number of its digits and its exponent."""
-    _, digits, exponent = number.as_tuple()
-    coefficient = int("".join(map(str, digits)))
-    return coefficient, len(digits), int(exponent)
-
-
 def is_integral(number: int | Decimal) -> bool:
     """Whether ``number`` has no fractional part, however it is written: ``1.0`` is integral."""
     # Rounding to an integer is exact whatever the precision of the decimal context.
@@ -94,21 +88,20 @@ def is_integral(number: int | Decimal) -> bool:
 
 def is_multiple(number: int | Decimal, step: int | Decimal) -> bool:
     """Whether ``number`` is an integer multiple of ``step`` (not zero), decided exactly."""
-    value, length, exponent = _digits(Decimal(number))
-    divisor, _, step_exponent = _digits(Decimal(step))
+    # Without their insignificant zeroes, so that the work is that of the values, however they
+    # are written: the value is its coefficient times 10**exponent, the step likewise.
+    value, _, exponent = significand(Decimal(number))
+    divisor, _, step_exponent = significand(Decimal(step))
     if value == 0:
         return True
     shift = exponent - step_exponent
-    if shift >= 0:  # pragma: no mutate - at a shift of 0 both ways compute value % divisor
-        # value * 10**shift, without writing out a power of any size.
-        power: int = pow(10, shift, divisor)  # pragma: no mutate - the modulus bounds the size only
-        return value * power % divisor == 0
-    # The value is below 10**-shift, so no multiple of divisor * 10**-shift but 0: and the power
-    # is never written out, whatever its size.
-    if -shift > length:  # pragma: no mutate - at equality the remainder is the value, never 0
+    if shift < 0:
+        # A multiple of divisor * 10**-shift is a multiple of 10, and a coefficient without
+        # insignificant zeroes is not one.
         return False
-    scale: int = 10**-shift
-    return value % (divisor * scale) == 0
+    # value * 10**shift, without writing out a power of any size.
+    power: int = pow(10, shift, divisor)  # pragma: no mutate - the modulus bounds the size only
+    return value * power % divisor == 0
 
 
 def _is_number(value: object) -> TypeGuard[int | Decimal]:
@@ -283,6 +276,18 @@ class SchemaSet:
         resolved = self.registry.resolver(base).lookup(reference)
         return data(resolved.contents)
 
+    def _evidence(self, schema: JsonObject) -> JsonValue | None:
+        """Return the schema the ``$ref`` of ``schema`` names, ``None`` if it cannot be resolved.
+
+        The reduction reads the schemas of a union's branches for their discriminators, also where
+        the validation did not reach them; a reference that cannot be resolved there is no evidence
+        of a discriminator, and the failures the validation found are reduced as they are.
+        """
+        try:
+            return self._follow(schema)
+        except Unresolvable:
+            return None
+
     def _leads_on_for_ever(self, schema: JsonObject) -> bool:
         """Whether following the ``$ref`` of ``schema``, and of each schema it names, comes back.
 
@@ -307,7 +312,7 @@ class SchemaSet:
         """Return the diagnostics of ``instance`` against the schema at ``path``: none if valid."""
         schema = self.schemas[path]
         validator = _Validator(schema, registry=self.registry)
-        reducer = Reducer(self.table, self._follow, source)
+        reducer = Reducer(self.table, self._evidence, source)
         try:
             # The stub types the instance as JSON with float numbers; the validator takes any
             # number, a Decimal included, and the type checker above decides it exactly.
@@ -340,14 +345,13 @@ class SchemaSet:
     def _positions(self, schema: JsonValue, value: JsonValue, at: str, found: list[str]) -> None:
         if not isinstance(schema, dict):
             return
-        reference = schema.get("$ref")
-        if isinstance(reference, str):
-            resolved = self.registry.resolver(self._bases[id(schema)]).lookup(reference)
-            target = data(resolved.contents)
-            if target is self.schemas[TYPE_REFERENCE]:
-                found.append(at)
-                return
-            self._positions(target, value, at, found)
+        # A reference the validation of the valid instance did not need (the schema of a member
+        # that ``patternProperties`` admits as well) may not resolve: then nothing is below it.
+        target = self._evidence(schema)
+        if target is self.schemas[TYPE_REFERENCE]:
+            found.append(at)
+            return
+        self._positions(target, value, at, found)
         branches = schema.get("anyOf")
         for branch in branches if isinstance(branches, list) else []:
             if isinstance(branch, dict) and self._valid(value, branch):
@@ -369,9 +373,14 @@ class SchemaSet:
         validator = _Validator({"$ref": self._uri(schema)}, registry=self.registry)
         # The stub leaves the instance's type partly unknown and types it as JSON with float
         # numbers; the validator takes any JSON data, a Decimal included (see ``validate``).
-        valid: bool = validator.is_valid(  # pyright: ignore[reportUnknownMemberType]
-            value  # pyright: ignore[reportArgumentType]
-        )
+        try:
+            valid: bool = validator.is_valid(  # pyright: ignore[reportUnknownMemberType]
+                value  # pyright: ignore[reportArgumentType]
+            )
+        except (Unresolvable, _EndlessReferenceError):
+            # The validation of the whole instance stopped at an earlier branch of the union and
+            # never reached this reference: a branch it leaves undecided holds no type position.
+            return False
         return valid
 
 

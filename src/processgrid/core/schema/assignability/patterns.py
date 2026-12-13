@@ -128,44 +128,56 @@ class _Automaton:
         return len(self.moves) - 1
 
     def _build(self, pattern: Pattern, start: int, end: int) -> None:
-        """Add the edges that read ``pattern`` from ``start`` to ``end``."""
-        if isinstance(pattern, CharSet):
-            self.moves[start].append((pattern.intervals, end))
-        elif isinstance(pattern, Start):
-            self.at_start[start].append(end)
-        elif isinstance(pattern, End):
-            self.at_end[start].append(end)
-        elif isinstance(pattern, Seq):
-            self._chain(pattern.items, start, end)
-        elif isinstance(pattern, Alt):
-            for option in pattern.options:
-                self._build(option, start, end)
-        else:
-            self._repeat(pattern, start, end)
+        """Add the edges that read ``pattern`` from ``start`` to ``end``.
 
-    def _chain(self, items: tuple[Pattern, ...], start: int, end: int) -> None:
-        """Add the edges that read ``items`` one after another from ``start`` to ``end``."""
+        The parts still to build are kept in a list, not in calls, so the depth of the tree costs
+        no frames; each part is built between two states fixed before it is taken.
+        """
+        pending: list[tuple[Pattern, int, int]] = [(pattern, start, end)]
+        while pending:
+            node, begin, finish = pending.pop()
+            if isinstance(node, CharSet):
+                self.moves[begin].append((node.intervals, finish))
+            elif isinstance(node, Start):
+                self.at_start[begin].append(finish)
+            elif isinstance(node, End):
+                self.at_end[begin].append(finish)
+            elif isinstance(node, Seq):
+                pending.extend(self._chain(node.items, begin, finish))
+            elif isinstance(node, Alt):
+                pending.extend((option, begin, finish) for option in node.options)
+            else:
+                pending.extend(self._repeat(node, begin, finish))
+
+    def _chain(
+        self, items: tuple[Pattern, ...], start: int, end: int
+    ) -> list[tuple[Pattern, int, int]]:
+        """Return the parts that read ``items`` one after another from ``start`` to ``end``."""
+        parts: list[tuple[Pattern, int, int]] = []
         current = start
         for item in items:
             following = self._state()
-            self._build(item, current, following)
+            parts.append((item, current, following))
             current = following
         self.empty[current].append(end)
+        return parts
 
-    def _repeat(self, pattern: Repeat, start: int, end: int) -> None:
+    def _repeat(self, pattern: Repeat, start: int, end: int) -> list[tuple[Pattern, int, int]]:
+        """Return the parts that read ``pattern`` from ``start`` to ``end``."""
         current = self._state()
-        self._chain((pattern.item,) * pattern.low, start, current)
+        parts = self._chain((pattern.item,) * pattern.low, start, current)
         if pattern.high is None:
             loop = self._state()
-            self._build(pattern.item, current, loop)
+            parts.append((pattern.item, current, loop))
             self.empty[loop].append(current)
         else:
             for _ in range(pattern.high - pattern.low):
                 following = self._state()
                 self.empty[current].append(end)
-                self._build(pattern.item, current, following)
+                parts.append((pattern.item, current, following))
                 current = following
         self.empty[current].append(end)
+        return parts
 
     def closure(self, states: int, *, first: bool = False, last: bool = False) -> int:
         """Return ``states`` with every state they reach by empty edges and assertions that hold.
@@ -179,20 +191,21 @@ class _Automaton:
 
     def _close(self, states: int, *, first: bool, last: bool) -> int:
         found = states
-        # Each round adds a state or ends: there are no more rounds than states.
-        for _ in self.moves:  # pragma: no branch - a round ends it first
-            grown = found
-            for state in _members(found):
-                targets = self.empty[state]
-                if first:
-                    targets = targets + self.at_start[state]
-                if last:
-                    targets = targets + self.at_end[state]
-                for target in targets:
-                    grown |= 1 << target
-            if grown == found:
-                break
-            found = grown
+        # Each state is taken once, when it is first found: the work is that of the edges. The list
+        # grows as it is read, never past the count of states; a longer one is a defect, and fails.
+        pending = _members(states)
+        for state in pending:
+            targets = self.empty[state]
+            if first:
+                targets = targets + self.at_start[state]
+            if last:
+                targets = targets + self.at_end[state]
+            for target in targets:
+                if not found >> target & 1:
+                    found |= 1 << target
+                    pending.append(target)
+                    if len(pending) > len(self.moves):  # pragma: no mutate - see above
+                        raise RuntimeError("the closure takes a state twice")  # pragma: no mutate
         return found
 
     def initial(self) -> int:

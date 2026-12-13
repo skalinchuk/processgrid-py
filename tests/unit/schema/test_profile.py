@@ -425,14 +425,11 @@ def test_a_span_at_the_end_of_a_pattern() -> None:
 @pytest.mark.parametrize("depth", [100, 101, 400, 1000])
 def test_a_pattern_of_any_nesting_is_checked_without_failing(depth: int) -> None:
     pattern = "(" * depth + "a" + ")" * depth
-    diagnostics = check_profile(Type({"type": "string", "pattern": pattern}))
-    if depth <= 100:
-        assert diagnostics == ()
-        return
-    (diagnostic,) = diagnostics
+    assert check_profile(Type({"type": "string", "pattern": pattern})) == ()
+    # A deep pattern outside the grammar is reported where it leaves it, as any other.
+    (diagnostic,) = check_profile(Type({"type": "string", "pattern": pattern + ")"}))
     assert (diagnostic.code, diagnostic.pointer) == ("PGV004", "/pattern")
-    assert diagnostic.span == Span(100, 101)
-    assert "nested more than 100 deep" in diagnostic.message
+    assert diagnostic.span == Span(2 * depth + 1, 2 * depth + 2)
 
 
 def test_one_diagnostic_per_rule_and_place() -> None:
@@ -692,3 +689,18 @@ def test_the_members_of_a_value_that_is_not_an_object_are_none() -> None:
     assert _members({"a": 1}) == {"a": 1}
     assert _members(True) == {}
     assert _members([1]) == {}
+
+
+def grouped(depth: int) -> str:
+    return "(" * depth + "a" + ")" * depth
+
+
+def chosen(depth: int) -> str:
+    """``(a|(b|(c|…)))``, ``depth`` choices deep, the letters taken in turn."""
+    letters = [chr(0x61 + index % 26) for index in range(depth + 1)]
+    return "(" + "|(".join(letters[:-1]) + "|" + letters[-1] + ")" * depth
+
+
+@pytest.mark.parametrize("pattern", [grouped(101), grouped(1000), grouped(10_000), chosen(1000)])
+def test_a_pattern_nested_to_any_depth_is_in_the_profile(pattern: str) -> None:
+    assert check_profile(Type({"type": "string", "pattern": pattern})) == ()
