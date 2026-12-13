@@ -766,7 +766,7 @@ def test_a_cycle_of_inclusions_ends() -> None:
 # --- Schemas that do not decide or forbid everything --------------------------------------------
 
 
-def test_a_not_of_the_empty_schema_is_a_false_schema() -> None:
+def test_a_not_of_the_empty_schema_object_is_a_false_schema() -> None:
     check = checker(
         {
             "type": "object",
@@ -774,7 +774,11 @@ def test_a_not_of_the_empty_schema_is_a_false_schema() -> None:
         }
     )
     assert check({"a": 1}) == [("PGS099", "/a")]
-    assert check({"b": [1]}) == [("PGS099", "/b")]
+    # Only the empty object takes the fallback code: a not of true keeps the code of not, as
+    # the table of locations of the diagnostics gives it.
+    assert check({"b": [1]}) == [("PGS020", "/b")]
+    assert checker({"not": True})(1) == [("PGS020", "")]
+    assert checker({"not": {}})(1) == [("PGS099", "")]
     # A not of any other schema keeps its own code.
     assert check({"c": "x"}) == [("PGS020", "/c")]
     assert check({}) == []

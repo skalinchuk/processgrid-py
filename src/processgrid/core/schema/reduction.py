@@ -14,7 +14,8 @@ is given by ``schemas/common/schema-diagnostics.json``, which ``DiagnosticTable`
   a discriminator names it in ``expected`` (``PGS019``, ``docs/diagnostics.md``).
 - ``additionalProperties: false`` is reported at each member it forbids; a failure under
   ``propertyNames`` at the object; any other ``false`` schema, and a ``not`` of the empty schema
-  (``false`` written another way), with the fallback code at the value it forbids.
+  object ``{}`` (``false`` written another way), with the fallback code at the value it forbids. A
+  ``not`` of ``true`` keeps the code of ``not``, as the table of locations gives it.
 - Equal pairs of code and pointer are reported once.
 """
 
@@ -339,8 +340,8 @@ class Reducer:
 
 
 def _empty(schema: JsonValue) -> bool:
-    """Whether ``schema`` is the empty schema, ``{}`` or ``true``: it holds for every value."""
-    return schema is True or schema == {}
+    """Whether ``schema`` is the empty schema object ``{}``; ``true`` is not, by the table."""
+    return isinstance(schema, dict) and not schema
 
 
 def _undeclared(instance: JsonValue, schema: JsonValue) -> list[str]:
