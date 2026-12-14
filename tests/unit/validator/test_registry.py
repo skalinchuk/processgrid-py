@@ -181,30 +181,8 @@ def test_a_module_added_to_the_package_of_rules_is_found(
     assert [r.code for r in discover(name)] == ["PGV001", "PGV029", "PGV030"]
 
 
-IMPLEMENTED = tuple(
-    sorted(
-        f"PGV{n:03d}"
-        for n in [
-            *range(1, 37),
-            *range(37, 42),
-            *range(43, 58),
-            *range(58, 76),
-            *range(76, 87),
-            *range(87, 91),
-            92,
-            93,
-            94,
-            *range(96, 107),
-            *range(107, 118),
-            118,
-            119,
-            120,
-            121,
-            122,
-        ]
-    )
-)
-"""The codes the engine's rules implement, in order."""
+IMPLEMENTED = tuple(f"PGV{n:03d}" for n in range(1, 123))
+"""The codes the engine's rules implement, in order: every code of the pinned specification."""
 
 
 def test_the_rules_of_the_engine_are_found_in_order() -> None:
@@ -223,6 +201,8 @@ def test_the_rules_of_the_engine_are_found_in_order() -> None:
         *("PGV088", "PGV089"),
         *("PGV107", "PGV108", "PGV109", "PGV110"),
     }
+    engine = {r.code for r in found if "engine" in r.needs}
+    assert engine == {"PGV042", "PGV091", "PGV095"}
 
 
 def test_the_catalogue_lists_every_code_of_the_pinned_specification() -> None:
@@ -230,12 +210,8 @@ def test_the_catalogue_lists_every_code_of_the_pinned_specification() -> None:
     assert len(catalogue.codes) == 122
     assert all(entry.code.startswith("PGV") for entry in catalogue.codes)
     assert catalogue.implemented() == IMPLEMENTED
-    assert len(catalogue.pending()) == 122 - len(IMPLEMENTED)
-    assert "PGV042" in catalogue.pending()
-    assert set(catalogue.implemented()).isdisjoint(catalogue.pending())
-    assert catalogue.describe() == (
-        f"static rules: 122 codes, {len(IMPLEMENTED)} implemented, {122 - len(IMPLEMENTED)} pending"
-    )
+    assert catalogue.pending() == ()
+    assert catalogue.describe() == "static rules: 122 codes, 122 implemented, 0 pending"
     entry = catalogue.codes[0]
     assert (entry.code, entry.severity) == ("PGV001", "error")
     assert entry.title == "File is not one YAML document"

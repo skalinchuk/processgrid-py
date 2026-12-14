@@ -1,6 +1,6 @@
 """The rules of skills of "Further rules of skills and agents": ``PGV087`` to ``PGV120``.
 
-They are ``PGV087`` to ``PGV093``, ``PGV119`` and ``PGV120``, but ``PGV091``.
+They are ``PGV087`` to ``PGV093``, ``PGV119`` and ``PGV120``.
 
 The placeholders of a prompt template are checked with the files of the packages, where a template
 kept in a file is; a template file that does not exist or is not text is reported by ``PGV019`` and
@@ -8,9 +8,10 @@ kept in a file is; a template file that does not exist or is not text is reporte
 (``processgrid.core.validator.extensions``), and a configuration is checked only against an adapter
 that resolves, whose configuration schema is a profile schema.
 
-``PGV091`` needs the context **N**, the runtimes of code this engine supports, and is not checked:
-which runtimes run is decided by the executors that the runtime embedding the core is given, so
-the core cannot tell.
+``PGV091`` needs the context **N**: the runtimes of code that the engine supports are those of
+``Engine.runtimes`` (``processgrid.core.validator.world``). The core supports none of its own: which
+runtimes run is decided by the executors that the runtime embedding the core is given, so that
+runtime says which it supports, and without **N** the rule is not checked.
 """
 
 import re
@@ -160,6 +161,24 @@ def function_form(context: Context) -> Iterator[Finding]:
                 pointer="/spec/implementation/function",
                 message=f"'{function}' is not a function of the runtime '{runtime}': {problem}.",
                 fix=f"Name a function in the form {FORMS[runtime]}.",
+            )
+
+
+@rule("PGV091", needs=["engine"])
+def runtime_unsupported(context: Context) -> Iterator[Finding]:
+    """Report a code implementation whose runtime the engine does not support."""
+    engine = context.engine
+    if engine is None:
+        return
+    supported = engine.runtimes
+    for manifest, implementation in _implementations(context, "code"):
+        runtime = str(implementation.get("runtime"))
+        if runtime not in supported:
+            yield Finding(
+                source=manifest.source,
+                pointer="/spec/implementation/runtime",
+                message=f"This engine cannot run skills of the runtime '{runtime}'.",
+                fix=f"Run the skill on an engine that supports '{runtime}', or call it remotely.",
             )
 
 

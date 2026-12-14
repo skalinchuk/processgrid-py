@@ -6,8 +6,8 @@ applied"). The context offers exactly that, so that no rule checks a preconditio
 - ``manifests``: the manifests that read and are valid under the schema of their kind, in the order
   of their names. A document that cannot be read, or a manifest that its schema rejects, is not
   among them; ``unreadable`` keeps the reading diagnostics of the former, for the rules of reading.
-- ``files``, ``environment``, ``registry``, ``now``: the contexts of the world. A rule that
-  declares a context among its needs is run only when the world gives it, and may rely on it.
+- ``files``, ``environment``, ``registry``, ``now``, ``engine``: the contexts of the world. A rule
+  that declares a context among its needs is run only when the world gives it, and may rely on it.
 - ``references``, ``resolve`` and ``target``: every reference and name of a manifest, and what it
   resolves to (``processgrid.core.validator.resolve``). A rule that needs what a reference names
   asks ``target`` and checks nothing for a reference that does not resolve.
@@ -43,7 +43,7 @@ from processgrid.core.validator.resolve import (
     Resolver,
     resolve_file,
 )
-from processgrid.core.validator.world import Environment, File, Registry, World
+from processgrid.core.validator.world import Engine, Environment, File, Registry, World
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +96,11 @@ class Context:
     def now(self) -> datetime | None:
         """The time of the check; ``None`` when it is not given."""
         return self.world.now
+
+    @property
+    def engine(self) -> Engine | None:
+        """What the engine supports, **N**; ``None`` when it is not given."""
+        return self.world.engine
 
     def memo[T](self, key: Hashable, compute: Callable[[], T]) -> T:
         """Return the value cached under ``key``, computing it with ``compute`` the first time.

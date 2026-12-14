@@ -11,6 +11,7 @@ from processgrid.core.validator.engine import accept, validate
 from processgrid.core.validator.registry import Catalogue, Finding, Rule, discover, rule
 from processgrid.core.validator.world import (
     Document,
+    Engine,
     Environment,
     Link,
     RegisteredVersion,
@@ -23,6 +24,7 @@ __all__ = [
     "Catalogue",
     "Context",
     "Document",
+    "Engine",
     "Environment",
     "Finding",
     "Link",

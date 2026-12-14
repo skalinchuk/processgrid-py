@@ -12,6 +12,10 @@ the time of the check. A ``World`` holds them:
   document does not exist.
 - ``environment``, ``registry``, ``now``: the contexts **E**, **R** and the time, each ``None`` when
   it is not given. A rule that needs a context that is not given is not checked.
+- ``engine``: the context **N**, what the engine that embeds the core supports (``Engine``);
+  ``None`` when it is not given. The core states no support of its own: which runtimes of code run,
+  which providers of models are reached and which currencies cost is accounted in are decided by
+  the executors and adapters that the embedding runtime is given, so it is that runtime that says.
 
 Names are relative paths with ``/`` between segments; they say which package a document or file
 belongs to. A ``Package`` manifest named ``processgrid.yaml``, or ending in ``/processgrid.yaml``,
@@ -75,6 +79,20 @@ class Environment:
     name: str
     secrets: frozenset[str] = frozenset()
     principals: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class Engine:
+    """The context **N**: what the engine supports, as names written as the manifests write them.
+
+    ``runtimes`` are the runtimes of code implementations it runs (``python``, ``typescript``, …),
+    ``providers`` the providers of models its ``model-provider`` connections may name, and
+    ``currencies`` the ISO 4217 codes it accounts cost in. An empty set supports nothing.
+    """
+
+    runtimes: frozenset[str] = frozenset()
+    providers: frozenset[str] = frozenset()
+    currencies: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +229,7 @@ class World:
     environment: Environment | None = None
     registry: Registry | None = None
     now: datetime | None = None
+    engine: Engine | None = None
     names: frozenset[str] = field(init=False, repr=False, compare=False)
     """The names of the documents."""
 
@@ -264,6 +283,7 @@ class World:
         environment: Environment | None = None,
         registry: Registry | None = None,
         now: datetime | None = None,
+        engine: Engine | None = None,
     ) -> "World":
         """Return the world of package directories, by the name of each root and its files.
 
@@ -285,4 +305,4 @@ class World:
                 manifest = relative == DESCRIPTOR or is_manifest_file(relative, paths)
                 if isinstance(content, bytes) and manifest:
                     documents.append(Document(name, content))
-        return cls(tuple(documents), files, environment, registry, now)
+        return cls(tuple(documents), files, environment, registry, now, engine)

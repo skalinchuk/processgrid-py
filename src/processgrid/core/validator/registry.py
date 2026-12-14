@@ -37,10 +37,10 @@ from processgrid.core.diagnostics import ABSENT, Absent, Diagnostic, Fix, Severi
 if TYPE_CHECKING:
     from processgrid.core.validator.context import Context
 
-type Need = Literal["files", "environment", "registry", "now"]
-"""A context beyond the manifests: **P**, **E**, **R** or the time of the check."""
+type Need = Literal["files", "environment", "registry", "now", "engine"]
+"""A context beyond the manifests: **P**, **E**, **R**, the time of the check or **N**."""
 
-NEEDS: tuple[Need, ...] = ("files", "environment", "registry", "now")
+NEEDS: tuple[Need, ...] = ("files", "environment", "registry", "now", "engine")
 
 AREA = "PGV"
 """The prefix of the codes of static validation."""

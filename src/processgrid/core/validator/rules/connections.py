@@ -1,4 +1,4 @@
-"""The rules of "Connections and secrets": ``PGV037`` to ``PGV049``, but ``PGV042``.
+"""The rules of "Connections and secrets": ``PGV037`` to ``PGV049``.
 
 A connection type is the built-in ``model-provider`` or one that a package available to the
 manifest declares (``processgrid.core.validator.extensions``). The configuration and the secrets of
@@ -6,9 +6,10 @@ a connection are checked only against a type that resolves. The bindings and the
 environment need the context **E** and are checked for the environment it names
 (``processgrid.core.validator.deployment``), against what runs there and the connections it binds.
 
-``PGV042`` needs the context **N**, the providers of models this engine recognises, and is not
-checked: an engine reaches a provider through an adapter that the runtime embedding the core is
-given, so the core cannot tell which providers will be reached.
+``PGV042`` needs the context **N**: the providers of models that the engine recognises are those of
+``Engine.providers`` (``processgrid.core.validator.world``). The core recognises none of its own: an
+engine reaches a provider through an adapter that the runtime embedding the core is given, so that
+runtime says which providers it reaches, and without **N** the rule is not checked.
 """
 
 from collections.abc import Iterator
@@ -37,7 +38,7 @@ from processgrid.core.validator.extensions import (
 )
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest
-from processgrid.core.validator.values import items, member, spec_of
+from processgrid.core.validator.values import items, member, spec_of, text
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +263,31 @@ def _local_names(spec: JsonObject) -> Iterator[tuple[str, str]]:
             at = child(f"/spec/implementation/steps/{index}", "connections")
             for key, name in member(element, "connections").items():
                 yield child(at, key), str(name)
+
+
+@rule("PGV042", needs=["engine"])
+def provider_unknown(context: Context) -> Iterator[Finding]:
+    """Report the provider of a ``model-provider`` connection that the engine does not recognise.
+
+    A provider that is not a string is not checked here: the configuration then breaks its schema,
+    which ``PGV038`` reports.
+    """
+    engine = context.engine
+    if engine is None:
+        return
+    known = engine.providers
+    for manifest in context.manifests:
+        spec = spec_of(manifest)
+        if manifest.kind != "Connection" or spec.get("type") != MODEL_PROVIDER:
+            continue
+        provider = text(member(spec, "configuration"), "provider")
+        if provider is not None and provider not in known:
+            yield Finding(
+                source=manifest.source,
+                pointer="/spec/configuration/provider",
+                message=f"The provider '{provider}' is not known to this engine.",
+                fix=f"Use a provider the engine knows: {', '.join(sorted(known)) or 'none'}.",
+            )
 
 
 @rule("PGV043")
