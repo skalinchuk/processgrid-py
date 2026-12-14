@@ -443,3 +443,31 @@ def test_a_path_passes_through_at_most_forty_symbolic_links() -> None:
     assert resolve_file(files, frozenset(), "", None, deeper) == Missing(
         deeper, " (its symbolic links form a cycle)"
     )
+
+
+def test_a_rejected_manifest_of_a_dependency_suppresses_only_what_it_exports() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"vendor": "^1"})
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    vendor = descriptor("vendor", "vendor", exports={"skills": ["s"], "agents": ["a"]})
+    roots = frozenset({"lab", "vendor"})
+
+    def resolve(rejected: Rejected, text: str) -> object:
+        resolver = Resolver([lab_package, process, vendor], [rejected], roots)
+        return resolver.resolve(process, ref(text))
+
+    exported = Rejected("vendor/s.yaml", "Skill", "s", "vendor")
+    assert resolve(exported, "s@^1") == Suppressed()
+    # A private manifest of the dependency cannot be what another package names.
+    private = Rejected("vendor/t.yaml", "Skill", "t", "vendor")
+    assert isinstance(resolve(private, "t@^1"), Unavailable)
+    # Exported under another kind than the one rejected: not the target.
+    assert isinstance(
+        resolve(Rejected("vendor/a.yaml", "Skill", "a", "vendor"), "a@^1"), Unavailable
+    )
+    # Of no known kind or name, it may be any manifest the dependency exports, and no other.
+    unknown = Rejected("vendor/x.yaml", None, None, "vendor")
+    assert resolve(unknown, "a@^1") == Suppressed()
+    assert isinstance(resolve(unknown, "t@^1"), Unavailable)
+    # In its own package, every rejected manifest may be the target.
+    own = Rejected("lab/t.yaml", "Skill", "t", "lab")
+    assert resolve(own, "t@^1") == Suppressed()

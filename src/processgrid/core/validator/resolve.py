@@ -371,13 +371,18 @@ class Resolver:
         return found
 
     def _rejected_target(self, manifest: Manifest, reference: Reference) -> bool:
-        """Whether a rejected manifest that ``manifest`` sees may be what ``reference`` names."""
-        roots = {root for root, _ in self._sources(manifest)}
+        """Whether a rejected manifest that ``manifest`` sees may be what ``reference`` names.
+
+        A manifest of a dependency is seen only when the dependency exports its kind and name.
+        """
         return any(
-            other.root in roots
+            other.root == root
             and other.name in (None, reference.name)
-            and (other.kind is None or other.kind in reference.kinds)
+            and other.kind in (None, kind)
+            and (exports is None or (kind, reference.name) in exports)
+            for root, exports in self._sources(manifest)
             for other in self.rejected
+            for kind in reference.kinds
         )
 
     def resolve(self, manifest: Manifest, reference: Reference) -> Resolution:
