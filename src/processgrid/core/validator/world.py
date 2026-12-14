@@ -19,19 +19,25 @@ the time of the check. A ``World`` holds them:
 
 Names are relative paths with ``/`` between segments; they say which package a document or file
 belongs to. A ``Package`` manifest named ``processgrid.yaml``, or ending in ``/processgrid.yaml``,
-is the descriptor of a package whose root is the directory of that name (``nearest_root``).
+is the descriptor of a package whose root is the directory of that name (``nearest_root``), unless
+it lies inside another package: "a package does not contain another", so it is a file of the
+package around it, a ``Package`` manifest that is not the descriptor (``PGV065``), and the files
+beside it belong to that package too (``World.package_roots``). ``outside`` names the documents
+that a caller gives apart from every package: they belong to none, whatever their names say
+(``World.package_of``).
 
 Two constructors build a world from what a caller has: ``World.from_case`` from the ``given`` of a
 validation case of the conformance suite, and ``World.from_packages`` from the contents of package
 directories that a caller has read, as bytes. Either decides which files are files of manifests by
 "The manifests of a package": every ``.yaml`` or ``.yml`` file where the descriptor's
 ``manifests`` list looks, or anywhere in the package without that list, and a file the list names
-by its own path.
+by its own path. A file with a segment of its path that begins with ``.`` is not a file of the
+package ("The digest of a package"), so it is never one of its manifests.
 """
 
 import base64
 import binascii
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -124,14 +130,17 @@ class Registry:
 def nearest_root(name: str, roots: frozenset[str]) -> str | None:
     """Return the root of the package ``name`` belongs to: the nearest of ``roots`` above it.
 
-    A root is a directory, ``""`` for the top; ``None`` when no root lies above the name.
+    A root is a directory, ``""`` for the top; ``None`` when no root lies above the name. A name
+    that climbs out of the top (its first segment is ``..``) or starts at the root of the file
+    system (with ``/``) is not below the top, so never in the package at ``""``.
     """
     parts = name.split("/")
     for end in range(len(parts) - 1, 0, -1):
         directory = "/".join(parts[:end])
-        if directory in roots:
+        # The first segment of a name that starts with / is empty, and no root of the top.
+        if directory and directory in roots:
             return directory
-    return "" if "" in roots else None
+    return "" if "" in roots and parts[0] not in ("..", "") else None
 
 
 def root_of(name: str) -> str:
@@ -159,10 +168,50 @@ def is_manifest_file(relative: str, listed: tuple[str, ...] | None) -> bool:
     ``listed`` is the ``manifests`` of the descriptor, ``None`` when it lists none: then every
     ``.yaml`` and ``.yml`` file of the package is one, the descriptor aside.
     """
+    if any(segment.startswith(".") for segment in relative.split("/")):
+        # A hidden file is not a file of the package, so not one of its manifests either.
+        return False
     found = relative.endswith(MANIFEST_SUFFIXES)
     if listed is None:
         return found and relative != DESCRIPTOR
     return any(relative == path or (found and relative.startswith(path + "/")) for path in listed)
+
+
+def _climb(directory: list[str], target: str) -> list[str] | None:
+    """Return the segments that ``target`` leads to from ``directory``; ``None`` if it leaves."""
+    if target.startswith("/"):
+        return None
+    segments = list(directory)
+    for segment in target.split("/"):
+        if segment == "..":
+            if not segments:
+                return None
+            segments.pop()
+        elif segment not in ("", "."):
+            segments.append(segment)
+    return segments
+
+
+def followed(contents: Mapping[str, File], relative: str) -> bytes | None:
+    """Return the bytes of the regular file at ``relative`` among the files of a package.
+
+    A symbolic link is followed, as written from the directory that holds it, while it stays inside
+    the package. ``None`` when there is no such file, or the path leads outside the package, to a
+    directory, to nothing or round a cycle of links. A link through a directory that is itself a
+    link is not followed: such a path leads to no file of ``contents``.
+    """
+    seen: set[str] = set()
+    name = relative
+    while name not in seen:
+        seen.add(name)
+        content = contents.get(name)
+        if not isinstance(content, Link):
+            return content
+        segments = _climb(name.split("/")[:-1], content.target)
+        if segments is None:
+            return None
+        name = "/".join(segments)
+    return None
 
 
 def _relative(name: str, root: str | None) -> str:
@@ -230,6 +279,8 @@ class World:
     registry: Registry | None = None
     now: datetime | None = None
     engine: Engine | None = None
+    outside: frozenset[str] = frozenset()
+    """The names of the documents that lie in no package, whatever their names say."""
     names: frozenset[str] = field(init=False, repr=False, compare=False)
     """The names of the documents."""
 
@@ -239,6 +290,31 @@ class World:
         if len(set(names)) != len(names):
             raise ValueError("two documents have the same name")
         object.__setattr__(self, "names", frozenset(names))
+
+    def package_roots(self, descriptors: Iterable[str]) -> frozenset[str]:
+        """Return the roots of the packages, from the names of the documents that describe one.
+
+        ``descriptors`` are the names of the documents that are ``Package`` manifests or cannot be
+        read; those named as a descriptor describe a package at their directory. A document outside
+        every package describes none. A descriptor inside another package is a file of that
+        package, not the root of one: a package does not contain another.
+        """
+        names = [
+            name for name in descriptors if is_descriptor_name(name) and name not in self.outside
+        ]
+        candidates = frozenset(root_of(name) for name in names)
+        return frozenset(
+            root_of(name)
+            for name in names
+            if nearest_root(name, candidates - {root_of(name)}) is None
+        )
+
+    def package_of(self, name: str, roots: frozenset[str]) -> str | None:
+        """Return the root of the package the document ``name`` belongs to, among ``roots``.
+
+        ``None`` for a document outside every package, and for one that no root lies above.
+        """
+        return None if name in self.outside else nearest_root(name, roots)
 
     @classmethod
     def from_case(cls, given: JsonObject) -> "World":
@@ -276,7 +352,7 @@ class World:
         )
 
     @classmethod
-    def from_packages(
+    def from_packages(  # noqa: PLR0913 - the packages, the contexts and the loose documents
         cls,
         packages: Mapping[str, Mapping[str, File]],
         *,
@@ -284,25 +360,46 @@ class World:
         registry: Registry | None = None,
         now: datetime | None = None,
         engine: Engine | None = None,
+        outside: Iterable[Document] = (),
     ) -> "World":
         """Return the world of package directories, by the name of each root and its files.
 
         Each package maps the path of every file under its root, relative to the root, to its
         content. The files are the whole of **P**; the documents are the descriptor and every file
-        of manifests that the descriptor's ``manifests`` makes one.
+        of manifests that the descriptor's ``manifests`` makes one, then the documents ``outside``
+        every package, which belong to none whatever their names.
+
+        The descriptor is read from the regular file ``processgrid.yaml`` at the root, or from the
+        regular file of the package a symbolic link there leads to (``followed``); the link stays a
+        file of the package, which ``PGV072`` reports. A package without a descriptor that can be
+        read so cannot be validated as one: ``ValueError``.
         """
         documents: list[Document] = []
         files: dict[str, File] = {}
         for root, contents in packages.items():
-            descriptor = contents.get(DESCRIPTOR)
-            paths: tuple[str, ...] | None = None
-            if isinstance(descriptor, bytes):
-                reading = read_document(descriptor)
-                paths = listed_paths(reading.value) if isinstance(reading, Parsed) else None
+            named = f"{root}/{DESCRIPTOR}" if root else DESCRIPTOR
+            descriptor = followed(contents, DESCRIPTOR)
+            if descriptor is None:
+                raise ValueError(
+                    f"the descriptor {named} is neither a regular file of the package nor a"
+                    " symbolic link to one inside it"
+                )
+            documents.append(Document(named, descriptor))
+            reading = read_document(descriptor)
+            paths = listed_paths(reading.value) if isinstance(reading, Parsed) else None
             for relative, content in contents.items():
                 name = f"{root}/{relative}" if root else relative
                 files[name] = content
-                manifest = relative == DESCRIPTOR or is_manifest_file(relative, paths)
+                manifest = relative != DESCRIPTOR and is_manifest_file(relative, paths)
                 if isinstance(content, bytes) and manifest:
                     documents.append(Document(name, content))
-        return cls(tuple(documents), files, environment, registry, now, engine)
+        loose = tuple(outside)
+        return cls(
+            (*documents, *loose),
+            files,
+            environment,
+            registry,
+            now,
+            engine,
+            frozenset(document.name for document in loose),
+        )

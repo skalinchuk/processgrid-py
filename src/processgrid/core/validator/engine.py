@@ -25,7 +25,7 @@ from processgrid.core.validator.positions import VERSIONED_KINDS
 from processgrid.core.validator.registry import Need, Rule, discover
 from processgrid.core.validator.resolve import Manifest, Rejected
 from processgrid.core.validator.versions import Version
-from processgrid.core.validator.world import World, is_descriptor_name, nearest_root, root_of
+from processgrid.core.validator.world import World
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,16 +68,14 @@ def accept(world: World, schemas: SchemaSet) -> tuple[Context, list[Diagnostic]]
             read.append(_Read(document.name, reading.value))
         else:
             unreadable[document.name] = reading.diagnostics
-    roots = frozenset(
-        root_of(item.name)
-        for item in read
-        if is_descriptor_name(item.name) and _text(item.value, "kind") == "Package"
-    ) | frozenset(root_of(name) for name in unreadable if is_descriptor_name(name))
+    roots = world.package_roots(
+        [item.name for item in read if _text(item.value, "kind") == "Package"] + list(unreadable)
+    )
     found: list[Diagnostic] = []
     manifests: list[Manifest] = []
     rejected: list[Rejected] = []
     for item in read:
-        root = nearest_root(item.name, roots)
+        root = world.package_of(item.name, roots)
         kind = _text(item.value, "kind")
         name = _text(item.value, "metadata", "name")
         problems = validate_manifest(item.value, schemas=schemas, source=item.name)

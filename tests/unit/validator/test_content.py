@@ -234,12 +234,12 @@ def test_the_digest_of_a_package() -> None:
         "units/docs/latest.md": Link("guide.md"),
         "units/.git/config": b"hidden",
         "units/processgrid.lock": b"lock",
-        "units/inner/x.md": b"inner",
+        "inner/x.md": b"inner",
         "other.md": b"outside",
     }
     manifests: dict[str, JsonValue] = {
         "units/processgrid.yaml": descriptor,
-        "units/inner/processgrid.yaml": package("inner"),
+        "inner/processgrid.yaml": package("inner"),
     }
     context = context_of(manifests, files=files)
     expected = package_digest(
@@ -250,7 +250,7 @@ def test_the_digest_of_a_package() -> None:
         },
     )
     assert package_digest_of(context, context.resolver.packages["units"]) == expected
-    inner = context.resolver.packages["units/inner"]
+    inner = context.resolver.packages["inner"]
     assert package_digest_of(context, inner) == package_digest(package("inner"), {"x.md": b"inner"})
     assert file_digest(b"x") != expected
 

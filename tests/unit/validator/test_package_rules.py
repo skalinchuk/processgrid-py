@@ -29,6 +29,18 @@ def test_a_package_manifest_elsewhere_than_the_descriptor_is_reported() -> None:
     assert check(PACKAGES, {"lab/processgrid.yaml": package()}, files={}) == []
 
 
+def test_a_descriptor_inside_another_package_is_misplaced() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(),
+        "lab/sub/processgrid.yaml": package("sub"),
+        "top/processgrid.yaml": package("top"),
+    }
+    found = check(PACKAGES, manifests, files={})
+    assert where(found) == [("PGV065", "lab/sub/processgrid.yaml", "")]
+    nested = {"processgrid.yaml": package("top"), "lab/processgrid.yaml": package()}
+    assert where(check(PACKAGES, nested, files={})) == [("PGV065", "lab/processgrid.yaml", "")]
+
+
 def test_a_path_of_manifests_that_does_not_exist_is_reported() -> None:
     manifests: dict[str, JsonValue] = {
         "lab/processgrid.yaml": package(manifests=["skills", "processes", "one.yaml", "x"]),
@@ -244,17 +256,17 @@ def test_names_in_the_namespace_of_the_package_are_not_reported() -> None:
 def test_a_symbolic_link_in_a_package_is_reported() -> None:
     manifests: dict[str, JsonValue] = {
         "lab/processgrid.yaml": package(),
-        "lab/inner/processgrid.yaml": package("inner"),
+        "inner/processgrid.yaml": package("inner"),
     }
     files: dict[str, bytes | Link] = {
         "lab/docs/guide.md": b"Guide.",
         "lab/docs/latest.md": Link("guide.md"),
-        "lab/inner/x.md": Link("y.md"),
+        "inner/x.md": Link("y.md"),
         "outside.md": Link("lab/docs/guide.md"),
     }
     found = check(PACKAGES, manifests, files=files)
     assert where(found) == [
-        ("PGV072", "lab/inner/processgrid.yaml", ""),
+        ("PGV072", "inner/processgrid.yaml", ""),
         ("PGV072", "lab/processgrid.yaml", ""),
     ]
     assert told(found) == [

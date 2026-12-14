@@ -15,6 +15,7 @@ from processgrid.core.validator.world import (
     Registry,
     Transition,
     World,
+    followed,
     is_descriptor_name,
     is_manifest_file,
     listed_paths,
@@ -77,6 +78,13 @@ def test_two_documents_of_one_name_are_refused() -> None:
         ("labs/a.yaml", frozenset({"lab"}), None),
         # A root is a directory above the name, never the name itself.
         ("lab", frozenset({"lab"}), None),
+        # A name that climbs out of the top or starts at / is never below the top.
+        ("../out/p.yaml", frozenset({""}), None),
+        ("..", frozenset({""}), None),
+        ("/abs/p.yaml", frozenset({""}), None),
+        ("../out/p.yaml", frozenset({"", "../out"}), "../out"),
+        ("/abs/p.yaml", frozenset({"", "/abs"}), "/abs"),
+        ("..x/p.yaml", frozenset({""}), ""),
     ],
 )
 def test_the_nearest_root_above_a_name(name: str, roots: frozenset[str], root: str | None) -> None:
@@ -245,21 +253,25 @@ def test_package_directories_are_read_from_their_bytes() -> None:
         "skills/l.yaml": Link("a.yaml"),
     }
     units: dict[str, bytes | Link] = {"processgrid.yaml": b"[", "x.yaml": b"x: 1\n"}
-    loose: dict[str, bytes | Link] = {"y.yml": b"y: 1\n", "z.md": b"z"}
+    top: dict[str, bytes | Link] = {"processgrid.yaml": b"k: 1\n", "y.yml": b"y: 1\n", "z.md": b"z"}
     environment = Environment("bench")
     registry = Registry()
     now = datetime(2026, 1, 1, tzinfo=UTC)
     engine = Engine(runtimes=frozenset({"python"}))
+    loose = Document("lab/skills/loose.yaml", b"l: 1\n")
     world = World.from_packages(
-        {"lab": lab, "units": units, "": loose},
+        {"lab": lab, "units": units, "": top},
         environment=environment,
         registry=registry,
         now=now,
         engine=engine,
+        outside=[loose],
     )
     assert names(world) == [
         "lab/processgrid.yaml",
         "lab/skills/a.yaml",
+        "lab/skills/loose.yaml",
+        "processgrid.yaml",
         "units/processgrid.yaml",
         "units/x.yaml",
         "y.yml",
@@ -270,6 +282,7 @@ def test_package_directories_are_read_from_their_bytes() -> None:
         "lab/prompts/p.yaml",
         "lab/skills/a.yaml",
         "lab/skills/l.yaml",
+        "processgrid.yaml",
         "units/processgrid.yaml",
         "units/x.yaml",
         "y.yml",
@@ -278,11 +291,117 @@ def test_package_directories_are_read_from_their_bytes() -> None:
     assert world.files["lab/skills/l.yaml"] == Link("a.yaml")
     assert world.files["z.md"] == b"z"
     assert {d.name: d.content for d in world.documents}["lab/skills/a.yaml"] == b"a: 1\n"
+    assert world.documents[-1] == loose
+    assert world.outside == frozenset({"lab/skills/loose.yaml"})
     assert (world.environment, world.registry, world.now) == (environment, registry, now)
     assert world.engine == engine
 
 
 def test_package_directories_without_contexts() -> None:
-    world = World.from_packages({"lab": {"a.yaml": b"a: 1\n", "processgrid.yaml": Link("x")}})
-    assert names(world) == ["lab/a.yaml"]
+    world = World.from_packages({"lab": {"a.yaml": b"a: 1\n", "processgrid.yaml": b"p: 1\n"}})
+    assert names(world) == ["lab/a.yaml", "lab/processgrid.yaml"]
     assert (world.environment, world.registry, world.now) == (None, None, None)
+    assert world.outside == frozenset()
+
+
+def test_a_descriptor_that_is_a_link_is_read_from_the_file_it_leads_to() -> None:
+    contents: dict[str, bytes | Link] = {
+        "processgrid.yaml": Link("./conf/../conf/d.yaml"),
+        "conf/d.yaml": Link("real.yaml"),
+        "conf/real.yaml": b"d: 1\n",
+    }
+    world = World.from_packages({"lab": contents})
+    assert {d.name: d.content for d in world.documents} == {
+        "lab/processgrid.yaml": b"d: 1\n",
+        "lab/conf/real.yaml": b"d: 1\n",
+    }
+    assert world.files is not None
+    assert world.files["lab/processgrid.yaml"] == Link("./conf/../conf/d.yaml")
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        {"a.yaml": b"a: 1\n"},
+        {"processgrid.yaml": Link("../real.yaml")},
+        {"processgrid.yaml": Link("conf/../../lab/real.yaml"), "real.yaml": b"r"},
+        {"processgrid.yaml": Link("/abs/real.yaml")},
+        {"processgrid.yaml": Link("gone.yaml")},
+        {"processgrid.yaml": Link("conf"), "conf/d.yaml": b"d"},
+        {"processgrid.yaml": Link("a"), "a": Link("b"), "b": Link("processgrid.yaml")},
+    ],
+)
+def test_a_package_without_a_descriptor_that_can_be_read_is_refused(
+    contents: dict[str, bytes | Link],
+) -> None:
+    with pytest.raises(ValueError, match=r"^the descriptor lab/processgrid\.yaml is neither a "):
+        World.from_packages({"lab": contents})
+    with pytest.raises(ValueError, match=r"^the descriptor processgrid\.yaml is neither "):
+        World.from_packages({"": contents})
+
+
+def test_followed_reads_a_regular_file_through_links_inside_the_package() -> None:
+    contents: dict[str, bytes | Link] = {
+        "a/b.md": b"b",
+        "a/link": Link("b.md"),
+        "up": Link("a/../a/link"),
+        "dot": Link("./a//b.md"),
+    }
+    assert followed(contents, "a/b.md") == b"b"
+    assert followed(contents, "a/link") == b"b"
+    assert followed(contents, "up") == b"b"
+    assert followed(contents, "dot") == b"b"
+    assert followed(contents, "a") is None
+    assert followed({"a/l": Link("../x"), "x": b"x"}, "a/l") == b"x"
+    assert followed({"a/l": Link("../../x"), "x": b"x"}, "a/l") is None
+
+
+def test_a_descriptor_listed_among_the_manifests_is_one_document() -> None:
+    descriptor = b"kind: Package\nspec: {manifests: [processgrid.yaml, a.yaml]}\n"
+    world = World.from_packages({"": {"processgrid.yaml": descriptor, "a.yaml": b"a: 1\n"}})
+    assert names(world) == ["a.yaml", "processgrid.yaml"]
+
+
+def test_a_hidden_file_is_never_a_manifest() -> None:
+    contents: dict[str, bytes | Link] = {
+        "processgrid.yaml": b"spec: {manifests: [ci]}\n",
+        "ci/.github/workflows/ci.yaml": b"on: push\n",
+        "ci/.x.yaml": b"x: 1\n",
+        "ci/a.yaml": b"a: 1\n",
+    }
+    assert names(World.from_packages({"lab": contents})) == [
+        "lab/ci/a.yaml",
+        "lab/processgrid.yaml",
+    ]
+    searched = {"processgrid.yaml": b"k: 1\n", ".github/w/ci.yaml": b"o", "a/.b/c.yml": b"c"}
+    assert names(World.from_packages({"lab": searched})) == ["lab/processgrid.yaml"]
+    assert not is_manifest_file(".x.yaml", (".x.yaml",))
+    assert is_manifest_file("x.yaml", ("x.yaml",))
+
+
+def test_the_roots_are_those_of_descriptors_in_no_other_package() -> None:
+    world = World((), outside=frozenset({"out/processgrid.yaml"}))
+    named = [
+        "lab/processgrid.yaml",
+        "lab/sub/processgrid.yaml",
+        "lab/sub/deep/processgrid.yaml",
+        "units/processgrid.yaml",
+        "units/extra/package.yaml",
+        "out/processgrid.yaml",
+        "../far/processgrid.yaml",
+    ]
+    assert world.package_roots(named) == frozenset({"lab", "units", "../far"})
+    assert world.package_roots(["processgrid.yaml", "lab/processgrid.yaml"]) == frozenset({""})
+    assert world.package_roots(["processgrid.yaml", "../x/processgrid.yaml"]) == frozenset(
+        {"", "../x"}
+    )
+    assert world.package_roots([]) == frozenset()
+
+
+def test_a_document_outside_every_package_belongs_to_none() -> None:
+    world = World((), outside=frozenset({"lab/loose.yaml"}))
+    roots = frozenset({"", "lab"})
+    assert world.package_of("lab/loose.yaml", roots) is None
+    assert world.package_of("lab/a.yaml", roots) == "lab"
+    assert world.package_of("a.yaml", roots) == ""
+    assert world.package_of("../a.yaml", roots) is None
