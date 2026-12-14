@@ -9,6 +9,7 @@ from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skil
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, Fix, Replacement
 from processgrid.core.validator.checked import record
+from processgrid.core.validator.graphs import OUTPUT, Process
 from processgrid.core.validator.registry import discover
 from processgrid.core.validator.rules.graph import components
 from processgrid.core.validator.rules.processes import milliseconds
@@ -780,3 +781,29 @@ def test_the_graphs_of_each_process_are_its_own() -> None:
             ("PGV032", f"{names[0]}.yaml"),
             ("PGV033", f"{names[0]}.yaml"),
         ]
+
+
+def test_the_facts_of_a_long_chain_are_found_in_well_under_a_second() -> None:
+    # A step's facts are computed again only when a step before it changed. Computed in rounds
+    # instead, the facts would move one step a round: as many rounds as steps, each over every
+    # step and every fact, which takes minutes for this chain.
+    steps: JsonObject = {f"s{at}": asking(f"s{at + 1}") for at in range(LONG // 2)}
+    steps[f"s{LONG // 2}"] = DONE
+    graphs = Process.of({"input": {}, "output": {}, "start": "s0", "steps": steps})
+    began = perf_counter()
+    facts = graphs.facts(graphs.graphs[0], frozenset())
+    assert perf_counter() - began < BOUND
+    every = [step for step in graphs.steps if step.id != f"s{LONG // 2}"]
+    assert facts[graphs.steps[-1]] == frozenset((step, OUTPUT) for step in every)
+    assert facts[graphs.steps[0]] == frozenset()
+
+
+def test_the_facts_of_a_chain_written_backwards_are_found() -> None:
+    # Taken in document order, each step comes before the step that leads to it, so each must be
+    # computed again when the step before it changes, after it was computed once.
+    steps: JsonObject = {"s3": DONE, "s2": asking("s3"), "s1": asking("s2"), "s0": asking("s1")}
+    graphs = Process.of({"input": {}, "output": {}, "start": "s0", "steps": steps})
+    facts = graphs.facts(graphs.graphs[0], frozenset())
+    byname = {step.id: step for step in graphs.steps}
+    assert facts[byname["s3"]] == frozenset((byname[n], OUTPUT) for n in ("s0", "s1", "s2"))
+    assert facts[byname["s1"]] == frozenset({(byname["s0"], OUTPUT)})

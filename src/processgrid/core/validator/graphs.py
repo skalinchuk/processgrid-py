@@ -13,6 +13,7 @@ step is named by its object, so that the facts of a process with a repeated iden
 about one step each.
 """
 
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -166,13 +167,22 @@ class Process:
             for target, failure in graph.edges(step):
                 incoming[target].append((step, failure))
         facts = dict.fromkeys(reachable, every)
-        while True:
-            following = {}
-            for step in reachable:
-                found = initial if step.id == graph.start else every
-                for source, failure in incoming[step]:
-                    found &= _contribution(facts[source], source, failure)
-                following[step] = found
-            if following == facts:
-                return facts
-            facts = following
+        # A worklist from the top: a step is computed again only when a step before it changed.
+        # The contributions are monotone, so this reaches the same greatest fixed point as
+        # computing every step in rounds, with work in proportion to the edges, not their square.
+        pending = deque(reachable)
+        queued = set(reachable)
+        while pending:
+            step = pending.popleft()
+            queued.discard(step)
+            found = initial if step.id == graph.start else every
+            for source, failure in incoming[step]:
+                found &= _contribution(facts[source], source, failure)
+            if found != facts[step]:
+                facts[step] = found
+                for target, _ in graph.edges(step):
+                    if target not in queued:
+                        # Marking it only spares duplicates in the worklist.
+                        queued.add(target)  # pragma: no mutate - spares duplicates only
+                        pending.append(target)
+        return facts
