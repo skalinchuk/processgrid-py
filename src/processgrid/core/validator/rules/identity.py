@@ -29,22 +29,26 @@ MAX_NAME = 63
 """The longest name of a manifest."""
 
 
-def _identity(manifest: Manifest) -> tuple[str | None, str, str, str | None]:
-    # A manifest of another kind has no version, even where its metadata gives one.
-    version = None if manifest.version is None else str(manifest.version)
+type Identity = tuple[str | None, str, str, tuple[object, ...] | None]
+
+
+def _identity(manifest: Manifest) -> Identity:
+    # A manifest of another kind has no version, even where its metadata gives one. Versions that
+    # differ only in build metadata are the same version ("Identity" of the versioning chapter).
+    version = None if manifest.version is None else manifest.version.key()
     return (manifest.root, manifest.kind, manifest.name, version)
 
 
 @rule("PGV012")
 def same_identity(context: Context) -> Iterator[Finding]:
     """Report two manifests of one kind, one name and, for a versioned kind, one version."""
-    groups: dict[tuple[str | None, str, str, str | None], list[Manifest]] = {}
+    groups: dict[Identity, list[Manifest]] = {}
     for manifest in context.manifests:
         groups.setdefault(_identity(manifest), []).append(manifest)
-    for (_, kind, name, version), group in groups.items():
-        written = f" of version {version}" if version is not None else ""
+    for (_, kind, name, _), group in groups.items():
         for manifest in group if len(group) > 1 else []:
             other = next(m for m in group if m is not manifest)
+            written = f" of version {other.version}" if other.version is not None else ""
             yield Finding(
                 source=manifest.source,
                 pointer="/metadata",

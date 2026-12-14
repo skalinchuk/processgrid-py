@@ -217,6 +217,17 @@ def test_two_manifests_of_one_identity_are_both_reported() -> None:
     assert check({"a.yaml": environment(), "b.yaml": skill(name="bench")}) == []
 
 
+def test_versions_that_differ_only_in_build_metadata_are_one_identity() -> None:
+    found = check({"a.yaml": skill(version="1.0.0+a"), "b.yaml": skill(version="1.0.0+b")})
+    assert where(found) == [("PGV012", "a.yaml", "/metadata"), ("PGV012", "b.yaml", "/metadata")]
+    assert [d.message for d in found] == [
+        "Another Skill named 'measure-ph' of version 1.0.0+b is in b.yaml.",
+        "Another Skill named 'measure-ph' of version 1.0.0+a is in a.yaml.",
+    ]
+    # A pre-release is another version.
+    assert check({"a.yaml": skill(version="1.0.0-a"), "b.yaml": skill(version="1.0.0")}) == []
+
+
 def test_identity_is_checked_within_one_package() -> None:
     manifests: dict[str, JsonValue] = {
         "lab/processgrid.yaml": package("lab"),
