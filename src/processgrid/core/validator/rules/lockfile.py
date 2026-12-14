@@ -91,11 +91,12 @@ class _Read:
     value: JsonObject | None
 
 
-def _read(context: Context, source: str, content: bytes) -> _Read:
-    reading = read_yaml(content, source=source)
+def _read(context: Context, content: bytes) -> _Read:
+    # The findings name the lockfile; the diagnostics are read without a source of their own.
+    reading = read_yaml(content)
     if not isinstance(reading, Parsed):
         return _Read(reading.diagnostics, (), None)
-    problems = context.schemas.validate(_once(reading.value), SCHEMA, source=source)
+    problems = context.schemas.validate(_once(reading.value), SCHEMA)
     return _Read((), problems, None if problems else _object(reading.value))
 
 
@@ -111,7 +112,7 @@ def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, _Read]]
             source,
             package,
             descriptor,
-            context.memo((_read, source), partial(_read, context, source, content)),
+            context.memo((_read, source), partial(_read, context, content)),
         )
 
 
