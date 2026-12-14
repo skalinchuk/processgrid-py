@@ -951,7 +951,9 @@ validation-suite-dataset-identifier-repeated
 validation-suite-dataset-input-invalid
 validation-suite-dataset-not-a-record
 validation-suite-dataset-valid
+validation-suite-model-judged-metric-not-prompt
 validation-suite-without-judge
+validation-trigger-channel-config-invalid
 validation-trigger-channel-missing-in-environment
 validation-trigger-channel-type-undeclared
 validation-trigger-channel-valid
