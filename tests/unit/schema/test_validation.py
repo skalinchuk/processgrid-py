@@ -956,3 +956,71 @@ def test_data_that_looks_like_a_reference_is_never_followed_or_changed() -> None
     assert check({"d": {"x": {"$ref": "#/properties/d/const/x"}}}) == []
     assert check({"e": {"$ref": "#/properties/e/enum/0"}}) == []
     assert check({"c": 1}) == [("PGS004", "/c")]
+
+
+# --- Values against the types of manifests ------------------------------------------------------
+
+TYPE_URI = "https://package.invalid/lab/connections/a.yaml"
+
+
+def test_a_value_is_validated_against_a_type_and_the_files_it_refers_to() -> None:
+    schema: JsonValue = {
+        "type": "object",
+        "properties": {
+            "unit": {"type": "string"},
+            "port": {"$ref": "#/$defs/Port"},
+            "kind": {"$ref": "../types/k.schema.json#/$defs/Kind"},
+        },
+        "required": ["unit"],
+        "additionalProperties": False,
+        "$defs": {"Port": {"type": "integer", "maximum": 9}},
+    }
+    documents: dict[str, JsonValue] = {
+        TYPE_URI: schema,
+        "https://package.invalid/lab/types/k.schema.json": {"$defs": {"Kind": {"enum": ["a"]}}},
+    }
+    assert SPEC.validate_value({"unit": "u", "port": 9, "kind": "a"}, documents, TYPE_URI) == ()
+    found = SPEC.validate_value({"port": 10, "kind": "b", "x": 1}, documents, TYPE_URI)
+    assert found is not None
+    assert pairs(found) == [
+        ("PGS001", ""),
+        ("PGS003", "/kind"),
+        ("PGS016", "/port"),
+        ("PGS005", "/x"),
+    ]
+    assert all(d.source is None for d in found)
+
+
+def test_a_boolean_type_admits_everything_or_nothing() -> None:
+    assert SPEC.validate_value({"a": 1}, {TYPE_URI: True}, TYPE_URI) == ()
+    assert pairs(SPEC.validate_value(1, {TYPE_URI: False}, TYPE_URI) or ()) == [("PGS099", "")]
+
+
+def test_a_validation_that_cannot_be_decided_has_no_diagnostics() -> None:
+    missing: JsonValue = {"$ref": "other.schema.json"}
+    assert SPEC.validate_value(1, {TYPE_URI: missing}, TYPE_URI) is None
+    assert SPEC.validate_value(1, {TYPE_URI: 3}, TYPE_URI) is None
+    looping: JsonValue = {"$defs": {"A": {"$ref": "#/$defs/A"}}, "$ref": "#/$defs/A"}
+    assert SPEC.validate_value(1, {TYPE_URI: looping}, TYPE_URI) is None
+
+
+def test_a_union_of_a_type_is_reduced_by_its_discriminator() -> None:
+    union: JsonValue = {
+        "anyOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}],
+        "$defs": {
+            "A": {
+                "type": "object",
+                "properties": {"kind": {"const": "a"}, "n": {"type": "integer"}},
+                "required": ["kind"],
+                "additionalProperties": False,
+            },
+            "B": {
+                "type": "object",
+                "properties": {"kind": {"const": "b"}, "s": {"$ref": "#/$defs/missing"}},
+                "required": ["kind", "s"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    found = SPEC.validate_value({"kind": "a", "n": "x"}, {TYPE_URI: union}, TYPE_URI)
+    assert pairs(found or ()) == [("PGS002", "/n")]

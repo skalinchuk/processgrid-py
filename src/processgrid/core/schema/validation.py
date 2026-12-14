@@ -327,6 +327,57 @@ class SchemaSet:
             return (reducer.diagnostic(self.table.code_for("$ref"), "", UNRESOLVED),)
         return reducer.reduce(errors)
 
+    def validate_value(
+        self, instance: JsonValue, documents: Mapping[str, JsonValue], uri: str
+    ) -> tuple[Diagnostic, ...] | None:
+        """Return the diagnostics of ``instance`` against a type of a manifest: none if valid.
+
+        The type is not one of the set: it is the document ``documents[uri]``, and every other
+        document of ``documents`` is a schema its references may reach, each by its absolute URI,
+        so that a relative reference resolves against the URI of the document that holds it. The
+        diagnostics are reduced as those of a manifest are, with pointers into ``instance``.
+        ``None`` when the validation cannot be decided: a reference that does not resolve, or
+        references that lead on for ever.
+        """
+        prepared: dict[str, JsonObject | bool] = {}
+        for name, document in documents.items():
+            schema = _prepare(document)
+            if isinstance(schema, bool):
+                prepared[name] = schema
+            elif isinstance(schema, dict):
+                # A document is given its URI, the base of the references it holds.
+                prepared[name] = {**schema, "$id": name}
+            else:
+                return None
+        registry = Registry[Schema]().with_resources(
+            (name, DRAFT202012.create_resource(schema)) for name, schema in prepared.items()
+        )
+        bases: dict[int, str] = {}
+        for name, schema in prepared.items():
+            _record_bases(schema, name, bases, {})
+
+        def follow(schema: JsonObject) -> JsonValue | None:
+            reference = schema.get("$ref")
+            if not isinstance(reference, str):
+                return None
+            try:
+                found = registry.resolver(bases[id(schema)]).lookup(reference)
+            except Unresolvable:
+                return None
+            return data(found.contents)
+
+        validator = _Validator(prepared[uri], registry=registry)
+        try:
+            # As in ``validate``: the stub types the instance as JSON with float numbers.
+            errors: list[ValidationError] = list(
+                validator.iter_errors(  # pyright: ignore[reportUnknownMemberType]
+                    instance  # pyright: ignore[reportArgumentType]
+                )
+            )
+        except (RecursionError, Unresolvable):
+            return None
+        return Reducer(self.table, follow, None).reduce(errors)
+
     def _uri(self, schema: JsonObject) -> str:
         """Return the URI that names the schema object ``schema`` of the set."""
         return f"{self._bases[id(schema)]}#{self._pointers[id(schema)]}"

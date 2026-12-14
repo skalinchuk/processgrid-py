@@ -360,9 +360,10 @@ def test_a_file_that_need_not_be_text() -> None:
         "spec": {
             "target": {"kind": "process", "uses": "check@^1"},
             "dataset": {"file": "d.jsonl"},
+            "judge": {"connection": "judge"},
             "metrics": {
                 "m": {
-                    "class": "deterministic",
+                    "class": "model-judged",
                     "uses": "measure-ph@^1",
                     "threshold": Decimal("0.5"),
                 }
