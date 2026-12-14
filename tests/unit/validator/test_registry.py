@@ -175,6 +175,7 @@ def test_a_module_added_to_the_package_of_rules_is_found(
 IMPLEMENTED = (
     *(f"PGV{n:03d}" for n in range(1, 21)),
     *(f"PGV{n:03d}" for n in range(58, 76)),
+    *(f"PGV{n:03d}" for n in range(107, 118)),
     "PGV121",
 )
 """The codes the engine's rules implement, in order."""
@@ -193,6 +194,7 @@ def test_the_rules_of_the_engine_are_found_in_order() -> None:
     assert files == {
         *("PGV006", "PGV018", "PGV019", "PGV020"),
         *("PGV065", "PGV066", "PGV068", "PGV072", "PGV073", "PGV074", "PGV075"),
+        *("PGV107", "PGV108", "PGV109", "PGV110"),
     }
 
 
