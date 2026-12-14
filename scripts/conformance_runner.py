@@ -28,21 +28,14 @@ when the checker accepts it, evaluated with their values. The type the checker g
 compared with ``expect.type`` as the case format defines (``conformance_compare.type_problems``):
 it must be a schema of the type profile, and each type must be assignable to the other.
 
-A validation case is run when it gives no context beyond its manifests and files and no package
-descriptor: every file of manifests is read, every manifest that reads is validated against the
-schema of its kind, and every manifest valid under its schema is checked at its type positions by
-the rules of the type profile. A manifest that cannot be read or violates its schema takes part in
-no other rule (the specification's "How the rules are applied"), so the verdict is established
-when every manifest is such a manifest, but for at most one manifest that is equal, as JSON, to
-the only manifest of a validation case of the same release that gives that manifest and nothing
-else and expects validity with no diagnostic: the specification's own statement that this
-manifest alone yields no diagnostic. A case with no manifest that reading or its schema rejects,
-or with any other manifest valid under its schema, depends on static rules that are not
-implemented yet and is skipped with the reason. Decide cases are skipped.
+A validation case is run through the engine's static validator
+(``processgrid.core.validator.validate``) with every context it gives, and its verdict is what the
+validator reports; a rule the validator does not implement yet reports nothing, so a case passes or
+fails on its merits. The count of the codes of static validation that are implemented and pending
+is printed before the suite. Decide cases are skipped.
 """
 
 import argparse
-import base64
 import json
 import sys
 from collections import Counter
@@ -74,7 +67,8 @@ from processgrid.core.cel import Checked, Failed, Form, check, evaluate
 from processgrid.core.diagnostics import ABSENT, Diagnostic
 from processgrid.core.documents import JsonObject, JsonValue, Parsed, Syntax, read_document
 from processgrid.core.schema.types import Type
-from processgrid.core.schema.validation import SchemaSet, check_types, validate_manifest
+from processgrid.core.schema.validation import SchemaSet
+from processgrid.core.validator import Catalogue, World, discover, validate
 
 ROOT = Path(__file__).resolve().parent.parent
 PIN = ROOT / "conformance" / "spec-release.txt"
@@ -82,9 +76,8 @@ ENGINE = "processgrid"
 CASE_TYPES = ("validation", "expression", "decide")
 LANGUAGE = "cel"
 FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
-MANIFEST_SUFFIXES = (".yaml", ".yml")
-DESCRIPTOR = "processgrid.yaml"
 CASE_SUFFIX = ".yaml"
+CODES = "schemas/common/diagnostic-codes.json"
 STUB_MESSAGE = "Reported by the stub engine."
 
 
@@ -225,10 +218,6 @@ def not_implemented(what: str) -> Handler:
     return handler
 
 
-def _is_descriptor(name: str) -> bool:
-    return name == DESCRIPTOR or name.endswith("/" + DESCRIPTOR)
-
-
 def _diagnostics(found: Sequence[Diagnostic]) -> list[JsonValue]:
     return [diagnostic.to_json() for diagnostic in found]
 
@@ -267,128 +256,27 @@ def expression(case: Case) -> Handled:
     return Output({"outcome": "value", "value": result, "type": checked.schema()})
 
 
-def _file_bytes(content: JsonValue) -> bytes | None:
-    if isinstance(content, str):
-        return content.encode()
-    if isinstance(content, dict) and content.get("type") == "bytes":
-        # The case format admits only well-formed base64 here.
-        return base64.b64decode(str(content.get("base64")), validate=True)
-    return None
+def validation_handler(schemas: SchemaSet) -> Handler:
+    """Return the handler of validation cases: every case is validated by the engine's validator.
 
-
-@dataclass(frozen=True)
-class _Document:
-    """A manifest of a case that reads, by its name."""
-
-    name: str
-    value: JsonValue
-
-
-def valid_alone(case: Case) -> JsonValue | None:
-    """Return the manifest of a validation case that states it alone yields no diagnostic.
-
-    That is a case that gives one manifest and nothing else, and expects validity with no
-    diagnostic: none listed, and no other allowed. Return ``None`` for any other case.
-    """
-    manifests = case.given.get("manifests")
-    expect = case.expect
-    if (
-        case.type != "validation"
-        or set(case.given) != {"manifests"}
-        or not isinstance(manifests, dict)
-        or len(manifests) != 1
-        or expect.get("outcome") != "valid"
-        or _list(expect.get("diagnostics"))
-        or expect.get("additionalDiagnostics", "forbidden") != "forbidden"
-    ):
-        return None
-    return next(iter(manifests.values()))
-
-
-def valid_alone_manifests(directory: Path, validator: Draft202012Validator) -> list[JsonValue]:
-    """Return the manifest of every case under ``directory/validation/`` that ``valid_alone`` takes.
-
-    A case that cannot be read or validated gives none; it is an error entry of its own.
-    """
-    manifests: list[JsonValue] = []
-    folder = directory / "validation"
-    paths = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
-    for path in paths:
-        try:
-            manifest = valid_alone(load_case(path, "validation", validator))
-        except CaseError:
-            continue
-        if manifest is not None:
-            manifests.append(manifest)
-    return manifests
-
-
-def validation_handler(known: Sequence[JsonValue], schemas: SchemaSet) -> Handler:
-    """Return the handler of validation cases.
-
-    ``known`` are the manifests that yield no diagnostic on their own, ``schemas`` the schemas of
-    the specification. The handler reads, validates against the schemas and checks the type
-    positions; it reports what it finds only when that is the whole verdict (see the module).
+    The world of the case is built from its ``given`` (``World.from_case``), with every context it
+    gives; ``schemas`` are the schemas of the specification.
     """
 
     def validation(case: Case) -> Handled:
-        context = sorted(set(case.given) - {"manifests", "files"})
-        if context:
-            return Skip(
-                f"the case gives {', '.join(context)}, a context of static rules that are not"
-                " implemented yet"
-            )
-        names = manifest_names(case.given)
-        if any(_is_descriptor(name) for name in names):
-            return Skip("the case gives a package, whose rules are not implemented yet")
-        documents: list[_Document] = [
-            _Document(name, manifest)
-            for name, manifest in as_object(case.given["manifests"], "given.manifests").items()
-        ]
-        diagnostics: list[JsonValue] = []
-        rejected = 0
-        files = case.given.get("files")
-        for name, content in (files if isinstance(files, dict) else {}).items():
-            if not name.endswith(MANIFEST_SUFFIXES):
-                continue
-            data = _file_bytes(content)
-            if data is None:
-                return Skip(f"the file {name} is not text or bytes, which reading cannot read")
-            reading = read_document(data, source=name)
-            if isinstance(reading, Parsed):
-                documents.append(_Document(name, reading.value))
-            else:
-                diagnostics += _diagnostics(reading.diagnostics)
-                rejected += 1
-        valid: list[_Document] = []
-        for document in documents:
-            found = validate_manifest(document.value, schemas=schemas, source=document.name)
-            if not found:
-                found = check_types(document.value, schemas=schemas, source=document.name)
-                valid.append(document)
-            diagnostics += _diagnostics(found)
-        if rejected + len(documents) == len(valid):
-            return Skip(
-                "no manifest of the case is rejected by reading or by its schema, so the verdict"
-                " depends on static rules that are not implemented yet"
-            )
-        unknown = [d for d in valid if not any(json_equal(d.value, o) for o in known)]
-        if unknown or len(valid) > 1:
-            listed = ", ".join(d.name for d in valid)
-            return Skip(
-                f"a manifest valid under its schema takes part in static rules that are not"
-                f" implemented yet: {listed}"
-            )
-        errors = any(as_object(d, "a diagnostic").get("severity") == "error" for d in diagnostics)
-        return Output({"outcome": "invalid" if errors else "valid", "diagnostics": diagnostics})
+        found = validate(World.from_case(case.given), schemas)
+        errors = any(diagnostic.severity == "error" for diagnostic in found)
+        return Output(
+            {"outcome": "invalid" if errors else "valid", "diagnostics": _diagnostics(found)}
+        )
 
     return validation
 
 
-def engine_handlers(known: Sequence[JsonValue], schemas: SchemaSet) -> dict[str, Handler]:
+def engine_handlers(schemas: SchemaSet) -> dict[str, Handler]:
     """Return the engine's handler of every case type; as for ``validation_handler``."""
     return {
-        "validation": validation_handler(known, schemas),
+        "validation": validation_handler(schemas),
         "expression": expression,
         "decide": not_implemented("the interpreter"),
     }
@@ -754,7 +642,9 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
     selftests = run_selftests(conformance / "selftest", case_validator, diagnostic)
     print(f"self-tests: {selftests} pass with the stub engine and fail with every seeded fault")
     cases = conformance / "cases"
-    handlers = engine_handlers(valid_alone_manifests(cases, case_validator), _spec.schema_set())
+    catalogue = Catalogue.of(_spec.read(CODES), discover())
+    print(catalogue.describe())
+    handlers = engine_handlers(_spec.schema_set())
     entries = run_directory(cases, case_validator, handlers, Checks(diagnostic=diagnostic))
     text = dump_json(build_result(entries, spec_version, metadata.version(ENGINE))) + "\n"
     # What is validated is the text to be written, read back as a reader of the file reads it.
