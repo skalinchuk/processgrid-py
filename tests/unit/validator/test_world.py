@@ -8,6 +8,7 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.documents import Parsed, Unreadable
 from processgrid.core.validator.world import (
     Document,
+    Engine,
     Environment,
     Link,
     RegisteredVersion,
@@ -248,11 +249,13 @@ def test_package_directories_are_read_from_their_bytes() -> None:
     environment = Environment("bench")
     registry = Registry()
     now = datetime(2026, 1, 1, tzinfo=UTC)
+    engine = Engine(runtimes=frozenset({"python"}))
     world = World.from_packages(
         {"lab": lab, "units": units, "": loose},
         environment=environment,
         registry=registry,
         now=now,
+        engine=engine,
     )
     assert names(world) == [
         "lab/processgrid.yaml",
@@ -276,6 +279,7 @@ def test_package_directories_are_read_from_their_bytes() -> None:
     assert world.files["z.md"] == b"z"
     assert {d.name: d.content for d in world.documents}["lab/skills/a.yaml"] == b"a: 1\n"
     assert (world.environment, world.registry, world.now) == (environment, registry, now)
+    assert world.engine == engine
 
 
 def test_package_directories_without_contexts() -> None:
