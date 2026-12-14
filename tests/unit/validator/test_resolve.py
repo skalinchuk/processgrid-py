@@ -498,3 +498,20 @@ def test_a_rejected_version_above_the_one_resolved_to_suppresses_it() -> None:
             [process, accepted], [Rejected("t.yaml", "Skill", "s", None, higher)], frozenset()
         ).resolve(process, name("s", "Skill"))
     ) == ["s.yaml"]
+
+
+def test_the_root_of_a_graph_is_its_own_version_whatever_it_asks_for_itself() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"lab": "^2"})
+    later = descriptor("lab2", "lab", "2.0.0", dependencies={"lab": "^2"})
+    resolver = Resolver([lab_package, later], [], frozenset({"lab", "lab2"}))
+    package = resolver.packages["lab"]
+    assert resolver.dependency(package, "lab") is package
+    assert resolver.graphs["lab"].unresolved == {}
+
+
+def test_each_descriptor_not_accepted_names_only_its_own_package() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"vendor": "^1"})
+    tools = Rejected("tools/processgrid.yaml", "Package", "tools", "tools")
+    # The descriptor of "vendor" could not be read: it may be any package, "vendor" too.
+    resolver = Resolver([lab_package], [tools], frozenset({"lab", "tools", "vendor"}))
+    assert resolver.graphs["lab"].unknown == {"vendor"}

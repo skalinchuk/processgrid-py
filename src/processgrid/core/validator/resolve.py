@@ -324,7 +324,8 @@ class Resolver:
             if chosen == selected:
                 break
             selected = chosen
-        ranges = _ranges(selected.values(), own)
+        # The root is always selected, so whether its own name is left out changes nothing here.
+        ranges = _ranges(selected.values(), own)  # pragma: no mutate
         missing = {name: texts for name, texts in ranges.items() if name not in selected}
         unknown = frozenset(
             name for name in missing if None in self._unaccepted or name in self._unaccepted
