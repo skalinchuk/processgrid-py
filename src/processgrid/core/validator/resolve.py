@@ -23,7 +23,8 @@ sees (``Resolver.resolve``) gives a value:
   not resolve, as the rule that reports it needs.
 - ``Suppressed``: it does not resolve, and is not reported, because a manifest it may name was
   rejected earlier (its schema, or the descriptor of the package that decides what it sees, or of
-  a dependency it may lie in).
+  a dependency it may lie in), or a rejected manifest it may name writes a version that satisfies
+  its range and is higher than the one it would resolve to.
 
 **Files.** ``resolve_file`` resolves the path of a file reference, or of a reference to a schema
 file, from the directory of its manifest, inside the package and through its symbolic links:
@@ -35,7 +36,7 @@ from dataclasses import dataclass, field
 
 from processgrid.core._json import JsonObject
 from processgrid.core.validator.positions import Reference
-from processgrid.core.validator.versions import Version, parse_range
+from processgrid.core.validator.versions import Range, Version, parse_range
 from processgrid.core.validator.world import File, Link, is_descriptor_name, root_of
 
 EXPORTED_KINDS = {
@@ -76,12 +77,16 @@ class Manifest:
 
 @dataclass(frozen=True, slots=True)
 class Rejected:
-    """A manifest that was read but that its schema rejects, with its kind and name if known."""
+    """A manifest that was read but that its schema rejects, with its kind and name if known.
+
+    ``version`` is the version its metadata writes, when that is a version.
+    """
 
     source: str
     kind: str | None
     name: str | None
     root: str | None
+    version: Version | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -180,8 +185,13 @@ class _Seen:
     origin: str | None
 
 
+def _precedence(version: Version | None) -> tuple[object, ...]:
+    """Return the key that orders ``version``; no version is below every version."""
+    return version.key() if version is not None else ()
+
+
 def _highest(manifests: Iterable[Manifest]) -> list[Manifest]:
-    return sorted(manifests, key=lambda m: (m.version.key() if m.version else (), m.source))
+    return sorted(manifests, key=lambda m: (_precedence(m.version), m.source))
 
 
 def _ranges(packages: Iterable[Package], own: str) -> dict[str, tuple[str, ...]]:
@@ -370,19 +380,37 @@ class Resolver:
             ]
         return found
 
-    def _rejected_target(self, manifest: Manifest, reference: Reference) -> bool:
-        """Whether a rejected manifest that ``manifest`` sees may be what ``reference`` names.
+    def _rejected_targets(self, manifest: Manifest, reference: Reference) -> list[Rejected]:
+        """Return the rejected manifests ``manifest`` sees that may be what ``reference`` names.
 
         A manifest of a dependency is seen only when the dependency exports its kind and name.
         """
-        return any(
-            other.root == root
-            and other.name in (None, reference.name)
-            and other.kind in (None, kind)
-            and (exports is None or (kind, reference.name) in exports)
+        return [
+            other
             for root, exports in self._sources(manifest)
             for other in self.rejected
-            for kind in reference.kinds
+            if any(
+                other.root == root
+                and other.name in (None, reference.name)
+                and other.kind in (None, kind)
+                and (exports is None or (kind, reference.name) in exports)
+                for kind in reference.kinds
+            )
+        ]
+
+    def _rejected_above(
+        self, manifest: Manifest, reference: Reference, interval: Range, best: Manifest
+    ) -> bool:
+        """Whether ``reference`` may name a rejected manifest of a version above ``best``.
+
+        That is a rejected manifest it may name whose written version satisfies ``interval``, the
+        range of the reference, and is higher than the one it resolves to among the accepted ones.
+        """
+        return any(
+            other.version is not None
+            and interval.admits(other.version)
+            and _precedence(other.version) > _precedence(best.version)
+            for other in self._rejected_targets(manifest, reference)
         )
 
     def resolve(self, manifest: Manifest, reference: Reference) -> Resolution:
@@ -394,6 +422,7 @@ class Resolver:
             if len({seen.origin for seen in group}) > 1:
                 return Ambiguous(tuple(_highest(seen.manifest for seen in group)))
         admitted = [seen.manifest for seen in allowed]
+        interval = None
         if reference.ranged:
             interval = parse_range(reference.range) if reference.range else None
             admitted = [
@@ -406,10 +435,15 @@ class Resolver:
             return Ambiguous(tuple(_highest(m for m in admitted if m.kind == k)[-1] for k in kinds))
         if kinds:
             ordered = tuple(_highest(admitted))
-            return Resolved(ordered[-1:] if reference.ranged else ordered)
+            above = interval is not None and self._rejected_above(
+                manifest, reference, interval, ordered[-1]
+            )
+            return (
+                Suppressed() if above else Resolved(ordered[-1:] if reference.ranged else ordered)
+            )
         own = self.package_of(manifest)
         unknown = own is not None and (not own.complete or self._hidden(own))
-        if unknown or self._rejected_target(manifest, reference):
+        if unknown or self._rejected_targets(manifest, reference):
             return Suppressed()
         others = sorted({seen.manifest.kind for seen in named} - set(reference.kinds))
         if not allowed and others:

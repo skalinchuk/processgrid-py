@@ -471,3 +471,30 @@ def test_a_rejected_manifest_of_a_dependency_suppresses_only_what_it_exports() -
     # In its own package, every rejected manifest may be the target.
     own = Rejected("lab/t.yaml", "Skill", "t", "lab")
     assert resolve(own, "t@^1") == Suppressed()
+
+
+def test_a_rejected_version_above_the_one_resolved_to_suppresses_it() -> None:
+    process = make("p.yaml", "Process", "p")
+    accepted = make("s.yaml", "Skill", "s", "1.0.0")
+    higher = Version.parse("1.1.0")
+
+    def resolve(rejected: Rejected, text: str = "s@^1") -> object:
+        return Resolver([process, accepted], [rejected], frozenset()).resolve(process, ref(text))
+
+    assert resolve(Rejected("t.yaml", "Skill", "s", None, higher)) == Suppressed()
+    assert resolve(Rejected("t.yaml", None, None, None, higher)) == Suppressed()
+    # Below or equal to it, outside the range, of another name or without a version: resolved.
+    for rejected in (
+        Rejected("t.yaml", "Skill", "s", None, Version.parse("0.9.0")),
+        Rejected("t.yaml", "Skill", "s", None, Version.parse("1.0.0+b")),
+        Rejected("t.yaml", "Skill", "s", None, Version.parse("2.0.0")),
+        Rejected("t.yaml", "Skill", "x", None, higher),
+        Rejected("t.yaml", "Skill", "s", None),
+    ):
+        assert sources(resolve(rejected)) == ["s.yaml"]
+    # A name without a range resolves to every version, and is not suppressed.
+    assert sources(
+        Resolver(
+            [process, accepted], [Rejected("t.yaml", "Skill", "s", None, higher)], frozenset()
+        ).resolve(process, name("s", "Skill"))
+    ) == ["s.yaml"]
