@@ -16,7 +16,8 @@ values are often wrong on purpose:
   schema file, or a value drawn from the profile's own meta-schema, which is often not a type.
 
 ``worlds()`` draws a ``World`` of such manifests, by the names a package gives its documents,
-with or without the files of the packages, an environment, a registry and the time.
+with or without the files of the packages, an environment, a registry, the time and what the
+engine supports.
 ``json_worlds()`` draws a ``World`` of documents of arbitrary JSON values (and sometimes of bytes),
 some of them shaped like a manifest only at the top.
 """
@@ -36,6 +37,7 @@ from processgrid.core.canonical import Canonical, canonical
 from processgrid.core.documents import Parsed
 from processgrid.core.validator import (
     Document,
+    Engine,
     Environment,
     Link,
     RegisteredVersion,
@@ -403,6 +405,44 @@ def manifests(kind: str) -> st.SearchStrategy[JsonValue]:
     return RATES.flatmap(lambda rate: from_schema(_files()[path], _base(path), rate=rate))
 
 
+def _model_provider(name: str, provider: str) -> JsonValue:
+    return {
+        "apiVersion": API,
+        "kind": "Connection",
+        "metadata": {"name": name},
+        "spec": {"type": "model-provider", "configuration": {"provider": provider, "model": "m"}},
+    }
+
+
+@st.composite
+def _agents(draw: st.DrawFn) -> JsonValue:
+    """Draw an agent; its policy, where it has one, often has a cost budget."""
+    agent = draw(manifests("Agent"))
+    spec = agent.get("spec") if isinstance(agent, dict) else None
+    policy = spec.get("policy") if isinstance(spec, dict) else None
+    if isinstance(policy, dict) and draw(st.booleans()):
+        currency = draw(st.sampled_from(CURRENCIES))
+        policy["budget"] = {"cost": {"amount": 250, "currency": currency}}
+    return agent
+
+
+def _manifests_of(kind: str) -> st.SearchStrategy[JsonValue]:
+    """Draw a manifest of ``kind``, a connection or an agent often with what an engine supports.
+
+    The configuration of a connection is an open object in its schema, so a drawn one names a
+    provider only by chance; one drawn here names a provider of the pool. The budget of an agent
+    is optional and rarely drawn with a cost; here it often has one, in a currency of
+    ``CURRENCIES``. An engine drawn by ``worlds()`` may or may not support either.
+    """
+    if kind == "Agent":
+        return _agents()
+    drawn = manifests(kind)
+    if kind != "Connection":
+        return drawn
+    providers = st.builds(_model_provider, st.sampled_from(NAMES), st.sampled_from(NAMES))
+    return drawn | providers
+
+
 def lockfiles() -> st.SearchStrategy[JsonValue]:
     """Draw the data of a lockfile from its schema, often wrong."""
     return RATES.flatmap(
@@ -428,7 +468,7 @@ def _documents(draw: st.DrawFn) -> list[tuple[str, JsonValue]]:
         root = draw(st.sampled_from(ROOTS))
         prefix = f"{root}/" if root else ""
         name = "processgrid.yaml" if kind == "Package" else f"{kind.lower()}s/m{index}.yaml"
-        documents.append((prefix + name, draw(manifests(kind))))
+        documents.append((prefix + name, draw(_manifests_of(kind))))
     return documents
 
 
@@ -487,6 +527,22 @@ def _registries(draw: st.DrawFn) -> Registry:
     return Registry(tuple(versions), transition)
 
 
+RUNTIMES = ["python", "typescript", "dotnet", "java"]
+"""The runtimes of code implementations, as the schema of a skill lists them."""
+CURRENCIES = ["USD", "EUR", "GBP"]
+"""Currencies an engine accounts in: two of the pool's, which budgets often name, and one more."""
+
+
+@st.composite
+def _engines(draw: st.DrawFn) -> Engine:
+    """Draw what an engine supports: some runtimes, providers named from the pool, currencies."""
+    return Engine(
+        frozenset(draw(st.lists(st.sampled_from(RUNTIMES), max_size=3))),
+        frozenset(draw(st.lists(st.sampled_from(NAMES), max_size=3))),
+        frozenset(draw(st.lists(st.sampled_from(CURRENCIES), max_size=2))),
+    )
+
+
 @st.composite
 def worlds(draw: st.DrawFn) -> World:
     """Draw a world of manifests of every kind, with or without each context."""
@@ -503,6 +559,7 @@ def worlds(draw: st.DrawFn) -> World:
         draw(st.none() | _environments()),
         draw(st.none() | _registries()),
         draw(st.none() | st.sampled_from(NOW)),
+        draw(st.none() | _engines()),
     )
 
 
