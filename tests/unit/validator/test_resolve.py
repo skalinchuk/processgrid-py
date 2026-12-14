@@ -1,0 +1,332 @@
+"""Packages, visibility, and the resolution of references, names and files."""
+
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.validator.positions import CALLABLE, Reference
+from processgrid.core.validator.resolve import (
+    Ambiguous,
+    Found,
+    Manifest,
+    Missing,
+    OtherKind,
+    Outside,
+    Package,
+    Rejected,
+    Resolved,
+    Resolver,
+    Suppressed,
+    Unavailable,
+    resolve_file,
+)
+from processgrid.core.validator.versions import Version
+from processgrid.core.validator.world import Link
+
+
+def make(  # noqa: PLR0917 - the fields of a manifest, in their order
+    source: str,
+    kind: str,
+    name: str,
+    version: str | None = "1.0.0",
+    root: str | None = None,
+    spec: JsonValue = None,
+) -> Manifest:
+    value: JsonObject = {"kind": kind, "metadata": {"name": name}, "spec": spec or {}}
+    return Manifest(source, value, kind, name, Version.parse(version) if version else None, root)
+
+
+def descriptor(root: str, name: str, version: str = "1.0.0", **spec: JsonValue) -> Manifest:
+    source = f"{root}/processgrid.yaml" if root else "processgrid.yaml"
+    return make(source, "Package", name, version, root, spec)
+
+
+def ref(text: str, kinds: tuple[str, ...] = CALLABLE) -> Reference:
+    return Reference("/spec/x", text, kinds, ranged=True)
+
+
+def name(text: str, kind: str) -> Reference:
+    return Reference("/spec/x", text, (kind,), ranged=False)
+
+
+def sources(resolution: object) -> list[str]:
+    assert isinstance(resolution, Resolved | Ambiguous)
+    manifests = resolution.manifests if isinstance(resolution, Resolved) else resolution.candidates
+    return [m.source for m in manifests]
+
+
+def test_a_manifest_knows_its_directory_and_how_it_is_named() -> None:
+    skill = make("lab/skills/a.yaml", "Skill", "a")
+    assert skill.directory == "lab/skills"
+    assert skill.describe() == "Skill 'a' 1.0.0 in lab/skills/a.yaml"
+    environment = make("bench.yaml", "Environment", "bench", None)
+    assert environment.directory == ""
+    assert environment.describe() == "Environment 'bench' in bench.yaml"
+
+
+def test_without_packages_every_manifest_sees_every_other() -> None:
+    process = make("p.yaml", "Process", "p")
+    old = make("s1.yaml", "Skill", "s", "1.0.0")
+    new = make("s2.yaml", "Skill", "s", "1.4.0")
+    newest = make("s3.yaml", "Skill", "s", "2.0.0")
+    resolver = Resolver([process, old, new, newest], [], frozenset())
+    assert resolver.package_of(process) is None
+    resolved = resolver.resolve(process, ref("s@^1"))
+    assert isinstance(resolved, Resolved)
+    assert resolved.manifest is new
+    assert sources(resolved) == ["s2.yaml"]
+    assert sources(resolver.resolve(process, ref("s@^2"))) == ["s3.yaml"]
+    assert len(resolver.visible(process)) == 4
+
+
+def test_a_name_resolves_to_every_version_in_order() -> None:
+    trigger = make("t.yaml", "Trigger", "t", None)
+    two = make("p2.yaml", "Process", "intake", "2.0.0")
+    one = make("p1.yaml", "Process", "intake", "1.0.0")
+    resolver = Resolver([trigger, two, one], [], frozenset())
+    resolved = resolver.resolve(trigger, name("intake", "Process"))
+    assert sources(resolved) == ["p1.yaml", "p2.yaml"]
+    assert isinstance(resolved, Resolved)
+    assert resolved.manifest is two
+
+
+def test_an_unavailable_reference_says_what_is_there() -> None:
+    process = make("p.yaml", "Process", "p")
+    skills = [make("a.yaml", "Skill", "s", "1.0.0"), make("b.yaml", "Skill", "s", "1.2.0")]
+    other = make("c.yaml", "Skill", "t")
+    connection = make("d.yaml", "Connection", "u", None)
+    resolver = Resolver([process, *skills, other, connection], [], frozenset())
+    assert resolver.resolve(process, ref("s@^2")) == Unavailable(
+        ("1.0.0", "1.2.0"), ("p", "s", "t")
+    )
+    assert resolver.resolve(process, ref("x@^1", ("Skill",))) == Unavailable((), ("s", "t"))
+    # A range outside the grammar admits nothing.
+    assert resolver.resolve(process, ref("s@bad")) == Unavailable(
+        ("1.0.0", "1.2.0"), ("p", "s", "t")
+    )
+    assert resolver.resolve(process, name("x", "Connection")) == Unavailable((), ("u",))
+
+
+def test_a_pre_release_is_admitted_only_by_a_range_that_names_it() -> None:
+    process = make("p.yaml", "Process", "p")
+    skill = make("a.yaml", "Skill", "s", "1.0.0-rc.1")
+    resolver = Resolver([process, skill], [], frozenset())
+    assert resolver.resolve(process, ref("s@^1")) == Unavailable(("1.0.0-rc.1",), ("p", "s"))
+    assert sources(resolver.resolve(process, ref("s@^1.0.0-rc.1"))) == ["a.yaml"]
+
+
+def test_a_reference_to_another_kind_only() -> None:
+    process = make("p.yaml", "Process", "p")
+    skill = make("a.yaml", "Skill", "s")
+    agent = make("b.yaml", "Agent", "s")
+    resolver = Resolver([process, skill, agent], [], frozenset())
+    assert resolver.resolve(process, ref("s@^1", ("Process",))) == OtherKind(("Agent", "Skill"))
+    # A manifest of the allowed kind that the range does not admit is not "another kind".
+    assert resolver.resolve(process, ref("s@^2", ("Skill",))) == Unavailable(("1.0.0",), ("s",))
+
+
+def test_a_reference_to_several_kinds_is_ambiguous() -> None:
+    process = make("p.yaml", "Process", "p")
+    skill = make("a.yaml", "Skill", "s", "1.0.0")
+    agent = make("b.yaml", "Agent", "s", "1.1.0")
+    old_agent = make("c.yaml", "Agent", "s", "1.0.0")
+    resolver = Resolver([process, skill, agent, old_agent], [], frozenset())
+    assert sources(resolver.resolve(process, ref("s@^1"))) == ["a.yaml", "b.yaml"]
+    # Only the agent satisfies the range: no ambiguity.
+    assert sources(resolver.resolve(process, ref("s@>=1.1.0"))) == ["b.yaml"]
+    # The order of the candidates is the order of the kinds of the position.
+    candidates = resolver.resolve(process, ref("s@^1", ("Agent", "Skill")))
+    assert sources(candidates) == ["b.yaml", "a.yaml"]
+
+
+def lab() -> tuple[Manifest, ...]:
+    return (
+        descriptor("lab", "lab", dependencies={"units": "^1", "tools": "^1", "lab": "^1"}),
+        make("lab/p.yaml", "Process", "p", root="lab"),
+        make("lab/private.yaml", "Skill", "mine", root="lab"),
+        descriptor("units", "units", "1.0.0", exports={"skills": ["weigh"], "other": ["x"]}),
+        make("units/w.yaml", "Skill", "weigh", root="units"),
+        make("units/h.yaml", "Skill", "hidden", root="units"),
+        descriptor("units2", "units", "1.5.0", exports={"skills": ["weigh"]}),
+        make("units2/w.yaml", "Skill", "weigh", "1.5.0", root="units2"),
+        descriptor("tools", "tools", "1.0.0", dependencies={"units": "<1.5.0"}),
+        make("tools/t.yaml", "Skill", "tool", root="tools"),
+    )
+
+
+ROOTS = frozenset({"lab", "units", "units2", "tools"})
+
+
+def test_a_package_sees_its_own_and_what_its_selected_dependencies_export() -> None:
+    manifests = lab()
+    resolver = Resolver(manifests, [], ROOTS)
+    process = manifests[1]
+    package = resolver.package_of(process)
+    assert isinstance(package, Package)
+    assert package.complete
+    assert package.dependencies == (("units", "^1"), ("tools", "^1"), ("lab", "^1"))
+    # "tools" asks for "units" <1.5.0, so the graph holds units 1.0.0, not 1.5.0.
+    assert resolver.selected["units"].root == "units"
+    assert resolver.selected["tools"].root == "tools"
+    assert sources(resolver.resolve(process, ref("weigh@^1"))) == ["units/w.yaml"]
+    assert sources(resolver.resolve(process, ref("mine@^1"))) == ["lab/private.yaml"]
+    # Not exported, or exported by nothing: neither is visible.
+    assert isinstance(resolver.resolve(process, ref("hidden@^1")), Unavailable)
+    assert isinstance(resolver.resolve(process, ref("tool@^1")), Unavailable)
+    assert {seen.origin for seen in resolver.visible(process)} == {"lab", "units"}
+    # The packages export what their descriptors list, by kind.
+    assert resolver.packages["units"].exports == {("Skill", "weigh")}
+
+
+def test_a_dependency_that_no_version_satisfies_is_not_selected() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"units": "^2", "none": "^1", "bad": "x"})
+    bad = descriptor("bad", "bad")
+    units = descriptor("units", "units", exports={"skills": ["weigh"]})
+    weigh = make("units/w.yaml", "Skill", "weigh", root="units")
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    resolver = Resolver(
+        [lab_package, bad, units, weigh, process], [], frozenset({"lab", "units", "bad"})
+    )
+    assert resolver.selected == {}
+    assert isinstance(resolver.resolve(process, ref("weigh@^1")), Unavailable)
+
+
+def test_a_manifest_and_an_export_of_one_name_are_ambiguous() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"units": "^1"})
+    own = make("lab/w.yaml", "Skill", "weigh", root="lab")
+    units = descriptor("units", "units", exports={"skills": ["weigh"]})
+    theirs = make("units/w.yaml", "Skill", "weigh", "2.0.0", root="units")
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    resolver = Resolver([lab_package, own, units, theirs, process], [], frozenset({"lab", "units"}))
+    assert sources(resolver.resolve(process, ref("weigh@^1"))) == ["lab/w.yaml", "units/w.yaml"]
+
+
+def test_a_package_without_a_valid_descriptor_suppresses_what_it_cannot_resolve() -> None:
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    skill = make("lab/s.yaml", "Skill", "s", root="lab")
+    resolver = Resolver([process, skill], [], frozenset({"lab"}))
+    package = resolver.package_of(process)
+    assert package is not None
+    assert not package.complete
+    assert (package.dependencies, package.exports) == ((), frozenset())
+    assert isinstance(resolver.resolve(process, ref("s@^1")), Resolved)
+    assert resolver.resolve(process, ref("x@^1")) == Suppressed()
+
+
+def test_a_package_manifest_elsewhere_is_no_descriptor() -> None:
+    misplaced = make("lab/extra/processgrid.yaml", "Package", "lab", root="lab")
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    resolver = Resolver([misplaced, process], [], frozenset({"lab"}))
+    assert not resolver.packages["lab"].complete
+
+
+def test_a_descriptor_with_members_of_other_shapes() -> None:
+    package = descriptor("lab", "lab", dependencies=["x"], exports={"skills": "x"})
+    resolver = Resolver([package], [], frozenset({"lab"}))
+    assert resolver.packages["lab"].dependencies == ()
+    assert resolver.packages["lab"].exports == frozenset()
+    package = descriptor("lab", "lab")
+    package.value["spec"] = "x"
+    assert Resolver([package], [], frozenset({"lab"})).packages["lab"].complete
+
+
+def test_a_rejected_manifest_that_may_be_the_target_suppresses_the_report() -> None:
+    process = make("p.yaml", "Process", "p")
+    resolver = Resolver([process], [Rejected("s.yaml", "Skill", "s", None)], frozenset())
+    assert resolver.resolve(process, ref("s@^1")) == Suppressed()
+    assert isinstance(resolver.resolve(process, ref("t@^1")), Unavailable)
+    assert isinstance(resolver.resolve(process, ref("s@^1", ("Process",))), Unavailable)
+    unknown = Resolver([process], [Rejected("x.yaml", None, None, None)], frozenset())
+    assert unknown.resolve(process, ref("anything@^1")) == Suppressed()
+    elsewhere = Resolver([process], [Rejected("x/s.yaml", "Skill", "s", "x")], frozenset({"x"}))
+    assert isinstance(elsewhere.resolve(process, ref("s@^1")), Unavailable)
+
+
+FILES: dict[str, bytes | Link] = {
+    "lab/prompts/ph.md": b"text",
+    "lab/prompts/deep/x.md": b"x",
+    "lab/shared": Link("prompts"),
+    "lab/alias.md": Link("prompts/ph.md"),
+    "lab/out": Link("../../elsewhere"),
+    "lab/absolute": Link("/etc"),
+    "lab/loop": Link("loop2"),
+    "lab/loop2": Link("loop"),
+    "lab/up": Link(".."),
+    "top.md": b"top",
+}
+DOCUMENTS = frozenset({"lab/skills/a.yaml"})
+
+
+def at(path: str, directory: str = "lab/skills", root: str | None = "lab") -> object:
+    return resolve_file(FILES, DOCUMENTS, directory, root, path)
+
+
+def test_a_path_is_written_from_the_directory_of_its_manifest() -> None:
+    assert at("../prompts/ph.md") == Found("lab/prompts/ph.md", b"text")
+    assert at("a.yaml") == Found("lab/skills/a.yaml", None)
+    assert at("./../prompts/./ph.md") == Found("lab/prompts/ph.md", b"text")
+    assert at("prompts/ph.md", "lab", "lab") == Found("lab/prompts/ph.md", b"text")
+
+
+def test_a_path_that_climbs_out_of_the_package_leads_outside() -> None:
+    assert at("../../top.md") == Outside()
+    assert at("../../../x") == Outside()
+    assert at("../top.md", "", None) == Outside()
+    assert at("top.md", "", None) == Found("top.md", b"top")
+    assert at("../top.md", "lab", None) == Found("top.md", b"top")
+
+
+def test_links_are_followed_inside_the_package_and_not_out_of_it() -> None:
+    assert at("../shared/ph.md") == Found("lab/prompts/ph.md", b"text")
+    assert at("../alias.md") == Found("lab/prompts/ph.md", b"text")
+    assert at("../out/x") == Outside()
+    assert at("../absolute/x") == Outside()
+    assert at("../up/top.md") == Outside()
+    assert at("../loop/x") == Missing("../loop/x", " (its symbolic links form a cycle)")
+
+
+def test_a_missing_file_and_a_directory_are_missing() -> None:
+    assert at("../prompts/acidity.md") == Missing("lab/prompts/acidity.md")
+    assert at("../prompts") == Missing("lab/prompts", " (it is a directory)")
+    assert at("../prompts/deep") == Missing("lab/prompts/deep", " (it is a directory)")
+    assert at("..") == Missing("lab", " (it is a directory)")
+    assert at("../skills") == Missing("lab/skills", " (it is a directory)")
+
+
+def test_a_name_of_a_kind_without_versions_resolves_to_each_in_order_of_source() -> None:
+    trigger = make("t.yaml", "Trigger", "t", None)
+    second = make("b.yaml", "Connection", "u", None)
+    first = make("a.yaml", "Connection", "u", None)
+    resolver = Resolver([trigger, second, first], [], frozenset())
+    assert sources(resolver.resolve(trigger, name("u", "Connection"))) == ["a.yaml", "b.yaml"]
+
+
+def test_a_reference_without_a_range_admits_nothing() -> None:
+    process = make("p.yaml", "Process", "p")
+    resolver = Resolver([process, make("a.yaml", "Skill", "s")], [], frozenset())
+    assert isinstance(resolver.resolve(process, ref("s")), Unavailable)
+
+
+def test_kinds_of_one_name_in_two_packages_are_not_ambiguous_until_admitted() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"units": "^1"})
+    own = make("lab/s.yaml", "Skill", "s", "1.5.0", root="lab")
+    units = descriptor("units", "units", exports={"agents": ["s"]})
+    theirs = make("units/s.yaml", "Agent", "s", root="units")
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    resolver = Resolver([lab_package, own, units, theirs, process], [], frozenset({"lab", "units"}))
+    assert isinstance(resolver.resolve(process, ref("s@^3")), Unavailable)
+    assert sources(resolver.resolve(process, ref("s@^1"))) == ["lab/s.yaml", "units/s.yaml"]
+
+
+def test_empty_segments_of_a_path_and_a_link_at_the_top() -> None:
+    assert at("..//prompts/ph.md") == Found("lab/prompts/ph.md", b"text")
+    files: dict[str, bytes | Link] = {"top": Link("lab/prompts"), "lab/prompts/ph.md": b"t"}
+    assert resolve_file(files, frozenset(), "", None, "top/ph.md") == Found(
+        "lab/prompts/ph.md", b"t"
+    )
+
+
+def test_a_path_passes_through_at_most_forty_symbolic_links() -> None:
+    files: dict[str, bytes | Link] = {"here": Link("."), "x.md": b"x"}
+    assert resolve_file(files, frozenset(), "", None, "here/" * 40 + "x.md") == Found("x.md", b"x")
+    deeper = "here/" * 41 + "x.md"
+    assert resolve_file(files, frozenset(), "", None, deeper) == Missing(
+        deeper, " (its symbolic links form a cycle)"
+    )
