@@ -1,0 +1,316 @@
+"""The rules of the lockfile: PGV073 to PGV075."""
+
+import json
+from collections.abc import Mapping
+
+import pytest
+from tests.unit.validator.manifests import package, process, skill
+from tests.unit.validator.worlds import check, told, where
+
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.digests import manifest_digest, package_digest
+from processgrid.core.validator import Link
+
+LOCKFILE = ["PGV073", "PGV074", "PGV075"]
+
+SCALE = skill("scale")
+SCALE_TEXT = json.dumps(SCALE).encode()
+UNITS = package("units", exports={"skills": ["scale"]})
+UNITS_DIGEST = str(package_digest(UNITS, {"skills/scale.yaml": SCALE_TEXT}))
+SCALE_DIGEST = str(manifest_digest(SCALE))
+REFERENCE: JsonObject = {
+    "from": "lab",
+    "kind": "Skill",
+    "reference": "scale@^1.0",
+    "package": "units",
+    "version": "1.0.0",
+    "digest": SCALE_DIGEST,
+}
+
+
+def lockfile(
+    *,
+    name: str = "lab",
+    packages: JsonValue = None,
+    references: JsonValue = None,
+) -> bytes:
+    data: JsonObject = {
+        "lockfileVersion": 1,
+        "package": name,
+        "packages": {"units": {"version": "1.0.0", "digest": UNITS_DIGEST}}
+        if packages is None
+        else packages,
+        "references": [REFERENCE] if references is None else references,
+    }
+    return json.dumps(data).encode()
+
+
+def lab(
+    lock: bytes | Link | None = None, extra: Mapping[str, JsonValue] | None = None
+) -> tuple[dict[str, JsonValue], dict[str, bytes | Link]]:
+    """Return the package lab that depends on units and calls its skill scale, and the files."""
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"units": "^1"}),
+        "lab/processes/intake.yaml": process("scale@^1.0"),
+        "lab/processes/inner.yaml": process("weigh@^1", name="inner"),
+        "lab/skills/weigh.yaml": skill("weigh"),
+        "units/processgrid.yaml": UNITS,
+    }
+    manifests.update(extra or {})
+    files: dict[str, bytes | Link] = {
+        "units/skills/scale.yaml": SCALE_TEXT,
+        "lab/processgrid.lock": lockfile() if lock is None else lock,
+    }
+    return manifests, files
+
+
+def run(
+    lock: bytes | Link | None = None, extra: Mapping[str, JsonValue] | None = None
+) -> list[tuple[str, str, str]]:
+    manifests, files = lab(lock, extra)
+    found = check(LOCKFILE, manifests, files=files)
+    return [(d.code, d.pointer, d.message) for d in found]
+
+
+def test_a_lockfile_that_records_the_graph_matches() -> None:
+    assert run() == []
+    bench: JsonObject = {
+        "apiVersion": "processgrid/v1alpha1",
+        "kind": "Environment",
+        "metadata": {"name": "bench"},
+        "spec": {"channels": {"processes": {"intake": {"stable": "1.0.0"}}}},
+    }
+    unresolved = process("gone@^1", name="broken")
+    extra: dict[str, JsonValue] = {"lab/env.yaml": bench, "lab/processes/broken.yaml": unresolved}
+    assert run(extra=extra) == []
+    manifests, _ = lab()
+    assert check(LOCKFILE, manifests) == []
+
+
+MISMATCH = "The lockfile does not match the package: "
+
+
+def test_a_lockfile_that_names_another_package_is_reported() -> None:
+    manifests, files = lab(lockfile(name="other"))
+    found = check(LOCKFILE, manifests, files=files)
+    assert where(found) == [("PGV073", "lab/processgrid.lock", "/package")]
+    assert told(found) == [
+        (MISMATCH + "it names another package than 'lab'.", "Write the lockfile again.")
+    ]
+
+
+def test_a_lockfile_at_the_top_of_a_world() -> None:
+    manifests: dict[str, JsonValue] = {"processgrid.yaml": package()}
+    files: dict[str, bytes | Link] = {
+        "processgrid.lock": lockfile(name="x", packages={}, references=[])
+    }
+    found = check(LOCKFILE, manifests, files=files)
+    assert where(found) == [("PGV073", "processgrid.lock", "/package")]
+
+
+def test_the_packages_a_lockfile_lists_are_those_of_the_graph() -> None:
+    assert run(lockfile(packages={})) == [
+        ("PGV073", "/packages", MISMATCH + "it does not list the package 'units'.")
+    ]
+    extra: JsonValue = {
+        "units": {"version": "1.0.0", "digest": UNITS_DIGEST},
+        "tools": {"version": "1.0.0", "digest": UNITS_DIGEST},
+    }
+    assert run(lockfile(packages=extra)) == [
+        ("PGV073", "/packages/tools", MISMATCH + "'tools' is not in the dependency graph.")
+    ]
+    other: JsonValue = {"units": {"version": "2.0.0", "digest": UNITS_DIGEST}}
+    assert run(lockfile(packages=other)) == [
+        (
+            "PGV073",
+            "/packages/units/version",
+            MISMATCH + "the version of 'units' does not satisfy every range on it.",
+        )
+    ]
+
+
+def test_a_locked_version_satisfies_every_range_of_the_graph() -> None:
+    base = package("base", "1.2.0")
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"units": "^1", "base": "^1.1"}),
+        "units/processgrid.yaml": package("units", dependencies={"base": "^1.2"}),
+        "base/processgrid.yaml": base,
+    }
+    units_digest = str(package_digest(manifests["units/processgrid.yaml"], {}))
+    base_digest = str(package_digest(base, {}))
+    locked: dict[str, JsonValue] = {
+        "units": {"version": "1.0.0", "digest": units_digest},
+        "base": {"version": "1.2.0", "digest": base_digest},
+    }
+    files: dict[str, bytes | Link] = {
+        "lab/processgrid.lock": lockfile(packages=locked, references=[])
+    }
+    assert check(LOCKFILE, manifests, files=files) == []
+    locked["base"] = {"version": "1.1.0", "digest": base_digest}
+    files["lab/processgrid.lock"] = lockfile(packages=locked, references=[])
+    assert where(check(LOCKFILE, manifests, files=files)) == [
+        ("PGV073", "lab/processgrid.lock", "/packages/base/version")
+    ]
+
+
+def test_the_references_a_lockfile_records_are_those_into_other_packages() -> None:
+    assert run(lockfile(references=[])) == [
+        (
+            "PGV073",
+            "/references",
+            MISMATCH + "it does not record the reference 'scale@^1.0' of 'lab'.",
+        )
+    ]
+    made_by_none: JsonValue = {**REFERENCE, "reference": "scale@^1"}
+    assert run(lockfile(references=[REFERENCE, made_by_none])) == [
+        ("PGV073", "/references/1", MISMATCH + "no manifest of the graph makes this reference.")
+    ]
+    as_agent: JsonValue = {**REFERENCE, "kind": "Agent"}
+    assert run(lockfile(references=[REFERENCE, as_agent]))[0][1] == "/references/1"
+    elsewhere: JsonValue = {**REFERENCE, "package": "lab"}
+    assert run(lockfile(references=[elsewhere])) == [
+        ("PGV073", "/references/0/package", MISMATCH + "the reference resolves into 'units'.")
+    ]
+    later: JsonValue = {**REFERENCE, "version": "1.1.0"}
+    assert run(lockfile(references=[later])) == [
+        (
+            "PGV073",
+            "/references/0/version",
+            MISMATCH + "the reference resolves to the version 1.0.0.",
+        )
+    ]
+    assert run(lockfile(references=[{**REFERENCE, "version": "1.0.0+b"}])) == []
+
+
+def test_without_a_graph_only_the_name_is_compared() -> None:
+    manifests, files = lab(lockfile(name="other", packages={}, references=[]))
+    manifests["lab/processgrid.yaml"] = package(dependencies={"units": "^2"})
+    assert where(check(LOCKFILE, manifests, files=files)) == [
+        ("PGV073", "lab/processgrid.lock", "/package")
+    ]
+
+
+@pytest.mark.parametrize(
+    "lock",
+    [
+        b"lockfileVersion: [",
+        b"lockfileVersion: 2\n",
+        b"- 1\n",
+        Link("elsewhere"),
+        lockfile(references="scale@^1.0"),
+    ],
+)
+def test_a_lockfile_that_cannot_be_read_or_is_invalid_is_not_checked(lock: bytes | Link) -> None:
+    assert run(lock) == []
+
+
+def test_a_package_without_a_lockfile_or_a_descriptor_is_not_checked() -> None:
+    manifests, files = lab()
+    del files["lab/processgrid.lock"]
+    assert check(LOCKFILE, manifests, files=files) == []
+    manifests, files = lab()
+    manifests["lab/processgrid.yaml"] = {"kind": "Package", "metadata": {"name": "lab"}}
+    found = check(LOCKFILE, manifests, files=files)
+    assert [d.code for d in found if d.code.startswith("PGV")] == []
+
+
+def test_a_reference_recorded_twice_is_reported_at_the_second() -> None:
+    entries: JsonValue = [REFERENCE, {**REFERENCE, "digest": UNITS_DIGEST}, REFERENCE]
+    found = run(lockfile(references=entries))
+    assert [f for f in found if f[0] == "PGV074"] == [
+        ("PGV074", "/references/1", "The reference 'scale@^1.0' of 'lab' is recorded twice."),
+        ("PGV074", "/references/2", "The reference 'scale@^1.0' of 'lab' is recorded twice."),
+    ]
+    manifests, files = lab(lockfile(references=[REFERENCE, REFERENCE]))
+    twice = check(LOCKFILE, manifests, files=files)
+    assert where(twice) == [("PGV074", "lab/processgrid.lock", "/references/1")]
+    assert told(twice)[0][1] == "Remove one of the entries."
+
+
+WRONG = "sha256:" + "0" * 64
+
+
+def test_a_digest_that_is_not_that_of_its_content_is_reported() -> None:
+    locked: JsonValue = {"units": {"version": "1.0.0", "digest": WRONG}}
+    manifests, files = lab(lockfile(packages=locked, references=[{**REFERENCE, "digest": WRONG}]))
+    found = check(LOCKFILE, manifests, files=files)
+    assert where(found) == [
+        ("PGV075", "lab/processgrid.lock", "/packages/units/digest"),
+        ("PGV075", "lab/processgrid.lock", "/references/0/digest"),
+    ]
+    assert told(found) == [
+        (
+            f"The content of 'units' has the digest {UNITS_DIGEST}, not {WRONG}.",
+            "Restore the content, or write the lockfile again.",
+        ),
+        (
+            f"The content of 'scale' has the digest {SCALE_DIGEST}, not {WRONG}.",
+            "Restore the content, or write the lockfile again.",
+        ),
+    ]
+
+
+def test_a_digest_of_content_that_is_not_known_is_not_compared() -> None:
+    locked: JsonValue = {"units": {"version": "1.0.0", "digest": WRONG}}
+    entries: JsonValue = [
+        {**REFERENCE, "digest": WRONG, "version": "2.0.0"},
+        {**REFERENCE, "digest": WRONG, "reference": "other@^1"},
+        {**REFERENCE, "digest": WRONG, "package": "tools"},
+        {**REFERENCE, "digest": WRONG, "kind": "Agent"},
+    ]
+    manifests, files = lab(
+        lockfile(packages=locked, references=entries),
+        {"units/skills/extra.yaml": skill("extra")},
+    )
+    found = check(LOCKFILE, manifests, files=files)
+    assert [d.code for d in found if d.code == "PGV075"] == []
+    other: JsonValue = {"units": {"version": "1.0.1", "digest": WRONG}}
+    manifests, files = lab(lockfile(packages=other))
+    found = check(LOCKFILE, manifests, files=files)
+    assert [d.code for d in found if d.code == "PGV075"] == []
+
+
+def test_a_lockfile_with_an_entry_its_schema_rejects_is_not_checked() -> None:
+    assert run(lockfile(references=[REFERENCE, {"from": "lab"}])) == []
+
+
+def test_each_lockfile_is_checked_after_one_that_is_not() -> None:
+    manifests, files = lab(b"lockfileVersion: 2\n")
+    files["units/processgrid.lock"] = lockfile(name="other", packages={}, references=[])
+    found = check(LOCKFILE, manifests, files=files)
+    assert where(found) == [("PGV073", "units/processgrid.lock", "/package")]
+
+
+def test_the_references_of_a_package_are_found_among_those_of_others() -> None:
+    manifests, files = lab()
+    files["zoo/processgrid.lock"] = lockfile(name="zoo", references=[{**REFERENCE, "from": "zoo"}])
+    manifests["zoo/processgrid.yaml"] = package("zoo", dependencies={"units": "^1"})
+    manifests["zoo/processes/intake.yaml"] = process("scale@^1.0")
+    assert check(LOCKFILE, manifests, files=files) == []
+
+
+def test_every_reference_of_a_manifest_is_looked_at() -> None:
+    steps: JsonObject = {
+        "a": {"kind": "skill", "uses": "gone@^1", "with": {}, "next": "b"},
+        "b": {"kind": "skill", "uses": "weigh@^1", "with": {}, "next": "c"},
+        "c": {"kind": "skill", "uses": "scale@^1.0", "with": {}, "next": "done"},
+        "done": {"kind": "end", "output": {}},
+    }
+    three = process()
+    spec = three["spec"]
+    assert isinstance(spec, dict)
+    spec.update({"start": "a", "steps": steps})
+    manifests, files = lab()
+    manifests["lab/processes/intake.yaml"] = three
+    assert check(LOCKFILE, manifests, files=files) == []
+
+
+def test_every_package_listed_is_looked_at() -> None:
+    listed: JsonValue = {
+        "tools": {"version": "1.0.0", "digest": UNITS_DIGEST},
+        "units": {"version": "2.0.0", "digest": UNITS_DIGEST},
+    }
+    assert [pointer for _, pointer, _ in run(lockfile(packages=listed))] == [
+        "/packages/tools",
+        "/packages/units/version",
+    ]
