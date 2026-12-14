@@ -88,6 +88,15 @@ def test_a_finding_becomes_a_diagnostic_of_its_rule() -> None:
     assert check.diagnostic(Finding(source="a.yaml", pointer="", message="m")).fix is None
 
 
+def test_a_finding_may_pass_on_a_code_of_another_area_only() -> None:
+    check = Rule("PGV025", frozenset(), "error", nothing)
+    passed = Finding(source="a.yaml", pointer="/spec", message="m", code="PGX201")
+    assert (check.diagnostic(passed).code, check.diagnostic(passed).severity) == ("PGX201", "error")
+    own = Finding(source="a.yaml", pointer="/spec", message="m", code="PGV026")
+    with pytest.raises(ValueError, match="passes on the code PGV026 of static validation"):
+        check.diagnostic(own)
+
+
 def test_a_finding_of_a_diagnostic_keeps_its_fields_and_its_source() -> None:
     diagnostic = Diagnostic(
         code="PGV004",
@@ -176,7 +185,7 @@ def test_the_rules_of_the_engine_are_found_in_order() -> None:
     found = discover()
     assert [r.code for r in found] == sorted(r.code for r in found)
     codes = {r.code for r in found}
-    assert codes == {f"PGV{n:03d}" for n in range(1, 21)}
+    assert codes == {f"PGV{n:03d}" for n in range(1, 29)}
     assert [r.name for r in found if r.code == "PGV006"] == [
         "processgrid.core.validator.rules.reading.file_reference_unresolved",
         "processgrid.core.validator.rules.reading.reference_unresolved",
@@ -189,11 +198,11 @@ def test_the_catalogue_lists_every_code_of_the_pinned_specification() -> None:
     catalogue = Catalogue.of(CODES, discover())
     assert len(catalogue.codes) == 122
     assert all(entry.code.startswith("PGV") for entry in catalogue.codes)
-    assert catalogue.implemented() == tuple(f"PGV{n:03d}" for n in range(1, 21))
-    assert len(catalogue.pending()) == 102
-    assert "PGV021" in catalogue.pending()
+    assert catalogue.implemented() == tuple(f"PGV{n:03d}" for n in range(1, 29))
+    assert len(catalogue.pending()) == 94
+    assert "PGV029" in catalogue.pending()
     assert set(catalogue.implemented()).isdisjoint(catalogue.pending())
-    assert catalogue.describe() == "static rules: 122 codes, 20 implemented, 102 pending"
+    assert catalogue.describe() == "static rules: 122 codes, 28 implemented, 94 pending"
     entry = catalogue.codes[0]
     assert (entry.code, entry.severity) == ("PGV001", "error")
     assert entry.title == "File is not one YAML document"

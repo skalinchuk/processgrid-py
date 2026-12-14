@@ -370,4 +370,7 @@ def test_a_file_that_need_not_be_text() -> None:
         },
     }
     manifests: dict[str, JsonValue] = {"s.yaml": suite, "p.yaml": process(), "k.yaml": skill()}
-    assert check(manifests, {"d.jsonl": b"\xff"}) == []
+    # The world is not well typed (its edges are the subject of other tests): only its files count.
+    found = check(manifests, {"d.jsonl": b"\xff"})
+    assert [d for d in found if d.code in ("PGV018", "PGV019", "PGV020")] == []
+    assert {d.code for d in found} == {"PGV021"}
