@@ -1,0 +1,109 @@
+"""Static validation of a world: reading and schema validity first, then every registered rule.
+
+``validate`` applies "How the rules are applied" of the specification:
+
+1. Every document is read (``Document.read``). A document that cannot be read takes part in no
+   other rule; its diagnostics are reported by the rules of reading (``PGV001`` to ``PGV003``).
+2. Every document that reads is validated against the schema of its kind, and its ``PGS``
+   diagnostics are reported here. A manifest the schema rejects takes part in no other rule, and a
+   reference to it is neither resolved nor reported.
+3. The manifests that remain are handed to every registered rule whose contexts the world gives,
+   in one ``Context``, which resolves references once for all of them.
+
+The diagnostics are returned in a deterministic order: by source, pointer and code.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from processgrid.core._json import JsonValue
+from processgrid.core.diagnostics import Diagnostic
+from processgrid.core.documents import Parsed
+from processgrid.core.schema.validation import SchemaSet, validate_manifest
+from processgrid.core.validator.context import Accepted, Context
+from processgrid.core.validator.positions import VERSIONED_KINDS
+from processgrid.core.validator.registry import Need, Rule, discover
+from processgrid.core.validator.resolve import Manifest, Rejected
+from processgrid.core.validator.versions import Version
+from processgrid.core.validator.world import World, is_descriptor_name, nearest_root, root_of
+
+
+@dataclass(frozen=True, slots=True)
+class _Read:
+    """A document that was read."""
+
+    name: str
+    value: JsonValue
+
+
+def _text(value: JsonValue, *members: str) -> str | None:
+    """Return the string at ``members`` of ``value``; ``None`` when there is none."""
+    for member in members:
+        value = value.get(member) if isinstance(value, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def given(world: World) -> frozenset[Need]:
+    """Return the contexts beyond the manifests that ``world`` gives."""
+    present: dict[Need, object | None] = {
+        "files": world.files,
+        "environment": world.environment,
+        "registry": world.registry,
+        "now": world.now,
+    }
+    return frozenset(need for need, value in present.items() if value is not None)
+
+
+def accept(world: World, schemas: SchemaSet) -> tuple[Context, list[Diagnostic]]:
+    """Read and validate every document of ``world`` against its schema.
+
+    Return the context of the manifests that remain, and the ``PGS`` diagnostics of the others.
+    """
+    unreadable: dict[str, tuple[Diagnostic, ...]] = {}
+    read: list[_Read] = []
+    for document in world.documents:
+        reading = document.read()
+        if isinstance(reading, Parsed):
+            read.append(_Read(document.name, reading.value))
+        else:
+            unreadable[document.name] = reading.diagnostics
+    roots = frozenset(
+        root_of(item.name)
+        for item in read
+        if is_descriptor_name(item.name) and _text(item.value, "kind") == "Package"
+    ) | frozenset(root_of(name) for name in unreadable if is_descriptor_name(name))
+    found: list[Diagnostic] = []
+    manifests: list[Manifest] = []
+    rejected: list[Rejected] = []
+    for item in read:
+        root = nearest_root(item.name, roots)
+        kind = _text(item.value, "kind")
+        name = _text(item.value, "metadata", "name")
+        problems = validate_manifest(item.value, schemas=schemas, source=item.name)
+        # A manifest its schema accepts is an object with a kind and a name.
+        if problems or not isinstance(item.value, dict):
+            found += problems
+            rejected.append(Rejected(item.name, kind, name, root))
+            continue
+        text = _text(item.value, "metadata", "version")
+        version = Version.parse(text) if kind in VERSIONED_KINDS and text is not None else None
+        manifests.append(Manifest(item.name, item.value, str(kind), str(name), version, root))
+    context = Context(world, schemas, Accepted(manifests, rejected, unreadable, roots))
+    return context, found
+
+
+def validate(
+    world: World, schemas: SchemaSet, rules: Iterable[Rule] | None = None
+) -> list[Diagnostic]:
+    """Return every diagnostic of ``world``, by source, pointer and code.
+
+    ``schemas`` are the specification's schemas; ``rules`` the rules to check, by default every
+    rule ``discover`` finds. A rule that needs a context the world does not give is not checked.
+    """
+    context, found = accept(world, schemas)
+    present = given(world)
+    for registered in discover() if rules is None else rules:
+        if registered.needs <= present:
+            found += [registered.diagnostic(finding) for finding in registered.check(context)]
+    # Every diagnostic of a document has the document's name as its source.
+    return sorted(found, key=lambda d: (str(d.source), d.pointer, d.code, d.message))
