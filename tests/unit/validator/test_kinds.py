@@ -1,7 +1,8 @@
 """The rules of skills, agents, triggers and environments."""
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 from tests.unit.validator.kinds_worlds import (
@@ -31,8 +32,8 @@ from processgrid.core.validator.rules import agents, environments, skills, trigg
 from processgrid.core.validator.rules.skills import function_problem
 from processgrid.core.validator.rules.triggers import (
     cron_problems,
+    instant,
     item_problem,
-    parse_time,
     step_kinds,
 )
 from processgrid.core.validator.zones import RELEASE, ZONES
@@ -473,15 +474,31 @@ def test_a_cron_expression_has_its_fields_in_range() -> None:
 
 
 def test_a_time_is_read_with_its_offset_a_leap_second_and_a_fraction() -> None:
-    assert parse_time("2026-01-02T03:04:05Z") == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
-    assert parse_time("2026-06-30T23:59:60Z") == datetime(2026, 7, 1, tzinfo=UTC)
-    assert parse_time("2026-06-30T23:59:60.5+01:00") == datetime(
-        2026, 7, 1, 0, 0, 0, 500000, tzinfo=timezone(timedelta(hours=1))
+    def seconds(when: datetime) -> Fraction:
+        return Fraction(
+            (when - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1), 10**6
+        )
+
+    assert instant("1970-01-01T00:00:00Z") == 0
+    assert instant("2026-01-02T03:04:05Z") == seconds(datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))
+    assert instant("2026-06-30T23:59:60Z") == seconds(datetime(2026, 7, 1, tzinfo=UTC))
+    assert instant("2026-06-30T23:59:60.5+01:00") == seconds(
+        datetime(2026, 6, 30, 23, 0, 0, tzinfo=UTC)
+    ) + Fraction(1, 2)
+    assert instant("2026-01-02T03:04:05.1234567-02:00") == seconds(
+        datetime(2026, 1, 2, 5, 4, 5, tzinfo=UTC)
+    ) + Fraction(1234567, 10**7)
+    assert instant("2024-02-29T12:30:00+05:30") == seconds(datetime(2024, 2, 29, 7, 0, tzinfo=UTC))
+    assert instant("2026-03-01T00:00:00Z") - instant("2026-02-28T00:00:00Z") == 86400
+    # Years that a datetime cannot hold are counted all the same.
+    assert instant("0000-03-01T00:00:00Z") - instant("0000-02-29T00:00:00Z") == 86400
+    assert instant("0001-01-01T00:00:00Z") - instant("0000-12-31T00:00:00Z") == 86400
+    assert (
+        instant("9999-12-31T23:59:60Z")
+        == seconds(datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)) + 1
     )
-    assert parse_time("2026-01-02T03:04:05.1234567-02:00") == datetime(
-        2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=-2))
-    )
-    assert parse_time("2026-01-02T23:59:59Z") == datetime(2026, 1, 2, 23, 59, 59, tzinfo=UTC)
+    with pytest.raises(ValueError, match="'2026-01-02' is not an RFC 3339 date and time"):
+        instant("2026-01-02")
 
 
 def test_a_single_firing_lies_after_the_time_of_the_check() -> None:
@@ -519,6 +536,39 @@ def test_a_single_firing_lies_after_the_time_of_the_check() -> None:
     ]
     assert check(triggers, manifests) == []
     assert list(triggers.once_in_the_past(context_of(manifests))) == []
+
+
+def test_a_day_is_counted_across_every_cycle_of_the_calendar() -> None:
+    epoch = date(1970, 1, 1).toordinal()
+    for year in (1, 99, 100, 101, 399, 400, 401, 799, 800, 1600, 1700, 1900, 2000, 2100, 9999):
+        for month, day in ((1, 1), (2, 28), (3, 1), (12, 31)):
+            written = f"{year:04d}-{month:02d}-{day:02d}T00:00:00Z"
+            assert instant(written) == (date(year, month, day).toordinal() - epoch) * 86400
+
+
+def test_the_time_of_the_check_counts_its_minutes_and_microseconds() -> None:
+    manifests: dict[str, JsonValue] = {
+        "a.yaml": once("a", "2026-01-01T10:30:15.000250Z"),
+        "b.yaml": once("b", "2026-01-01T10:30:15.000251Z"),
+    }
+    now = datetime(2026, 1, 1, 10, 30, 15, 250, tzinfo=UTC)
+    assert [d.source for d in check(triggers, manifests, now=now)] == ["a.yaml"]
+
+
+def test_a_single_firing_is_compared_at_any_year_and_offset() -> None:
+    manifests: dict[str, JsonValue] = {
+        "a.yaml": once("a", "0000-01-01T00:00:00Z"),
+        "b.yaml": once("b", "9999-12-31T23:59:60Z"),
+        "c.yaml": once("c", "2026-01-01T01:00:00+01:00"),
+        "d.yaml": once("d", "2026-01-01T01:00:00.000001+01:00"),
+    }
+    one = datetime(2026, 1, 1, 1, 0, tzinfo=timezone(timedelta(hours=1)))
+    found = check(triggers, manifests, now=one)
+    assert [(d.code, d.source) for d in found] == [("PGV099", "a.yaml"), ("PGV099", "c.yaml")]
+    naive = check(triggers, manifests, now=datetime(2026, 1, 1))
+    assert [(d.code, d.source) for d in naive] == [("PGV099", "a.yaml"), ("PGV099", "c.yaml")]
+    early = check(triggers, manifests, now=datetime(2025, 12, 31, 23, 59, 59, 999999, tzinfo=UTC))
+    assert [(d.code, d.source) for d in early] == [("PGV099", "a.yaml")]
 
 
 def human(*assignees: str, **more: JsonValue) -> JsonObject:

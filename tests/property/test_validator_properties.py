@@ -11,13 +11,11 @@ documents and files given in another order.
 Diagnostics are compared by their ``repr``, so that a number written ``1`` and one written ``1.0``
 differ and every field of a diagnostic counts.
 
-Two worlds make ``validate`` raise, both through the rule ``PGV099`` (a ``once`` schedule whose
-time has passed), which reads the time of a schedule with ``datetime``: a time in the year 0000,
-which the schedule's schema admits and ``datetime`` cannot hold (``ValueError``), and the leap
-second ``9999-12-31T23:59:60Z``, the instant after the last that ``datetime`` holds
-(``OverflowError``). Each is pinned, minimal, as an explicit example that is expected to fail, and
-the drawn worlds that hold such a time are set aside (``assume``) until the rule is fixed: then the
-examples pass, which fails the property, and both marks are removed.
+Two worlds once made ``validate`` raise, both through the rule ``PGV099`` (a ``once`` schedule
+whose time has passed), when it read the time of a schedule with ``datetime``: a time in the year
+0000, which the schedule's schema admits and ``datetime`` cannot hold, and the leap second
+``9999-12-31T23:59:60Z``, the instant after the last that ``datetime`` holds. Each is kept as an
+explicit example.
 
 Three seeded rules show that the properties catch what they are about: a rule that raises on a
 world of two manifests, one whose findings change from one validation to the next, and one whose
@@ -33,7 +31,7 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from hypothesis import assume, currently_in_test_context, event, example, find, given, settings
+from hypothesis import currently_in_test_context, event, example, find, given, settings
 from hypothesis import strategies as st
 from tests.property.worlds import json_worlds, worlds
 
@@ -55,26 +53,6 @@ if TYPE_CHECKING:
     from processgrid.core._json import JsonValue
 
 API = "processgrid/v1alpha1"
-UNHELD_TIMES = ("0000-", "9999-12-31T23:59:60")
-"""The starts of the times of a schedule that make ``PGV099`` raise (see the module)."""
-
-
-def _schedule_at(world: World) -> list[str]:
-    """Return the ``at`` of every manifest of ``world`` shaped like a ``schedule`` trigger."""
-    found: list[str] = []
-    for document in world.documents:
-        value = document.content.value if isinstance(document.content, Parsed) else None
-        spec = value.get("spec") if isinstance(value, dict) else None
-        schedule = spec.get("schedule") if isinstance(spec, dict) else None
-        at = schedule.get("at") if isinstance(schedule, dict) else None
-        if isinstance(at, str):
-            found.append(at)
-    return found
-
-
-def _known_defect(world: World) -> bool:
-    """Whether ``world`` holds a time that makes ``PGV099`` raise; it reads one given ``now``."""
-    return world.now is not None and any(at.startswith(UNHELD_TIMES) for at in _schedule_at(world))
 
 
 def _once_at(at: str) -> World:
@@ -93,8 +71,6 @@ def _once_at(at: str) -> World:
 
 
 def _diagnostics(world: World, rules: Iterable[Rule] | None = None) -> list[str]:
-    if currently_in_test_context():
-        assume(not _known_defect(world))
     found = validate(world, _spec.schema_set(), rules)
     assert all(isinstance(diagnostic, Diagnostic) for diagnostic in found)
     beyond = any(diagnostic.code.startswith(("PGV", "PGX")) for diagnostic in found)
@@ -142,12 +118,8 @@ def test_validate_never_raises_on_documents_of_any_json_value(world: World) -> N
 
 
 @given(worlds())
-@example(_once_at("0000-01-01T00:00:00Z")).xfail(
-    raises=ValueError, reason="PGV099 reads a time in the year 0000, which datetime cannot hold"
-)
-@example(_once_at("9999-12-31T23:59:60Z")).xfail(
-    raises=OverflowError, reason="PGV099 reads the leap second after the last instant of datetime"
-)
+@example(_once_at("0000-01-01T00:00:00Z"))
+@example(_once_at("9999-12-31T23:59:60Z"))
 def test_validate_never_raises_on_manifests_of_every_kind(world: World) -> None:
     assert _diagnostics(world) == _diagnostics(_copied(world))
 
