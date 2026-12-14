@@ -705,3 +705,26 @@ def test_every_unknown_field_of_one_string_is_reported_in_its_document() -> None
     found = ending("${ input.nope + input.other }", first=ASKED)
     assert [(d.code, d.source) for d in found] == [("PGX202", "p.yaml"), ("PGX202", "p.yaml")]
     assert [(d.code, d.source) for d in ending(NOWHERE, first=ASKED)] == [("PGX201", "p.yaml")]
+
+
+def test_a_plain_path_to_a_value_without_a_type_is_refused_even_whole() -> None:
+    # "An expression that reads a value of such a schema is rejected with PGX217": the schema {}
+    # has no type in the profile, and a plain path is an expression like any other.
+    loose = skill("loose", {}, REG)
+    calls: JsonObject = {"kind": "skill", "uses": "loose@^1", "next": "done"}
+
+    def found(value: str, input_type: JsonValue) -> list[tuple[str, str]]:
+        body: JsonObject = {
+            "input": input_type,
+            "output": {},
+            "start": "first",
+            "steps": {"first": {**calls, "with": value}, "done": DONE},
+        }
+        reported = check({"p.yaml": process(body), "s.yaml": loose})
+        return [item for item in codes(reported) if item[0].startswith("PGX")]
+
+    assert found("${ input }", {}) == [("PGX217", "/spec/steps/first/with")]
+    assert found("${ input.extra }", record({"extra": {}})) == [
+        ("PGX217", "/spec/steps/first/with")
+    ]
+    assert found("${ input }", record({"extra": TEXT})) == []
