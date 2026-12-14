@@ -205,7 +205,7 @@ class _Automaton:
                     found |= 1 << target
                     pending.append(target)
                     if len(pending) > len(self.moves):  # pragma: no mutate - see above
-                        raise RuntimeError("the closure takes a state twice")  # pragma: no mutate
+                        raise RuntimeError("the closure takes a state twice")
         return found
 
     def initial(self) -> int:

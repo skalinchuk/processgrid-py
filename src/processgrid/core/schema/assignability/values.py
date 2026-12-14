@@ -48,9 +48,9 @@ def significand(number: Decimal) -> tuple[int, int, int]:
     if not number.is_finite():
         raise ValueError(f"{number} is not a finite number")
     sign, digits, exponent = number.as_tuple()
-    kept = len(digits)
-    while kept and digits[kept - 1] == 0:
-        kept -= 1
+    # Counted by a bounded walk, not a loop on a condition, so that no change to it runs for ever.
+    zeroes = next((index for index, digit in enumerate(reversed(digits)) if digit), len(digits))
+    kept = len(digits) - zeroes
     if not kept:
         return 0, 0, 0
     # The conversion of a decimal of exponent 0 to an int is exact, and writes no text.
