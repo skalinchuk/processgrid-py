@@ -1,12 +1,15 @@
 """The rules of reachability, termination and processes: PGV029-PGV036, PGV076-PGV086, PGV118."""
 
+from collections.abc import Callable
 from decimal import Decimal
+from time import perf_counter
 
-from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skill
+from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skill, world
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, Fix, Replacement
 from processgrid.core.validator.checked import record
+from processgrid.core.validator.registry import discover
 from processgrid.core.validator.rules.graph import components
 from processgrid.core.validator.rules.processes import milliseconds
 
@@ -630,3 +633,131 @@ def test_a_recursion_after_other_steps_is_reported() -> None:
     spec: JsonObject = {"input": {}, "output": {}, "start": "pause", "steps": steps}
     found_here = check({"p.yaml": process(spec, name="intake")})
     assert found(found_here) == [("PGV035", "/spec/steps/call/uses")]
+
+
+# --- PGV035 through the sub-graphs of a step ----------------------------------------------------
+
+
+def calling(then: str = "fin") -> JsonObject:
+    return {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": then}
+
+
+def split(join: str | None, **branches: JsonValue) -> JsonObject:
+    step: JsonObject = {"kind": "parallel", "branches": dict(branches), "next": "done"}
+    return step if join is None else {**step, "join": join}
+
+
+def recursion(start: JsonObject) -> list[tuple[str, str]]:
+    spec: JsonObject = {
+        "input": {},
+        "output": {},
+        "start": "split",
+        "steps": {"split": start, "done": DONE},
+    }
+    return found(check({"p.yaml": process(spec)}), "PGV035")
+
+
+AGAIN = body(again=calling(), fin=DONE)
+QUICK = body(fin=DONE)
+AGAIN_AT = "/spec/steps/split/branches/a/steps/again/uses"
+
+
+def test_a_call_in_a_branch_that_every_run_joins_is_on_the_path() -> None:
+    assert recursion(split(None, a=AGAIN, b=QUICK)) == [("PGV035", AGAIN_AT)]
+    assert recursion(split("all", a=AGAIN, b=QUICK)) == [("PGV035", AGAIN_AT)]
+    assert recursion(split("all", a=QUICK, b=QUICK)) == []
+    way_out = body(route=branch("again", "fin", "${ true }"), again=calling(), fin=DONE)
+    assert recursion(split("all", a=way_out, b=QUICK)) == []
+
+
+def test_a_call_in_one_branch_of_a_first_join_is_not_on_the_path() -> None:
+    assert recursion(split("first", a=AGAIN, b=QUICK)) == []
+    assert recursion(split("first", a=AGAIN, b=AGAIN)) == [
+        ("PGV035", AGAIN_AT),
+        ("PGV035", "/spec/steps/split/branches/b/steps/again/uses"),
+    ]
+
+
+def test_a_parallel_step_inside_a_branch_is_followed() -> None:
+    inner = body(inner=split("all", a=AGAIN, b=QUICK), done=DONE)
+    assert recursion(split("all", a=inner, b=QUICK)) == [
+        ("PGV035", "/spec/steps/split/branches/a/steps/inner/branches/a/steps/again/uses")
+    ]
+    escaping = body(inner=split("first", a=AGAIN, b=QUICK), done=DONE)
+    assert recursion(split("all", a=escaping, b=QUICK)) == []
+
+
+def test_a_call_inside_a_map_is_no_obstacle_even_in_a_branch() -> None:
+    each = body(each=mapped(body(again=calling(), fin=DONE), "fin"), fin=DONE)
+    assert recursion(split("all", a=each, b=QUICK)) == []
+
+
+def test_a_parallel_step_before_the_recursion_is_passed_through() -> None:
+    steps: JsonObject = {
+        "split": {**split("all", a=QUICK, b=QUICK), "next": "call"},
+        "call": calling("done"),
+        "done": DONE,
+    }
+    spec: JsonObject = {"input": {}, "output": {}, "start": "split", "steps": steps}
+    assert found(check({"p.yaml": process(spec)}), "PGV035") == [
+        ("PGV035", "/spec/steps/call/uses")
+    ]
+
+
+# --- the cost of the rules of a graph -----------------------------------------------------------
+
+LONG = 2000
+BOUND = 1.0
+"""Seconds for the rules of a graph over a chain of LONG steps.
+
+They take about a tenth of a second here, and walk each step and edge a bounded number of times;
+the walk this replaced took minutes, growing with the cube of the steps. A bound ten times what is
+needed absorbs a busy machine and coverage, and still fails a walk that is quadratic or worse.
+"""
+
+
+def asking(then: str) -> JsonObject:
+    return {"kind": "skill", "uses": "ask@^1", "with": {}, "next": then}
+
+
+def chain(step: Callable[[str], JsonObject]) -> JsonObject:
+    steps: JsonObject = {f"s{at}": step(f"s{at + 1}") for at in range(LONG)}
+    steps[f"s{LONG}"] = DONE
+    return {"input": {}, "output": {}, "start": "s0", "steps": steps}
+
+
+def timed(spec: JsonObject) -> tuple[float, list[str]]:
+    context = world({"p.yaml": process(spec), "s.yaml": ASK})
+    rules = [r for r in discover() if r.code in GRAPH]
+    began = perf_counter()
+    codes = [r.code for r in rules for _ in r.check(context)]
+    return perf_counter() - began, codes
+
+
+GRAPH = {f"PGV{n:03d}" for n in range(29, 37)}
+
+
+def test_a_long_chain_of_steps_is_checked_in_well_under_a_second() -> None:
+    waiting, codes = timed(chain(asking))
+    assert codes == []
+    assert waiting < BOUND
+    spinning, codes = timed(chain(lambda then: branch("s0", then, "${ true }")))
+    # Each branch step routes back to the first: one loop of every step, in which nothing waits.
+    assert codes == ["PGV034"]
+    assert spinning < BOUND
+
+
+def test_a_long_loop_without_an_end_is_reported_at_every_step() -> None:
+    spec = chain(lambda then: asking("s0" if then == f"s{LONG}" else then))
+    _, codes = timed(spec)
+    assert codes == ["PGV032"] + ["PGV033"] * LONG
+
+
+def test_the_components_of_a_long_chain_and_of_loops_of_one() -> None:
+    # The nodes are told apart by identity, as steps and manifests are: each is made once.
+    nodes = [f"n{at}" for at in range(LONG)]
+    following = dict(zip(nodes, [*nodes[1:], nodes[0]], strict=True))
+    assert components(nodes, lambda node: [following[node]]) == [nodes]
+    assert components(nodes[:-1], lambda node: [following[node]]) == []
+    loops: dict[str, list[str]] = {"a": ["a"], "b": ["c"], "c": [], "d": ["b", "d"]}
+    assert components(list(loops), lambda node: loops[node]) == [["a"], ["d"]]
