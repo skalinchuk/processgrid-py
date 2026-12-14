@@ -5,9 +5,14 @@ A path is a package directory or a manifest file:
 - A **package directory** holds the descriptor ``processgrid.yaml`` at its root. Every entry under
   it, at any depth, is a file of the package: a regular file by its bytes and a symbolic link by
   its target, never followed. An entry that is neither (a named pipe, a socket, a device) is not a
-  file of the package and is left out. Which files are manifests is decided by the descriptor, as
-  ``World.from_packages`` does.
-- A **manifest file** is read as one document of manifests, outside any package given.
+  file of the package and is left out. An entry whose name begins with ``.`` is not read, nor
+  anything under it: a file with a segment of its path that begins with ``.``, such as
+  ``.git/config``, is neither covered by the digest of the package nor one of its manifests, so
+  it is not a file of the package. Which files are manifests is decided by the descriptor, as
+  ``World.from_packages`` does; a descriptor that is a symbolic link is read from the regular
+  file it leads to inside the package, and one that leads elsewhere cannot be read.
+- A **manifest file** is read as one document of manifests, outside every package given, whatever
+  its name: it belongs to no package even when its path lies inside a package directory.
 
 Each document and file is named by the path it was reached by, written with ``/`` and without
 ``.`` or ``..`` segments that can be removed: the root of the package named ``.`` is the empty name,
@@ -18,8 +23,9 @@ and a range, and where a package is found is not the specification's to say, so 
 for beyond the paths named. The files of the packages are the whole of **P** when a package is
 named; with manifest files alone, **P** is not given.
 
-A path that does not exist, a directory without a descriptor, an entry that cannot be read and a
-file named twice are failures of the command, not diagnostics of a manifest: ``PathError``.
+A path that does not exist, a directory without a descriptor that can be read, an entry that
+cannot be read and a file named twice are failures of the command, not diagnostics of a manifest:
+``PathError``.
 """
 
 import os
@@ -42,7 +48,10 @@ def name_of(path: str) -> str:
 
 
 def read_directory(directory: Path) -> dict[str, File]:
-    """Return every file under ``directory``, by its path from it with ``/`` between segments."""
+    """Return every file under ``directory``, by its path from it with ``/`` between segments.
+
+    A hidden entry, whose name begins with ``.``, is left out with everything under it.
+    """
     files: dict[str, File] = {}
     pending = [(directory, "")]
     while pending:
@@ -52,6 +61,8 @@ def read_directory(directory: Path) -> dict[str, File]:
         except OSError as error:
             raise PathError(f"cannot read the directory {folder}: {error.strerror}") from error
         for path in entries:
+            if path.name.startswith("."):
+                continue
             relative = prefix + path.name
             mode = path.lstat().st_mode
             if stat.S_ISLNK(mode):
@@ -104,6 +115,8 @@ def read_world(paths: Iterable[str]) -> World:
             raise PathError(f"{text} does not exist")
     _check_unique(names)
     if not packages:
-        return World(tuple(documents))
-    world = World.from_packages(packages)
-    return World(world.documents + tuple(documents), world.files)
+        return World(tuple(documents), outside=frozenset(names))
+    try:
+        return World.from_packages(packages, outside=documents)
+    except ValueError as error:
+        raise PathError(str(error)) from error

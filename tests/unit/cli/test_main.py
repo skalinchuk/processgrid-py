@@ -12,9 +12,12 @@ from pathlib import Path
 
 import pytest
 from tests.unit.cli.disk import entry, schema_errors, write
+from tests.unit.validator.manifests import package, process, skill
 
 from processgrid import _spec
+from processgrid.cli import main as command
 from processgrid.cli.main import main
+from processgrid.cli.report import dump_json
 from processgrid.core._json import JsonValue
 from processgrid.core.documents import Parsed, read_json
 
@@ -230,7 +233,8 @@ options:
     ("validate",): """usage: pg validate [-h] [--json] PATH [PATH ...]
 
 Validate package directories and manifest files together, without running them. Name every package
-of a dependency graph.
+of a dependency graph. The rules that depend on what the engine supports (runtimes, providers,
+currencies) are not checked by this command.
 
 positional arguments:
   PATH        a package directory or a manifest file
@@ -259,3 +263,151 @@ def test_the_help_describes_each_command_and_argument(
         main([*command, "--help"])
     assert stopped.value.code == 0
     assert capsys.readouterr().out == HELP[command]
+
+
+def _manifest(path: Path, value: JsonValue) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dump_json(value), encoding="utf-8")
+
+
+def _codes(out: str) -> list[tuple[JsonValue, ...]]:
+    return sorted((d["code"], d["source"]) for d in _diagnostics(out) if isinstance(d, dict))
+
+
+def test_a_descriptor_linked_inside_the_package_is_read_and_reported(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "lab" / "conf" / "package.json", package())
+    (tmp_path / "lab" / "processgrid.yaml").symlink_to("conf/package.json")
+    _manifest(tmp_path / "lab" / "s.yaml", skill())
+    code, out, err = _run(capsys, "validate", "--json", "lab")
+    assert (code, err) == (1, "")
+    assert _codes(out) == [("PGV072", "lab/processgrid.yaml")]
+
+
+def test_a_descriptor_linked_outside_the_package_exits_with_two(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "real-descriptor.yaml", package())
+    (tmp_path / "linked").mkdir()
+    (tmp_path / "linked" / "processgrid.yaml").symlink_to("../real-descriptor.yaml")
+    _manifest(tmp_path / "linked" / "s.yaml", skill())
+    assert _run(capsys, "validate", "linked") == (
+        2,
+        "",
+        "pg validate: the descriptor linked/processgrid.yaml is neither a regular file of the"
+        " package nor a symbolic link to one inside it\n",
+    )
+
+
+def test_a_manifest_file_beside_a_package_sees_the_same_from_any_directory(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _manifest(tmp_path / "lab" / "processgrid.yaml", package())
+    _manifest(tmp_path / "lab" / "s.yaml", skill())
+    _manifest(tmp_path / "out" / "p.yaml", process())
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = _run(capsys, "validate", "--json", "lab", "out/p.yaml")
+    assert (code, _codes(out)) == (1, [("PGV015", "out/p.yaml")])
+    monkeypatch.chdir(tmp_path / "lab")
+    code, out, _ = _run(capsys, "validate", "--json", ".", "../out/p.yaml")
+    assert (code, _codes(out)) == (1, [("PGV015", "../out/p.yaml")])
+    code, out, _ = _run(capsys, "validate", "--json", ".", str(tmp_path / "out" / "p.yaml"))
+    assert (code, _codes(out)) == (1, [("PGV015", f"{tmp_path.as_posix()}/out/p.yaml")])
+
+
+def test_a_descriptor_named_as_a_manifest_file_makes_no_package(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "out" / "processgrid.yaml", package("out", dependencies={"x": "^1"}))
+    _manifest(tmp_path / "out" / "s.yaml", skill())
+    _manifest(tmp_path / "out" / "p.yaml", process())
+    _manifest(tmp_path / "lab" / "processgrid.yaml", package())
+    # Outside every package, the process sees the skill beside it, as any loose manifest does; the
+    # descriptor describes no package, so its dependency is not resolved (no PGV068), and with the
+    # files of a package given it is a Package manifest that is no descriptor (PGV065).
+    code, out, _ = _run(
+        capsys, "validate", "--json", "lab", "out/processgrid.yaml", "out/s.yaml", "out/p.yaml"
+    )
+    assert (code, _codes(out)) == (
+        1,
+        [("PGV021", "out/p.yaml"), ("PGV065", "out/processgrid.yaml")],
+    )
+
+
+def test_a_file_name_that_is_not_utf8_is_written_escaped(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _manifest(tmp_path / "processgrid.yaml", package())
+    (tmp_path / os.fsdecode(b"\xff.yaml")).write_bytes(b"kind: Skill\n")
+    code, out, err = _run(capsys, "validate", str(tmp_path))
+    assert (code, err) == (1, "")
+    source = f"{tmp_path.as_posix()}/\\xff.yaml"
+    lines = out.splitlines()
+    assert lines[0].startswith(f"{source}#: PGS")
+    code, out, err = _run(capsys, "validate", "--json", str(tmp_path))
+    assert (code, err) == (1, "")
+    assert {str(d["source"]) for d in _diagnostics(out) if isinstance(d, dict)} == {source}
+
+
+def test_a_path_that_is_not_utf8_is_refused_escaped(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    missing = os.fsdecode(bytes(tmp_path) + b"/\xfe")
+    assert _run(capsys, "validate", missing) == (
+        2,
+        "",
+        f"pg validate: {tmp_path}/\\xfe does not exist\n",
+    )
+
+
+def test_an_unexpected_failure_exits_with_two_and_says_why(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def broken(*_: object) -> list[object]:
+        raise RuntimeError("broken \udcff")
+
+    monkeypatch.setattr(command, "validate", broken)
+    (tmp_path / "a.yaml").write_bytes(b"a: 1\n")
+    assert _run(capsys, "validate", str(tmp_path / "a.yaml")) == (
+        2,
+        "",
+        "pg validate: unexpected failure: RuntimeError: broken \\xff\n",
+    )
+
+
+def test_hidden_files_of_a_package_are_not_validated(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "lab" / "processgrid.yaml", package())
+    _manifest(tmp_path / "lab" / "s.yaml", skill())
+    (tmp_path / "lab" / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / "lab" / ".github" / "workflows" / "ci.yaml").write_bytes(b"on: push\njobs: {}\n")
+    (tmp_path / "lab" / ".venv").mkdir()
+    (tmp_path / "lab" / ".venv" / "python").symlink_to("/usr/bin/python3")
+    assert _run(capsys, "validate", "lab") == (
+        0,
+        "documents 2, errors 0, warnings 0, infos 0\n",
+        "",
+    )
+
+
+def test_a_package_inside_another_is_a_misplaced_descriptor(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "lab" / "processgrid.yaml", package())
+    _manifest(tmp_path / "lab" / "s.yaml", skill())
+    _manifest(tmp_path / "lab" / "sub" / "processgrid.yaml", package("sub"))
+    # The process beside the nested descriptor belongs to lab, so it sees the skill of lab: its
+    # call resolves, and only its input, which it does not give, is wrong (PGV021, not PGV015).
+    _manifest(tmp_path / "lab" / "sub" / "p.yaml", process())
+    code, out, _ = _run(capsys, "validate", "--json", "lab")
+    assert (code, _codes(out)) == (
+        1,
+        [("PGV021", "lab/sub/p.yaml"), ("PGV065", "lab/sub/processgrid.yaml")],
+    )

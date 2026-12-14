@@ -3,11 +3,15 @@
 - ``pg validate [--json] PATH...`` validates package directories and manifest files together
   (``processgrid.cli.reading``) and writes their diagnostics to standard output. It exits with
   ``0`` when no diagnostic is an error, ``1`` when one is, and ``2`` when the paths cannot be read,
-  with the reason on standard error.
+  with the reason on standard error. The rules that depend on what the engine supports (the
+  runtimes of code, the providers of models, the currencies of cost) are not checked by the
+  command, until it can say what the engine supports.
 - ``pg version`` writes the version of the engine, the version of the specification it implements
   and the SHA-256 of that specification's release archive, as the data the package ships records.
 
-A usage error (an unknown command or option, no path) exits with ``2`` as ``argparse`` does.
+A usage error (an unknown command or option, no path) exits with ``2`` as ``argparse`` does, and
+so does an unexpected failure inside the command, with its reason on standard error: ``1`` always
+means that an error was found in the manifests.
 """
 
 import argparse
@@ -17,7 +21,7 @@ from importlib import metadata
 
 from processgrid import _spec
 from processgrid.cli.reading import PathError, read_world
-from processgrid.cli.report import as_json, line, summary
+from processgrid.cli.report import as_json, line, printable, summary
 from processgrid.core.validator import validate
 
 DISTRIBUTION = "processgrid"
@@ -39,7 +43,8 @@ def parser() -> argparse.ArgumentParser:
         "validate",
         help="validate package directories and manifest files together",
         description="Validate package directories and manifest files together, without "
-        "running them. Name every package of a dependency graph.",
+        "running them. Name every package of a dependency graph. The rules that depend on what "
+        "the engine supports (runtimes, providers, currencies) are not checked by this command.",
     )
     checking.add_argument(
         "--json", action="store_true", help="write the diagnostics as a JSON array"
@@ -60,7 +65,7 @@ def run_validate(paths: Sequence[str], *, as_array: bool) -> int:
     try:
         world = read_world(paths)
     except PathError as error:
-        print(f"pg validate: {error}", file=sys.stderr)
+        print(printable(f"pg validate: {error}"), file=sys.stderr)
         return FAILED
     diagnostics = validate(world, _spec.schema_set())
     if as_array:
@@ -85,6 +90,12 @@ def run_version() -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run ``pg`` with the arguments ``argv`` (by default those of the process); return its code."""
     arguments = parser().parse_args(argv)
-    if arguments.command == "version":
-        return run_version()
-    return run_validate(arguments.paths, as_array=arguments.json)
+    try:
+        if arguments.command == "version":
+            return run_version()
+        return run_validate(arguments.paths, as_array=arguments.json)
+    except Exception as error:
+        # Any failure of the command itself exits with 2: 1 means an error in the manifests.
+        reason = f"pg {arguments.command}: unexpected failure: {type(error).__name__}: {error}"
+        print(printable(reason), file=sys.stderr)
+        return FAILED

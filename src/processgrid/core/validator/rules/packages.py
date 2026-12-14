@@ -16,7 +16,7 @@ from processgrid.core.schema.types import NoSchemaError, Type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import EXPORTED_KINDS, Manifest, Package
-from processgrid.core.validator.world import Link, is_descriptor_name, nearest_root
+from processgrid.core.validator.world import Link, is_descriptor_name, nearest_root, root_of
 
 DECLARATIONS = ("effects", "triggerTypes", "connectionTypes", "adapters")
 """The members of a descriptor whose names are in the namespace of the package."""
@@ -42,7 +42,11 @@ def described(context: Context) -> Iterator[tuple[Package, Manifest]]:
 def descriptor_misplaced(context: Context) -> Iterator[Finding]:
     """Report a ``Package`` manifest that is not the file ``processgrid.yaml`` at a root."""
     for manifest in context.manifests:
-        if manifest.kind == "Package" and not is_descriptor_name(manifest.source):
+        # A descriptor inside another package, or outside every package, describes none.
+        described = is_descriptor_name(manifest.source) and manifest.root == root_of(
+            manifest.source
+        )
+        if manifest.kind == "Package" and not described:
             yield Finding(
                 source=manifest.source,
                 pointer="",

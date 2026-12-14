@@ -40,13 +40,11 @@ def test_a_directory_is_read_whole_links_not_followed(tmp_path: Path) -> None:
     (tmp_path / "b" / "c").mkdir(parents=True)
     (tmp_path / "a.yaml").write_bytes(b"a")
     (tmp_path / "b" / "c" / "d.txt").write_bytes(b"d")
-    (tmp_path / ".hidden").write_bytes(b"h")
     (tmp_path / "b" / "link").symlink_to("./c/d.txt")
     (tmp_path / "loop").symlink_to(".")
     (tmp_path / "empty").mkdir()
     files = read_directory(tmp_path)
     assert files == {
-        ".hidden": b"h",
         "a.yaml": b"a",
         "b/c/d.txt": b"d",
         "b/link": Link("./c/d.txt"),
@@ -174,3 +172,60 @@ def test_files_of_different_packages_may_share_a_path_from_their_roots(
     world = read_world(["one", "two"])
     assert world.files is not None
     assert sorted(world.files) == ["one/processgrid.yaml", "two/processgrid.yaml"]
+
+
+def test_hidden_entries_are_not_read(tmp_path: Path) -> None:
+    (tmp_path / ".hidden").write_bytes(b"h")
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "ci.yaml").write_bytes(b"on: push\n")
+    (tmp_path / "b" / ".venv").mkdir(parents=True)
+    (tmp_path / "b" / ".venv" / "python").symlink_to("/usr/bin/python3")
+    (tmp_path / "b" / ".l.yaml").symlink_to("x")
+    # Nothing under a hidden directory is read, not even what cannot be read.
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_bytes(b"c")
+    (tmp_path / ".git" / "config").chmod(0)
+    (tmp_path / "b" / "a.yaml").write_bytes(b"a")
+    assert read_directory(tmp_path) == {"b/a.yaml": b"a"}
+
+
+def test_a_descriptor_that_is_a_link_inside_the_package_is_read(tmp_path: Path) -> None:
+    root = tmp_path / "lab"
+    root.mkdir()
+    (root / "real.yaml").write_bytes(DESCRIPTOR)
+    (root / "processgrid.yaml").symlink_to("real.yaml")
+    world = read_world([str(root)])
+    documents = {document.name: document.content for document in world.documents}
+    assert documents[f"{root.as_posix()}/processgrid.yaml"] == DESCRIPTOR
+
+
+@pytest.mark.parametrize("target", ["../real.yaml", "missing.yaml", "/etc/hostname", "sub"])
+def test_a_descriptor_that_is_a_link_leading_nowhere_inside_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "real.yaml").write_bytes(DESCRIPTOR)
+    (tmp_path / "lab" / "sub").mkdir(parents=True)
+    (tmp_path / "lab" / "sub" / "x.yaml").write_bytes(DESCRIPTOR)
+    (tmp_path / "lab" / "processgrid.yaml").symlink_to(target)
+    with pytest.raises(PathError) as refusal:
+        read_world(["lab"])
+    assert str(refusal.value) == (
+        "the descriptor lab/processgrid.yaml is neither a regular file of the package nor a"
+        " symbolic link to one inside it"
+    )
+
+
+def test_a_manifest_file_belongs_to_no_package_whatever_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(_package(tmp_path / "lab"))
+    (tmp_path / "lab" / ".drafts").mkdir()
+    (tmp_path / "lab" / ".drafts" / "p.yaml").write_bytes(b"p: 1\n")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "p.yaml").write_bytes(b"o: 1\n")
+    world = read_world([".", ".drafts/p.yaml", "../out/p.yaml"])
+    assert world.outside == frozenset({".drafts/p.yaml", "../out/p.yaml"})
+    alone = read_world([".drafts/p.yaml"])
+    assert alone.outside == frozenset({".drafts/p.yaml"})
+    assert alone.files is None

@@ -132,7 +132,9 @@ def _package_digest_of(context: Context, package: Package) -> str | None:
             contents[name.removeprefix(prefix)] = content
     known = set(files) | {descriptor.source}
     unknown = [
-        name for name in context.world.names - known if nearest_root(name, roots) == package.root
+        name
+        for name in context.world.names - known
+        if context.world.package_of(name, roots) == package.root
     ]
     if unknown:
         return None
