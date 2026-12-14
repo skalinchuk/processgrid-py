@@ -24,6 +24,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+pg = "processgrid.cli.main:main"
+
 [dependency-groups]
 dev = [
     "griffe>=2.4",
@@ -191,9 +194,11 @@ forbidden_modules = ["processgrid.cli"]
 # --- Mutation testing --------------------------------------------------------------------------
 
 [tool.mutmut]
-# The whole package is copied into the mutation working directory; only the core is mutated.
+# The whole package is copied into the mutation working directory; the core and the command line
+# are mutated. "verify.sh mutation" selects and gates the shards of the core; the command line is
+# mutated by naming it: mutmut run "processgrid.cli*".
 source_paths = ["src/"]
-only_mutate = ["src/processgrid/core/*"]
+only_mutate = ["src/processgrid/core/*", "src/processgrid/cli/*"]
 # The generated models are declarations written by scripts/generate_models.py, checked by
 # "verify.sh spec-data" against the schemas they come from; there is no logic in them to mutate.
 do_not_mutate = ["src/processgrid/core/model/_generated.py"]

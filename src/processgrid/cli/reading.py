@@ -1,0 +1,109 @@
+"""Reading the paths named on the command line into the world of static validation.
+
+A path is a package directory or a manifest file:
+
+- A **package directory** holds the descriptor ``processgrid.yaml`` at its root. Every entry under
+  it, at any depth, is a file of the package: a regular file by its bytes and a symbolic link by
+  its target, never followed. An entry that is neither (a named pipe, a socket, a device) is not a
+  file of the package and is left out. Which files are manifests is decided by the descriptor, as
+  ``World.from_packages`` does.
+- A **manifest file** is read as one document of manifests, outside any package given.
+
+Each document and file is named by the path it was reached by, written with ``/`` and without
+``.`` or ``..`` segments that can be removed: the root of the package named ``.`` is the empty name,
+so its files are named by their paths from it. These names are the sources of the diagnostics.
+
+The packages of a dependency graph are named together: a package depends on another by its name
+and a range, and where a package is found is not the specification's to say, so nothing is looked
+for beyond the paths named. The files of the packages are the whole of **P** when a package is
+named; with manifest files alone, **P** is not given.
+
+A path that does not exist, a directory without a descriptor, an entry that cannot be read and a
+file named twice are failures of the command, not diagnostics of a manifest: ``PathError``.
+"""
+
+import os
+import stat
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+from processgrid.core.validator import Document, Link, World
+from processgrid.core.validator.world import DESCRIPTOR, File
+
+
+class PathError(Exception):
+    """The paths cannot be validated; the message says why, for the person who named them."""
+
+
+def name_of(path: str) -> str:
+    """Return the name of the document or root reached by ``path``: ``/`` between segments."""
+    name = Path(os.path.normpath(path)).as_posix()
+    return "" if name == "." else name
+
+
+def read_directory(directory: Path) -> dict[str, File]:
+    """Return every file under ``directory``, by its path from it with ``/`` between segments."""
+    files: dict[str, File] = {}
+    pending = [(directory, "")]
+    while pending:
+        folder, prefix = pending.pop()
+        try:
+            entries = list(folder.iterdir())
+        except OSError as error:
+            raise PathError(f"cannot read the directory {folder}: {error.strerror}") from error
+        for path in entries:
+            relative = prefix + path.name
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                # Path.readlink would drop a leading ./ of the target, which is kept as written.
+                files[relative] = Link(os.readlink(path))  # noqa: PTH115
+            elif stat.S_ISDIR(mode):
+                pending.append((path, relative + "/"))
+            elif stat.S_ISREG(mode):
+                files[relative] = read_file(path)
+    return files
+
+
+def read_file(path: Path) -> bytes:
+    """Return the bytes of the file at ``path``."""
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise PathError(f"cannot read the file {path}: {error.strerror}") from error
+
+
+def _check_unique(names: Iterable[str]) -> None:
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            raise PathError(f"the file {name} is named twice; name each package and file once")
+        seen.add(name)
+
+
+def read_world(paths: Iterable[str]) -> World:
+    """Return the world of the package directories and manifest files at ``paths``."""
+    packages: dict[str, Mapping[str, File]] = {}
+    documents: list[Document] = []
+    names: list[str] = []
+    for text in paths:
+        path = Path(text)
+        name = name_of(text)
+        if path.is_dir():
+            contents = read_directory(path)
+            if DESCRIPTOR not in contents:
+                raise PathError(f"the directory {text} is not a package: it has no {DESCRIPTOR}")
+            # A package named twice names its descriptor twice, which _check_unique refuses.
+            packages[name] = contents
+            names += [f"{name}/{relative}" if name else relative for relative in contents]
+        elif path.is_file():
+            documents.append(Document(name, read_file(path)))
+            names.append(name)
+        elif path.exists():
+            raise PathError(f"{text} is neither a directory nor a regular file")
+        else:
+            raise PathError(f"{text} does not exist")
+    _check_unique(names)
+    if not packages:
+        return World(tuple(documents))
+    world = World.from_packages(packages)
+    return World(world.documents + tuple(documents), world.files)
