@@ -2,8 +2,10 @@
 
 A package is known by its descriptor (``processgrid.core.validator.resolve.Package``); a package
 whose descriptor its schema rejects takes part in no rule here. Dependencies are selected by the
-resolver, one version of each package for the whole world, and a dependency that no version
-satisfies is reported once for each entry of ``dependencies`` that names it.
+resolver, one version of each package for each dependency graph. A dependency that no version
+satisfies is reported in the graphs of the packages that no other package depends on, once for
+each entry of ``dependencies`` that names it in the descriptors of the versions selected; a
+dependency that a descriptor that was not accepted may describe is not known, and not reported.
 """
 
 from collections.abc import Iterator
@@ -104,22 +106,24 @@ def depends_on_itself(context: Context) -> Iterator[Finding]:
 
 @rule("PGV068", needs=["files"])
 def dependency_unresolved(context: Context) -> Iterator[Finding]:
-    """Report a dependency for which no version satisfies every range on it."""
-    ranges: dict[str, list[str]] = {}
-    for package, _ in described(context):
-        for name, text in package.dependencies:
-            ranges.setdefault(name, []).append(text)
-    for package, descriptor in described(context):
-        for name, _ in package.dependencies:
-            if name in context.resolver.selected:
-                continue
-            written = " and ".join(sorted(set(ranges[name])))
-            yield Finding(
-                source=descriptor.source,
-                pointer=child("/spec/dependencies", name),
-                message=f"No version of '{name}' satisfies {written}.",
-                fix="Widen one of the ranges, or publish a version that satisfies them.",
-            )
+    """Report a dependency of a graph for which no version satisfies every range on it."""
+    reported: set[tuple[str, str]] = set()
+    for top in sorted(context.resolver.tops):
+        graph = context.resolver.graphs[top]
+        holders = sorted(graph.selected.values(), key=lambda package: package.root)
+        for name, ranges in graph.unresolved.items():
+            for package in holders:
+                descriptor = package.descriptor
+                at = (package.root, name)
+                if descriptor is None or at in reported or name not in dict(package.dependencies):
+                    continue
+                reported.add(at)
+                yield Finding(
+                    source=descriptor.source,
+                    pointer=child("/spec/dependencies", name),
+                    message=f"No version of '{name}' satisfies {' and '.join(ranges)}.",
+                    fix="Widen one of the ranges, or publish a version that satisfies them.",
+                )
 
 
 def _rejected(context: Context, root: str, kind: str, name: str) -> bool:
@@ -155,9 +159,10 @@ def exported_twice(context: Context) -> Iterator[Finding]:
     """Report two dependencies of a package that export a manifest of one kind and name."""
     for package, descriptor in described(context):
         selected = [
-            (name, context.resolver.selected[name])
+            (name, dependency)
             for name, _ in package.dependencies
-            if name in context.resolver.selected and context.resolver.selected[name] is not package
+            if (dependency := context.resolver.dependency(package, name)) is not None
+            and dependency is not package
         ]
         for name, dependency in selected:
             for other, other_dependency in selected:

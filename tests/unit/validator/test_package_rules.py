@@ -78,23 +78,121 @@ def test_every_entry_of_a_longer_cycle_is_reported() -> None:
     assert told(found)[0][0] == "The package depends on itself through 'b'."
 
 
-def test_a_dependency_no_version_satisfies_is_reported() -> None:
+UNRESOLVED = "Widen one of the ranges, or publish a version that satisfies them."
+
+
+def test_a_dependency_no_version_satisfies_is_reported_in_its_graph() -> None:
     manifests: dict[str, JsonValue] = {
         "lab/processgrid.yaml": package(dependencies={"units": "^2", "tools": "^1"}),
-        "bench/processgrid.yaml": package("bench", dependencies={"units": "^2.1"}),
+        "tools/processgrid.yaml": package("tools", "1.2.0", dependencies={"units": "^2.1"}),
+        "bench/processgrid.yaml": package("bench", dependencies={"units": "^3"}),
         "units/processgrid.yaml": package("units"),
-        "tools/processgrid.yaml": package("tools", "1.2.0"),
     }
     found = check(PACKAGES, manifests, files={})
     assert where(found) == [
         ("PGV068", "bench/processgrid.yaml", "/spec/dependencies/units"),
         ("PGV068", "lab/processgrid.yaml", "/spec/dependencies/units"),
+        ("PGV068", "tools/processgrid.yaml", "/spec/dependencies/units"),
     ]
-    assert told(found)[0] == (
-        "No version of 'units' satisfies ^2 and ^2.1.",
-        "Widen one of the ranges, or publish a version that satisfies them.",
-    )
+    # Each graph names the ranges of its own descriptors: "bench" is not in the graph of "lab".
+    assert told(found) == [
+        ("No version of 'units' satisfies ^3.", UNRESOLVED),
+        ("No version of 'units' satisfies ^2 and ^2.1.", UNRESOLVED),
+        ("No version of 'units' satisfies ^2 and ^2.1.", UNRESOLVED),
+    ]
     assert check(PACKAGES, manifests) == []
+
+
+def test_only_the_ranges_of_the_selected_versions_are_counted() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"vendor": "^1"}),
+        "vendor-old/processgrid.yaml": package("vendor", "1.0.0", dependencies={"units": "^2"}),
+        "vendor-new/processgrid.yaml": package("vendor", "1.1.0", dependencies={"units": "^1"}),
+        "units/processgrid.yaml": package("units", "1.0.0"),
+    }
+    # vendor 1.1.0 is selected, and asks for units ^1: the range of vendor 1.0.0 takes no part.
+    assert check(PACKAGES, manifests, files={}) == []
+    manifests["units/processgrid.yaml"] = package("units", "3.0.0")
+    found = check(PACKAGES, manifests, files={})
+    assert where(found) == [
+        ("PGV068", "vendor-new/processgrid.yaml", "/spec/dependencies/units"),
+    ]
+    assert told(found) == [("No version of 'units' satisfies ^1.", UNRESOLVED)]
+
+
+def test_packages_that_nothing_depends_on_select_apart() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"units": "^1"}),
+        "bench/processgrid.yaml": package("bench", dependencies={"units": "^2"}),
+        "units/processgrid.yaml": package("units", "1.0.0"),
+        "units2/processgrid.yaml": package("units", "2.0.0"),
+    }
+    assert check(PACKAGES, manifests, files={}) == []
+
+
+def test_a_selection_is_made_again_from_the_ranges_of_what_it_selects() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"a": "^1", "b": "^1"}),
+        "a/processgrid.yaml": package("a", dependencies={"b": "<1.5.0"}),
+        "b/processgrid.yaml": package("b", "1.0.0"),
+        "b2/processgrid.yaml": package("b", "1.5.0", dependencies={"c": "^9"}),
+    }
+    # b 1.5.0 is the highest for lab alone, but a excludes it, and with it its range on c.
+    assert check(PACKAGES, manifests, files={}) == []
+    manifests["a/processgrid.yaml"] = package("a", dependencies={"b": "<1.6.0"})
+    found = check(PACKAGES, manifests, files={})
+    assert where(found) == [("PGV068", "b2/processgrid.yaml", "/spec/dependencies/c")]
+
+
+def test_a_chain_of_dependencies_is_followed_to_its_end() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"a": "^1"}),
+        "a/processgrid.yaml": package("a", dependencies={"b": "^1"}),
+        "b/processgrid.yaml": package("b", dependencies={"c": "^2"}),
+        "c/processgrid.yaml": package("c"),
+    }
+    found = check(PACKAGES, manifests, files={})
+    assert where(found) == [("PGV068", "b/processgrid.yaml", "/spec/dependencies/c")]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"vendor/processgrid.yaml": b"a: [\n"},
+        {"other/processgrid.yaml": b"a: [\n"},
+        {},
+    ],
+    ids=["unreadable", "unreadable-elsewhere", "rejected"],
+)
+def test_a_dependency_whose_descriptor_was_not_accepted_is_not_known(
+    files: dict[str, bytes | Link],
+) -> None:
+    rejected = package("vendor", exports={"skills": ["measure-ph"]})
+    rejected["spec"] = {"bogus": True}
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"vendor": "^1"}),
+        "lab/p.yaml": process(),
+        "vendor/s.yaml": skill(),
+    }
+    if not files:
+        manifests["vendor/processgrid.yaml"] = rejected
+    found = check([*PACKAGES, "PGV015"], manifests, files=files)
+    assert [d for d in found if d.code.startswith("PGV")] == []
+
+
+def test_a_dependency_whose_descriptor_is_another_package_s_is_reported() -> None:
+    rejected = package("tools")
+    rejected["spec"] = {"bogus": True}
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"vendor": "^1"}),
+        "lab/p.yaml": process(),
+        "tools/processgrid.yaml": rejected,
+    }
+    found = check([*PACKAGES, "PGV015"], manifests, files={})
+    assert [(d.code, d.source) for d in found if d.code.startswith("PGV")] == [
+        ("PGV015", "lab/p.yaml"),
+        ("PGV068", "lab/processgrid.yaml"),
+    ]
 
 
 def test_an_export_that_names_no_manifest_of_the_package_is_reported() -> None:

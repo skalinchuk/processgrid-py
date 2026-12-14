@@ -5,7 +5,7 @@ files of the packages, **P**. It is read like a manifest and must be valid under
 that cannot be read or that its schema rejects is checked by none of these rules.
 
 The dependency graph of a package is the package and the packages selected for its dependencies,
-and theirs, as the resolver selects one version of each for the world. When a dependency of the
+and theirs, as the resolver selects one version of each for the graph. When a dependency of the
 graph cannot be selected (``PGV068``) the graph is not known, and what the lockfile lists is not
 compared with it. The references the lockfile must record are the references ``name@range`` of the
 manifests of every package of the graph that resolve to a manifest of another package.
@@ -98,7 +98,7 @@ def graph(context: Context, package: Package) -> list[Package] | None:
     # The list grows while it is walked: each package is visited once, in the order found.
     for each in found:
         for name, _ in each.dependencies:
-            selected = context.resolver.selected.get(name)
+            selected = context.resolver.graphs[package.root].selected.get(name)
             if selected is None:
                 return None
             if selected not in found:
@@ -273,7 +273,9 @@ def digest_mismatch(context: Context) -> Iterator[Finding]:
                     yield from _wrong(at, lockfile, name, actual, data.get("digest"))
         for index, entry in enumerate(_list(lockfile.data["references"])):
             data = _object(entry)
-            owner = context.resolver.selected.get(str(data.get("package")))
+            owner = context.resolver.graphs[lockfile.package.root].selected.get(
+                str(data.get("package"))
+            )
             reference = str(data.get("reference")).split("@", 1)[0]
             for manifest in context.manifests:
                 if (
