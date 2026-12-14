@@ -17,7 +17,6 @@ type name, a ``minLength`` that is not a count) is skipped here: schema validati
 import re
 from collections.abc import Iterator
 from decimal import Decimal
-from fractions import Fraction
 
 from processgrid.core._json import JsonValue, json_equal
 from processgrid.core.diagnostics import Diagnostic, Fix, Span, child, split
@@ -56,7 +55,6 @@ _DEFINITION = re.compile(r"#/\$defs/([^/]+)")
 
 # The largest power of ten a bound or a step may have for the search of a multiple between the
 # bounds; beyond it the integers of the exact arithmetic would grow without use.
-_MAX_EXPONENT = 1000  # pragma: no mutate - a nearby limit refuses no profile schema of use
 
 type _Schema = dict[str, JsonValue]
 
@@ -212,27 +210,12 @@ def _number(value: JsonValue) -> int | Decimal | None:
     return value
 
 
-def _exact(value: int | Decimal) -> Fraction | None:
-    """Return the value as a fraction; ``None`` when its exponent is too large to search with."""
-    if isinstance(value, Decimal) and abs(value.adjusted()) > _MAX_EXPONENT:
-        return None
-    return Fraction(value)
-
-
-def _step(schema: _Schema) -> Fraction | None:
-    """Return the step of every value: ``multipleOf``, 1 for integers; ``None``: no step."""
-    written = schema.get("type")
-    integer = written == "integer" or "integer" in _as_list(written)
-    given = _number(schema.get("multipleOf"))
-    step = _exact(given) if given is not None and given > 0 else None
-    if step is None:
-        return Fraction(1) if integer else None
-    # The integers that are multiples of p/q (in lowest terms) are the multiples of p.
-    return Fraction(step.numerator) if integer else step
-
-
 def _numbers_admit_nothing(schema: _Schema) -> bool:
-    """Whether the bounds of a number schema, with its step, admit no value."""
+    """Whether the interval of the bounds of a number schema is empty.
+
+    Only the interval is checked: neither the type ``integer`` nor ``multipleOf`` takes part, so
+    bounds that hold no integer, or no multiple of the step, still admit a value.
+    """
     lows = [(v, k == "exclusiveMinimum") for k in ("minimum", "exclusiveMinimum")
             if (v := _number(schema.get(k))) is not None]  # fmt: skip
     highs = [(v, k == "exclusiveMaximum") for k in ("maximum", "exclusiveMaximum")
@@ -243,16 +226,7 @@ def _numbers_admit_nothing(schema: _Schema) -> bool:
     high = min(value for value, _ in highs)
     above = any(exclusive and value == low for value, exclusive in lows)
     below = any(exclusive and value == high for value, exclusive in highs)
-    if low > high or (low == high and (above or below)):
-        return True
-    step = _step(schema)
-    low_exact, high_exact = _exact(low), _exact(high)
-    if step is None or low_exact is None or high_exact is None:
-        return False
-    first = -((-low_exact) // step) * step
-    if above and first == low_exact:
-        first += step
-    return first > high_exact or (below and first == high_exact)
+    return low > high or (low == high and (above or below))
 
 
 def _bound_problem(schema: _Schema) -> str | None:

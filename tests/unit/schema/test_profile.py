@@ -152,7 +152,7 @@ NUMBER_BOUNDS: list[tuple[JsonObject, bool]] = [
     ),
     (
         {"minimum": Decimal("0.7"), "maximum": Decimal("0.79"), "multipleOf": Decimal("0.2")},
-        True,
+        False,
     ),
     (
         {
@@ -160,7 +160,7 @@ NUMBER_BOUNDS: list[tuple[JsonObject, bool]] = [
             "maximum": Decimal("0.79"),
             "multipleOf": Decimal("0.2"),
         },
-        True,
+        False,
     ),
     (
         {
@@ -176,7 +176,7 @@ NUMBER_BOUNDS: list[tuple[JsonObject, bool]] = [
             "exclusiveMaximum": Decimal("0.6"),
             "multipleOf": Decimal("0.2"),
         },
-        True,
+        False,
     ),
     (
         {
@@ -201,12 +201,12 @@ def test_the_bounds_of_a_number(bounds: JsonObject, empty: bool) -> None:
 
 
 OTHER_BOUNDS: list[tuple[JsonValue, bool]] = [
-    ({"type": "integer", "minimum": Decimal("1.2"), "maximum": Decimal("1.8")}, True),
+    ({"type": "integer", "minimum": Decimal("1.2"), "maximum": Decimal("1.8")}, False),
     ({"type": "integer", "minimum": Decimal("1.2"), "maximum": 2}, False),
-    ({"type": ["integer", "null"], "minimum": Decimal("1.2"), "maximum": Decimal("1.8")}, True),
+    ({"type": ["integer", "null"], "minimum": Decimal("1.2"), "maximum": Decimal("1.8")}, False),
     ({"type": "integer", "minimum": 1, "maximum": 5, "multipleOf": Decimal("1.5")}, False),
-    ({"type": "integer", "minimum": 1, "maximum": 2, "multipleOf": Decimal("1.5")}, True),
-    ({"type": "integer", "minimum": 4, "maximum": 5, "multipleOf": 3}, True),
+    ({"type": "integer", "minimum": 1, "maximum": 2, "multipleOf": Decimal("1.5")}, False),
+    ({"type": "integer", "minimum": 4, "maximum": 5, "multipleOf": 3}, False),
     ({"type": "string", "minimum": 2, "maximum": 1}, False),
     ({"type": "string", "minLength": 2, "maxLength": 2}, False),
     ({"type": "string", "minLength": Decimal("3.0"), "maxLength": 2}, True),
@@ -652,7 +652,7 @@ SHAPES: list[tuple[JsonValue, list[tuple[str, str]]]] = [
     ),
     # A count of 0 is a count.
     ({"type": "string", "minLength": 1, "maxLength": 0}, [("PGV010", "")]),
-    # An exponent of 1000 is still searched for a multiple; one beyond it is not.
+    # Only the interval of the bounds is checked: no step, however large, and no integer type.
     (
         {
             "type": "number",
@@ -660,15 +660,11 @@ SHAPES: list[tuple[JsonValue, list[tuple[str, str]]]] = [
             "minimum": Decimal("1E+1000"),
             "maximum": Decimal("2E+1000"),
         },
-        [("PGV010", "")],
-    ),
-    (
-        {"type": "number", "multipleOf": 2, "minimum": Decimal("1E-1001"), "maximum": 1},
         [],
     ),
-    # The integers are searched for whether the type is a name or a list of names.
-    ({"type": "integer", "minimum": Decimal("0.5"), "maximum": Decimal("0.7")}, [("PGV010", "")]),
-    ({"type": ["integer"], "minimum": Decimal("0.5"), "maximum": Decimal("0.7")}, [("PGV010", "")]),
+    ({"type": "integer", "minimum": Decimal("0.5"), "maximum": Decimal("0.7")}, []),
+    ({"type": ["integer"], "minimum": Decimal("0.5"), "maximum": Decimal("0.7")}, []),
+    ({"type": "integer", "minimum": Decimal("0.7"), "maximum": Decimal("0.5")}, [("PGV010", "")]),
     ({"type": "number", "minimum": Decimal("0.5"), "maximum": Decimal("0.7")}, []),
     # Only the keywords of the profile are walked into.
     ({"not": {"type": "string", "const": 1}}, []),
