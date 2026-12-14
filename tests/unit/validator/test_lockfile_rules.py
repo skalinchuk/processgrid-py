@@ -190,18 +190,78 @@ def test_without_a_graph_only_the_name_is_compared() -> None:
     ]
 
 
+READING = ["PGV001", "PGV002", "PGV003"]
+
+
 @pytest.mark.parametrize(
-    "lock",
+    ("lock", "found"),
     [
-        b"lockfileVersion: [",
-        b"lockfileVersion: 2\n",
-        b"- 1\n",
-        Link("elsewhere"),
-        lockfile(references="scale@^1.0"),
+        (b"lockfileVersion: [", ("PGV001", "")),
+        (b"package: lab\npackage: lab\n", ("PGV002", "")),
+        (b"lockfileVersion: .nan\n", ("PGV003", "/lockfileVersion")),
     ],
 )
-def test_a_lockfile_that_cannot_be_read_or_is_invalid_is_not_checked(lock: bytes | Link) -> None:
-    assert run(lock) == []
+def test_a_lockfile_that_cannot_be_read_is_reported_and_not_checked(
+    lock: bytes, found: tuple[str, str]
+) -> None:
+    manifests, files = lab(lock)
+    reported = check([*READING, *LOCKFILE], manifests, files=files)
+    assert [(d.code, d.source, d.pointer, d.severity) for d in reported] == [
+        (found[0], "lab/processgrid.lock", found[1], "error")
+    ]
+    assert reported[0].message.startswith(("The file is not one YAML", "The key", "The value"))
+
+
+def test_the_reading_of_a_lockfile_is_reported_by_its_code_alone() -> None:
+    manifests, files = lab(b"lockfileVersion: [")
+    assert check(["PGV002", "PGV003", *LOCKFILE], manifests, files=files) == []
+    manifests, files = lab(b"lockfileVersion: .nan\n")
+    assert check(["PGV001", "PGV002", *LOCKFILE], manifests, files=files) == []
+    manifests, files = lab(b"a: 1\na: 2\n")
+    assert check(["PGV001", "PGV003", *LOCKFILE], manifests, files=files) == []
+
+
+@pytest.mark.parametrize(
+    ("lock", "found"),
+    [
+        (b"- 1\n", [("PGS002", "")]),
+        (
+            b"lockfileVersion: 2\n",
+            [("PGS001", ""), ("PGS004", "/lockfileVersion")],
+        ),
+        (lockfile(references="scale@^1.0"), [("PGS002", "/references")]),
+        (
+            lockfile(references=[{k: v for k, v in REFERENCE.items() if k != "digest"}]),
+            [("PGS001", "/references/0")],
+        ),
+    ],
+)
+def test_a_lockfile_its_schema_rejects_is_reported_and_not_checked(
+    lock: bytes, found: list[tuple[str, str]]
+) -> None:
+    manifests, files = lab(lock)
+    reported = check([*READING, *LOCKFILE], manifests, files=files)
+    assert [(d.code, d.pointer) for d in reported] == found
+    assert {(d.source, d.severity) for d in reported} == {("lab/processgrid.lock", "error")}
+
+
+def test_the_schema_of_a_lockfile_reports_what_it_finds_as_for_a_manifest() -> None:
+    renamed = {**{k: v for k, v in REFERENCE.items() if k != "digest"}, "xdigest": SCALE_DIGEST}
+    manifests, files = lab(lockfile(references=[renamed]))
+    found = check(LOCKFILE, manifests, files=files)
+    assert where(found) == [
+        ("PGS001", "lab/processgrid.lock", "/references/0"),
+        ("PGS005", "lab/processgrid.lock", "/references/0/xdigest"),
+    ]
+    assert [d.message for d in found] == [
+        "Required property is missing: 'digest' is a required property",
+        "Object has a property that is not allowed: 'xdigest'",
+    ]
+
+
+def test_a_lockfile_that_is_a_link_is_not_read() -> None:
+    manifests, files = lab(Link("elsewhere"))
+    assert check([*READING, *LOCKFILE], manifests, files=files) == []
 
 
 def test_a_package_without_a_lockfile_or_a_descriptor_is_not_checked() -> None:
@@ -222,7 +282,9 @@ def test_a_reference_recorded_twice_is_reported_at_the_second() -> None:
         ("PGV074", "/references/2", "The reference 'scale@^1.0' of 'lab' is recorded twice."),
     ]
     manifests, files = lab(lockfile(references=[REFERENCE, REFERENCE]))
-    twice = check(LOCKFILE, manifests, files=files)
+    # The schema's uniqueItems would reject the repeat too: it is checked without it, so that the
+    # one diagnostic of the mistake is PGV074's.
+    twice = check([*READING, *LOCKFILE], manifests, files=files)
     assert where(twice) == [("PGV074", "lab/processgrid.lock", "/references/1")]
     assert told(twice)[0][1] == "Remove one of the entries."
 
@@ -271,11 +333,13 @@ def test_a_digest_of_content_that_is_not_known_is_not_compared() -> None:
 
 
 def test_a_lockfile_with_an_entry_its_schema_rejects_is_not_checked() -> None:
-    assert run(lockfile(references=[REFERENCE, {"from": "lab"}])) == []
+    found = run(lockfile(references=[REFERENCE, {"from": "lab"}]))
+    assert found
+    assert {code for code, _, _ in found} == {"PGS001"}
 
 
 def test_each_lockfile_is_checked_after_one_that_is_not() -> None:
-    manifests, files = lab(b"lockfileVersion: 2\n")
+    manifests, files = lab(b"lockfileVersion: [")
     files["units/processgrid.lock"] = lockfile(name="other", packages={}, references=[])
     found = check(LOCKFILE, manifests, files=files)
     assert where(found) == [("PGV073", "units/processgrid.lock", "/package")]
