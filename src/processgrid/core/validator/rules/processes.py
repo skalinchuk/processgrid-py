@@ -285,15 +285,16 @@ def _positive_durations(context: Context) -> Iterator[tuple[Manifest, str, JsonV
                 if as_object(step.value.get("onTimeout")).get("action") == "escalate":
                     found += _durations(step.value, step.pointer, "onTimeout", "timeout")
         elif manifest.kind == "Trigger":
-            kind = spec.get("type")
-            if kind == "schedule" and as_object(spec.get("schedule")).get("type") == "interval":
-                found += _durations(spec, "/spec", "schedule", "interval")
-            elif kind == "condition":
-                found += _durations(spec, "/spec", "interval")
-            elif kind == "api":
-                found += _durations(spec, "/spec", "timeout")
+            # A cron schedule has no interval, so the interval of a schedule is the only one.
+            positions = {
+                "schedule": ("schedule", "interval"),
+                "condition": ("interval",),
+                "api": ("timeout",),
+            }
+            path = positions.get(str(spec.get("type")))
+            found = [] if path is None else list(_durations(spec, "/spec", *path))
         elif manifest.kind == "Policy":
-            found += _durations(spec, "/spec", "gates", "drift", "window")
+            found = list(_durations(spec, "/spec", "gates", "drift", "window"))
         for pointer, value in found:
             yield manifest, pointer, value
 

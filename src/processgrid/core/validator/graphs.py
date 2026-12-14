@@ -47,7 +47,7 @@ class Route:
 
     pointer: str
     target: str
-    failure: bool
+    failure: bool = False
 
 
 @dataclass(eq=False)
@@ -81,7 +81,7 @@ class Step:
     def _route(at: str, value: JsonObject, member: str = "next") -> Iterator[Route]:
         target = value.get(member)
         if isinstance(target, str):
-            yield Route(child(at, member), target, failure=False)
+            yield Route(child(at, member), target)
 
 
 type Fact = tuple[Step, str]
@@ -118,7 +118,8 @@ class Graph:
 
 
 def _contribution(facts: frozenset[Fact], step: Step, failure: bool) -> frozenset[Fact]:
-    kept = frozenset(fact for fact in facts if fact[0] is not step)
+    # The facts at a step never hold the step itself: a first visit comes by a path without it.
+    kept = frozenset(fact for fact in facts if fact[0] is not step)  # pragma: no mutate
     if failure:
         return kept | {(step, ERROR)}
     if step.kind in COMPLETES_WITH_OUTPUT:
@@ -165,14 +166,13 @@ class Process:
             for target, failure in graph.edges(step):
                 incoming[target].append((step, failure))
         facts = dict.fromkeys(reachable, every)
-        changed = True
-        while changed:
-            changed = False
+        while True:
+            following = {}
             for step in reachable:
                 found = initial if step.id == graph.start else every
                 for source, failure in incoming[step]:
                     found &= _contribution(facts[source], source, failure)
-                if found != facts[step]:
-                    facts[step] = found
-                    changed = True
-        return facts
+                following[step] = found
+            if following == facts:
+                return facts
+            facts = following

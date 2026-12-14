@@ -11,7 +11,7 @@ ASK = skill("ask", None, REG)
 DONE: JsonObject = {"kind": "end", "output": {}}
 
 
-def run(steps: JsonObject, **spec: JsonValue) -> list[Diagnostic]:
+def run(steps: JsonObject, *codes: str, **spec: JsonValue) -> list[Diagnostic]:
     body: JsonObject = {
         "input": record({"vialId": TEXT}),
         "output": {},
@@ -19,7 +19,7 @@ def run(steps: JsonObject, **spec: JsonValue) -> list[Diagnostic]:
         "steps": steps,
         **spec,
     }
-    return check({"p.yaml": process(body), "s.yaml": ASK})
+    return check({"p.yaml": process(body), "s.yaml": ASK}, *codes)
 
 
 def codes(found: list[Diagnostic]) -> list[tuple[str, str]]:
@@ -335,3 +335,373 @@ def test_the_items_of_enclosing_parallel_branches_are_not_items() -> None:
         "next": "done",
     }
     assert [d for d in run({"first": fan, "done": DONE}) if d.code == "PGV028"] == []
+
+
+# --- every place that holds expressions ------------------------------------------------------
+
+NOWHERE = "${ nowhere }"
+HUMAN: JsonObject = {
+    "kind": "human",
+    "title": "Look",
+    "form": record({}),
+    "assignees": ["user:avery"],
+}
+STATE: JsonObject = {"state": record({"n": {"type": "integer"}}), "initialState": {"n": 0}}
+ERRORS: JsonObject = {"errors": {"lost": {"description": "Lost.", "payload": {}}}}
+
+
+def process_places() -> list[tuple[JsonObject, JsonObject, str]]:
+    """Return steps with a string that reads an unknown variable, their spec, and where."""
+    asked: JsonObject = {**ASKED, "next": "done"}
+    timed: JsonObject = {**HUMAN, "timeout": "1h", "next": "done"}
+    return [
+        ({"first": {**asked, "with": {"x": NOWHERE}}}, {}, "/spec/steps/first/with/x"),
+        ({"first": branch_on(NOWHERE)}, {}, "/spec/steps/first/cases/0/when"),
+        (
+            {
+                "first": {
+                    "kind": "map",
+                    "items": NOWHERE,
+                    "concurrency": 1,
+                    "next": "done",
+                    "body": END_BODY,
+                }
+            },
+            {},
+            "/spec/steps/first/items",
+        ),
+        (
+            {
+                "first": {
+                    "kind": "wait",
+                    "until": {"type": "timestamp", "timestamp": NOWHERE},
+                    "next": "done",
+                }
+            },
+            {},
+            "/spec/steps/first/until/timestamp",
+        ),
+        (
+            {
+                "first": {
+                    "kind": "wait",
+                    "until": {"type": "condition", "condition": NOWHERE},
+                    "next": "done",
+                }
+            },
+            {},
+            "/spec/steps/first/until/condition",
+        ),
+        ({"first": {**HUMAN, "title": NOWHERE, "next": "done"}}, {}, "/spec/steps/first/title"),
+        (
+            {"first": {**HUMAN, "instructions": NOWHERE, "next": "done"}},
+            {},
+            "/spec/steps/first/instructions",
+        ),
+        (
+            {"first": {**HUMAN, "assignees": [NOWHERE], "next": "done"}},
+            {},
+            "/spec/steps/first/assignees/0",
+        ),
+        (
+            {
+                "first": {
+                    **timed,
+                    "onTimeout": {"action": "escalate", "assignees": [NOWHERE], "timeout": "1h"},
+                }
+            },
+            {},
+            "/spec/steps/first/onTimeout/assignees/0",
+        ),
+        (
+            {"first": {**timed, "onTimeout": {"action": "complete", "answer": {"ok": NOWHERE}}}},
+            {},
+            "/spec/steps/first/onTimeout/answer/ok",
+        ),
+        (
+            {"first": {"kind": "set", "assign": {"n": NOWHERE}, "next": "done"}},
+            STATE,
+            "/spec/steps/first/assign/n",
+        ),
+        ({"first": {"kind": "end", "output": {"x": NOWHERE}}}, {}, "/spec/steps/first/output/x"),
+        (
+            {"first": {"kind": "end", "fail": {"error": "lost", "message": NOWHERE}}},
+            ERRORS,
+            "/spec/steps/first/fail/message",
+        ),
+        (
+            {"first": {"kind": "end", "fail": {"error": "lost", "payload": [NOWHERE]}}},
+            ERRORS,
+            "/spec/steps/first/fail/payload/0",
+        ),
+        (
+            {"first": {**asked, "onError": {"error": "lost", "message": NOWHERE}}},
+            ERRORS,
+            "/spec/steps/first/onError/message",
+        ),
+        (
+            {"first": DONE},
+            {"state": record({"n": {}}), "initialState": {"n": NOWHERE}},
+            "/spec/initialState/n",
+        ),
+    ]
+
+
+END_BODY: JsonObject = {"start": "fin", "steps": {"fin": {"kind": "end", "output": {}}}}
+
+
+def branch_on(when: str) -> JsonObject:
+    return {"kind": "branch", "cases": [{"when": when, "next": "done"}], "default": "done"}
+
+
+def test_every_place_of_a_process_is_checked() -> None:
+    for steps, spec, pointer in process_places():
+        found = run({**steps, "done": DONE}, **spec)
+        assert [c for c in codes(found) if c[0] != "PGV032"] == [("PGX201", pointer)], pointer
+
+
+def test_every_place_of_a_skill_and_a_trigger_is_checked() -> None:
+    def composite(element: JsonObject, result: str) -> JsonObject:
+        return skill("prepare", None, REG, kind="composite", steps=[element], result=result)
+
+    element: JsonObject = {"id": "a", "uses": "ask@^1", "with": {"x": NOWHERE}}
+    assert codes(check({"c.yaml": composite(element, "${ steps.a.output }"), "s.yaml": ASK})) == [
+        ("PGX201", "/spec/implementation/steps/0/with/x")
+    ]
+    assert codes(
+        check({"c.yaml": composite({"id": "a", "uses": "ask@^1"}, NOWHERE), "s.yaml": ASK})
+    ) == [("PGX201", "/spec/implementation/result")]
+    prompt = skill(
+        "ask",
+        None,
+        REG,
+        kind="prompt",
+        model={"connection": "analyser"},
+        template="Ask.",
+        variables={"v": NOWHERE},
+    )
+    assert codes(check({"s.yaml": prompt})) == [("PGX201", "/spec/implementation/variables/v")]
+
+    def triggered(spec: JsonObject) -> list[tuple[str, str]]:
+        trigger: JsonObject = {
+            "apiVersion": API,
+            "kind": "Trigger",
+            "metadata": {"name": "t"},
+            "spec": {"target": {"process": "intake", "channel": "stable"}, **spec},
+        }
+        found = check({"t.yaml": trigger, "s.yaml": skill("poll", record({"x": {}}), REG)})
+        return [c for c in codes(found) if c[0] != "PGV015"]
+
+    event: JsonObject = {"type": "event", "topic": "lab.samples"}
+    assert triggered({**event, "input": {"x": NOWHERE}}) == [("PGX201", "/spec/input/x")]
+    assert triggered({**event, "filter": NOWHERE}) == [("PGX201", "/spec/filter")]
+    assert triggered({**event, "filter": "${ 1 }"}) == [("PGV023", "/spec/filter")]
+    poll: JsonObject = {
+        "type": "condition",
+        "interval": "1m",
+        "source": {"uses": "poll@^1", "with": {"x": 1}},
+    }
+    assert triggered({**poll, "condition": NOWHERE}) == [("PGX201", "/spec/condition")]
+    assert triggered({**poll, "condition": "${ 1 }"}) == [("PGV023", "/spec/condition")]
+    source: JsonObject = {"uses": "poll@^1", "with": {"x": NOWHERE}}
+    assert triggered({**poll, "source": source, "condition": "${ true }"}) == [
+        ("PGX201", "/spec/source/with/x")
+    ]
+
+
+def test_a_member_may_read_an_optional_field_and_then_may_be_absent() -> None:
+    maybe: JsonObject = {
+        "type": "object",
+        "properties": {"maybe": TEXT},
+        "additionalProperties": False,
+    }
+
+    def call(value: JsonValue, required: list[JsonValue]) -> list[tuple[str, str]]:
+        wanted: JsonObject = {
+            "type": "object",
+            "properties": {"x": {}},
+            "required": required,
+            "additionalProperties": False,
+        }
+        step: JsonObject = {"kind": "skill", "uses": "ask@^1", "with": {"x": value}, "next": "done"}
+        spec: JsonObject = {
+            "input": maybe,
+            "output": {},
+            "start": "first",
+            "steps": {"first": step, "done": DONE},
+        }
+        return codes(check({"p.yaml": process(spec), "s.yaml": skill("ask", wanted, REG)}))
+
+    assert call("${ input.maybe }", []) == []
+    assert call("${ input.maybe }", ["x"]) == [("PGV021", "/spec/steps/first/with")]
+    assert call(["${ input.maybe }"], []) == [("PGX205", "/spec/steps/first/with/x/0")]
+    assert call("v ${ input.maybe }", []) == [("PGX205", "/spec/steps/first/with/x")]
+    assert call(["${ input.maybe }", "v"], []) == [("PGX205", "/spec/steps/first/with/x/0")]
+
+
+def test_a_step_read_beside_other_reads_is_found() -> None:
+    branch: JsonObject = {
+        "kind": "branch",
+        "cases": [{"when": "${ input.vialId == 'v' }", "next": "ask"}],
+        "default": "done",
+    }
+    found = ending("${ steps.ask.output.batchId + input.vialId }", first=branch, ask=ASKED)
+    assert [(d.code, d.source, d.span) for d in found] == [("PGV025", "p.yaml", Span(3, 12))]
+    assert found[0].fix == Fix(
+        "Read 'ask' only after every path to this step passes through it, or move the expression."
+    )
+
+
+def test_reading_the_output_of_a_step_that_may_have_failed_is_pgv025() -> None:
+    found = run(
+        {
+            "first": {**ASKED, "onError": "handle"},
+            "handle": {
+                "kind": "wait",
+                "until": {"type": "duration", "duration": "1m"},
+                "next": "done",
+            },
+            "done": {"kind": "end", "output": {"value": "${ steps.first.output }"}},
+        }
+    )
+    assert codes(found) == [("PGV025", "/spec/steps/done/output/value")]
+
+
+def test_a_failure_handled_by_a_failure_names_no_step_to_read_it_in() -> None:
+    errors: JsonObject = {"lost": {"description": "Lost."}}
+    found = run(
+        {
+            "first": {**ASKED, "onError": {"error": "lost"}},
+            "done": {"kind": "end", "output": {"value": "${ steps.first.error }"}},
+        },
+        errors=errors,
+    )
+    assert codes(found) == [("PGV026", "/spec/steps/done/output/value")]
+    assert found[0].fix == Fix(
+        "Read the failure of 'first' only where every path arrives through its onError."
+    )
+
+
+def test_a_step_selected_by_index_is_read_like_one_selected_by_name() -> None:
+    missing: JsonObject = {"kind": "skill", "uses": "missing@^1", "next": "done"}
+    unknown = ending("${ steps['first'].output.anything }", first=missing)
+    assert [d.code for d in unknown] == ["PGV015"]
+    computed = ending("${ steps[input.vialId] }", first=ASKED)
+    assert [d.code for d in computed if not d.code.startswith("PGX")] == []
+
+
+def test_every_mistake_of_one_string_is_reported() -> None:
+    found = ending("${ nowhere + elsewhere }", first=ASKED)
+    assert codes(found) == [
+        ("PGX201", "/spec/steps/done/output/value"),
+        ("PGX201", "/spec/steps/done/output/value"),
+    ]
+
+
+def test_the_message_of_pgv026() -> None:
+    elsewhere = ending("${ steps.first.error }", first={**ASKED, "next": "done"})
+    assert [d.message for d in elsewhere] == [
+        "The failure of 'first' is not known here; it is read only in the step its onError"
+        " routes to."
+    ]
+
+
+def test_the_with_of_agent_and_subprocess_steps_is_checked() -> None:
+    for kind in ("agent", "subprocess"):
+        step: JsonObject = {
+            "kind": kind,
+            "uses": "other@^1",
+            "with": {"x": NOWHERE},
+            "next": "done",
+        }
+        found = [c for c in codes(run({"first": step, "done": DONE})) if c[0] != "PGV015"]
+        assert found == [("PGX201", "/spec/steps/first/with/x")], kind
+
+
+def test_the_body_of_a_map_reads_its_item_and_what_is_unknown_stays_unknown() -> None:
+    body: JsonObject = {
+        "start": "fin",
+        "steps": {"fin": {"kind": "end", "output": "${ item.nowhere }"}},
+    }
+    step: JsonObject = {
+        "kind": "map",
+        "items": "${ [{'a': 1}] }",
+        "concurrency": 1,
+        "body": body,
+        "next": "done",
+    }
+    assert codes(run({"first": step, "done": DONE})) == [
+        ("PGX202", "/spec/steps/first/body/steps/fin/output")
+    ]
+    reads: JsonObject = {
+        "start": "fin",
+        "steps": {"fin": {"kind": "end", "output": "${ input.nowhere }"}},
+    }
+    rejected: JsonObject = {"type": "string", "minLength": 3, "maxLength": 1}
+    mapped: JsonObject = {**step, "body": reads}
+    assert [d.code for d in run({"first": mapped, "done": DONE}, input=rejected)] == ["PGV010"]
+
+
+def test_the_rules_of_expressions_check_every_place_on_their_own() -> None:
+    # Other rules type some of these strings first; on their own, the rules of expressions must
+    # give the same findings.
+    for steps, spec, pointer in process_places():
+        found = run({**steps, "done": DONE}, "PGV025", **spec)
+        assert codes(found) == [("PGX201", pointer)], pointer
+    poll = skill("poll", record({"x": {}}), REG)
+    trigger: JsonObject = {
+        "apiVersion": API,
+        "kind": "Trigger",
+        "metadata": {"name": "t"},
+        "spec": {
+            "target": {"process": "intake", "channel": "stable"},
+            "type": "condition",
+            "interval": "1m",
+            "source": {"uses": "poll@^1", "with": {"x": NOWHERE}},
+            "condition": "${ true }",
+        },
+    }
+    assert codes(check({"t.yaml": trigger, "s.yaml": poll}, "PGV025")) == [
+        ("PGX201", "/spec/source/with/x")
+    ]
+    later = skill(
+        "prepare",
+        record({"vialId": TEXT}),
+        REG,
+        kind="composite",
+        steps=[
+            {"id": "a", "uses": "ask@^1", "with": {"x": "${ steps.b.output }"}},
+            {"id": "b", "uses": "ask@^1"},
+        ],
+        result="${ steps.a.output }",
+    )
+    assert codes(check({"c.yaml": later, "s.yaml": ASK}, "PGV025")) == [
+        ("PGV025", "/spec/implementation/steps/0/with/x")
+    ]
+
+
+def test_a_member_on_its_own_may_read_an_optional_field() -> None:
+    maybe: JsonObject = {
+        "type": "object",
+        "properties": {"maybe": TEXT},
+        "additionalProperties": False,
+    }
+    step: JsonObject = {
+        "kind": "skill",
+        "uses": "ask@^1",
+        "with": {"x": "${ input.maybe }"},
+        "next": "done",
+    }
+    spec: JsonObject = {
+        "input": maybe,
+        "output": {},
+        "start": "first",
+        "steps": {"first": step, "done": DONE},
+    }
+    assert check({"p.yaml": process(spec), "s.yaml": ASK}, "PGV025") == []
+
+
+def test_every_unknown_field_of_one_string_is_reported_in_its_document() -> None:
+    found = ending("${ input.nope + input.other }", first=ASKED)
+    assert [(d.code, d.source) for d in found] == [("PGX202", "p.yaml"), ("PGX202", "p.yaml")]
+    assert [(d.code, d.source) for d in ending(NOWHERE, first=ASKED)] == [("PGX201", "p.yaml")]

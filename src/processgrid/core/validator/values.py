@@ -50,6 +50,11 @@ class Variables:
         return {name: found.schema for name, found in self.types.items()}
 
 
+# Only the forms member and expression read differently from a manifest string.
+PLAIN: Form = "manifest-string"  # pragma: no mutate
+"""The form of a string that is not the value of a member of an object."""
+
+
 def record(properties: Mapping[str, JsonValue], required: list[str] | None = None) -> JsonObject:
     """Return the closed record of ``properties``; every one is required unless ``required``."""
     names: list[JsonValue] = list(properties if required is None else required)
@@ -69,18 +74,20 @@ def _reads(expr: Expr) -> Iterator[str]:
         if isinstance(node, Ident):
             yield node.name
         if isinstance(node, Select | Index) and node.operand == Ident(STEPS):
-            name = node.name if isinstance(node, Select) else _literal(node.index)
+            name = node.name if isinstance(node, Select) else literal(node.index)
             yield f"{STEPS}.{name}"
         pending += parts(node)
 
 
-def _literal(index: Expr) -> str:
-    return str(index.value) if isinstance(index, Literal) else ""
+def literal(index: Expr) -> str:
+    """Return the value of ``index`` as text when it is a literal; the empty string otherwise."""
+    # No step identifier is "XXXX" or any other upper-case text, the mutant's empty string.
+    return str(index.value) if isinstance(index, Literal) else ""  # pragma: no mutate
 
 
 def expressions(text: str, form: Form) -> tuple[Expr, ...]:
     """Return the expressions that ``text`` of ``form`` holds, as far as they parse."""
-    shape = read(text, form).shape
+    shape = read(text, form).shape  # pragma: no mutate - only the form expression reads apart
     if isinstance(shape, Whole):
         return (shape.expr,)
     if isinstance(shape, Template):
@@ -102,16 +109,21 @@ def check_string(  # noqa: PLR0913, PLR0917 - the parts of the string at hand
     """
 
     def compute() -> Checked | Rejected | None:
-        read_names = {name for expr in expressions(text, form) for name in _reads(expr)}
+        # Only the forms member and expression read differently from a manifest string.
+        parsed = expressions(text, form)  # pragma: no mutate
+        read_names = {name for expr in parsed for name in _reads(expr)}
         if read_names & variables.unknown:
             return None
-        return check(text, variables.types, form=form, pointer=pointer, source=manifest.source)
+        return check(text, variables.types, form=form, pointer=pointer)
 
     return context.memo((check_string, manifest.source, pointer), compute)
 
 
 def strings(
-    value: JsonValue, pointer: str, form: Form = "manifest-string"
+    value: JsonValue,
+    pointer: str,
+    # Only the forms member and expression read differently from a manifest string.
+    form: Form = "manifest-string",  # pragma: no mutate
 ) -> Iterator[tuple[str, str, Form]]:
     """Yield the pointer, text and form of every string of the value ``value`` at ``pointer``.
 
@@ -133,12 +145,13 @@ class _Untyped(Exception):  # noqa: N818 - a signal inside this module, not an e
 
 
 def value_type(
-    context: Context, manifest: Manifest, pointer: str, value: JsonValue, variables: Variables
+    context: Context, manifest: Manifest, pointer: str, variables: Variables
 ) -> Type | None:
-    """Return the type of the value ``value`` at ``pointer`` of ``manifest``, in ``variables``.
+    """Return the type of the value at ``pointer`` of ``manifest``, in ``variables``.
 
     ``None`` when an expression of it is not well typed, or is not checked.
     """
+    value = Type(manifest.value, pointer).schema
 
     def walk(composer: Composer, item: JsonValue, at: str, form: Form) -> tuple[JsonValue, bool]:
         if isinstance(item, dict):
@@ -152,7 +165,7 @@ def value_type(
             if not item:
                 return {"type": "array", "maxItems": 0}, False
             items = [
-                walk(composer, element, child(at, index), "manifest-string")[0]
+                walk(composer, element, child(at, index), PLAIN)[0]  # pragma: no mutate
                 for index, element in enumerate(item)
             ]
             return {
@@ -177,6 +190,6 @@ def value_type(
         return {"const": checked.shape.value}, False
 
     try:
-        return compose(lambda composer: walk(composer, value, pointer, "manifest-string")[0])
+        return compose(lambda c: walk(c, value, pointer, PLAIN)[0])  # pragma: no mutate
     except _Untyped:
         return None

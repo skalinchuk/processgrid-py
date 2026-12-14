@@ -12,7 +12,6 @@ for a step not certain to have completed, ``PGV026`` for a failure not known at 
 
 import re
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
 
 from processgrid.core.cel import Checked, Rejected
 from processgrid.core.cel.ast import Expr, Ident, Index, Select, parts
@@ -23,10 +22,14 @@ from processgrid.core.validator.graphs import Step, as_list, as_object
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest
 from processgrid.core.validator.scope import ITEM, Place, places, process_scope
-from processgrid.core.validator.values import STEPS, Variables, check_string, expressions, strings
-
-if TYPE_CHECKING:
-    from processgrid.core.cel.templates import Form
+from processgrid.core.validator.values import (
+    STEPS,
+    Variables,
+    check_string,
+    expressions,
+    literal,
+    strings,
+)
 
 UNKNOWN_FIELD = "PGX202"
 """The code of the profile that ``PGV025`` and ``PGV026`` are reported instead of."""
@@ -41,21 +44,16 @@ def checked_strings(
     context: Context, manifest: Manifest, place: Place
 ) -> Iterator[tuple[str, str, Checked | Rejected | None]]:
     """Yield the pointer, text and check of every string of ``place``."""
-    found: list[tuple[str, str, Form]] = (
-        [(place.pointer, place.value, "manifest-string")]
-        if place.whole and isinstance(place.value, str)
-        else list(strings(place.value, place.pointer))
-    )
-    for pointer, text, form in found:
+    for pointer, text, form in strings(place.value, place.pointer):
         yield pointer, text, check_string(context, manifest, pointer, text, form, place.variables)
 
 
 def _nodes(text: str) -> dict[int, tuple[Expr, Expr | None]]:
     """Return every node of the expressions of ``text`` by its identity, with its parent."""
     found: dict[int, tuple[Expr, Expr | None]] = {}
-    pending: list[tuple[Expr, Expr | None]] = [
-        (e, None) for e in expressions(text, "manifest-string")
-    ]
+    # Only the forms member and expression read differently from a manifest string.
+    roots = expressions(text, "manifest-string")  # pragma: no mutate
+    pending: list[tuple[Expr, Expr | None]] = [(e, None) for e in roots]
     while pending:
         node, parent = pending.pop()
         found[id(node)] = (node, parent)
@@ -68,12 +66,12 @@ def _selected(node: Expr) -> str | None:
     if isinstance(node, Select) and node.operand == Ident(STEPS):
         return node.name
     if isinstance(node, Index) and node.operand == Ident(STEPS):
-        return str(getattr(node.index, "value", ""))
+        return literal(node.index)
     return None
 
 
-def _span(node: Expr) -> Span:
-    return node.name_span if isinstance(node, Select) else getattr(node, "index", node).span
+def _span(node: Select | Index) -> Span:
+    return node.name_span if isinstance(node, Select) else node.index.span
 
 
 def _instead(
@@ -97,7 +95,7 @@ def _instead(
 
 
 def _handler(variables: Variables, step: str) -> str:
-    target = variables.handlers.get(step, "")
+    target = variables.handlers.get(step, "")  # pragma: no mutate - None is as false as ""
     return (
         f"Read the failure in '{target}', the step the onError of '{step}' routes to."
         if target
@@ -117,16 +115,17 @@ def _findings(context: Context) -> list[tuple[str, Finding]]:
                         found += _rejected(manifest, pointer, text, outcome, place.variables)
         return found
 
-    return context.memo((_findings,), compute)
+    return context.memo((_findings,), compute)  # pragma: no mutate - one value for one validation
 
 
 def _rejected(
     manifest: Manifest, pointer: str, text: str, outcome: Rejected, variables: Variables
 ) -> Iterator[tuple[str, Finding]]:
     for diagnostic in outcome.diagnostics:
-        instead = (
-            _instead(diagnostic, text, variables) if diagnostic.code == UNKNOWN_FIELD else None
-        )
+        if diagnostic.code != UNKNOWN_FIELD:
+            yield diagnostic.code, Finding.of(diagnostic, manifest.source)
+            continue
+        instead = _instead(diagnostic, text, variables)
         if instead is None:
             yield diagnostic.code, Finding.of(diagnostic, manifest.source)
             continue

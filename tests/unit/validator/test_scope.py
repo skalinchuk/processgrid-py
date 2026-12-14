@@ -11,6 +11,7 @@ from processgrid.core.validator import Document, World, validate
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.engine import accept
 from processgrid.core.validator.graphs import as_object
+from processgrid.core.validator.registry import discover
 from processgrid.core.validator.resolve import Manifest
 from processgrid.core.validator.scope import (
     element_variables,
@@ -35,9 +36,11 @@ def world(manifests: Mapping[str, JsonValue]) -> Context:
     return context
 
 
-def check(manifests: Mapping[str, JsonValue]) -> list[Diagnostic]:
+def check(manifests: Mapping[str, JsonValue], *codes: str) -> list[Diagnostic]:
+    """Return the diagnostics of ``manifests``: of every rule, or only of the rules of ``codes``."""
     documents = tuple(Document(name, Parsed(value)) for name, value in manifests.items())
-    return validate(World(documents), SCHEMAS)
+    rules = [r for r in discover() if r.code in codes] if codes else None
+    return validate(World(documents), SCHEMAS, rules)
 
 
 def at(value: JsonValue, *path: str) -> JsonValue:
@@ -688,20 +691,20 @@ def test_a_trigger_reads_only_trigger() -> None:
 def test_every_place_of_a_manifest_that_holds_expressions_is_listed() -> None:
     context = world(LABORATORY)
     found = [
-        (p.pointer, p.whole, p.requires)
+        (p.pointer, p.requires)
         for p in places(context, manifest(context, "processes/batch-intake.yaml"))
     ]
     assert found == [
-        ("/spec/initialState", False, None),
-        ("/spec/steps/register/with", False, None),
-        ("/spec/steps/weighAll/items", True, "list"),
-        ("/spec/steps/weighAll/body/steps/weigh/with", False, None),
-        ("/spec/steps/weighAll/body/steps/weighed/output", False, None),
-        ("/spec/steps/review/cases/0/when", True, "bool"),
-        ("/spec/steps/recheck/title", True, None),
-        ("/spec/steps/recheck/assignees/0", True, "string"),
-        ("/spec/steps/accept/output", False, None),
-        ("/spec/steps/reportFault/fail/message", True, None),
+        ("/spec/initialState", None),
+        ("/spec/steps/register/with", None),
+        ("/spec/steps/weighAll/items", "list"),
+        ("/spec/steps/weighAll/body/steps/weigh/with", None),
+        ("/spec/steps/weighAll/body/steps/weighed/output", None),
+        ("/spec/steps/review/cases/0/when", "bool"),
+        ("/spec/steps/recheck/title", None),
+        ("/spec/steps/recheck/assignees/0", "string"),
+        ("/spec/steps/accept/output", None),
+        ("/spec/steps/reportFault/fail/message", None),
     ]
     agent: JsonObject = {
         "apiVersion": API,
@@ -756,3 +759,247 @@ def test_the_sub_graph_of_an_unreachable_step_has_no_scope() -> None:
     )
     context = world({"processes/intake.yaml": spec})
     assert scope_at(context, manifest(context, "processes/intake.yaml"), "fin") is None
+
+
+def test_an_agent_step_gives_the_output_of_its_agent() -> None:
+    agent: JsonObject = {
+        "apiVersion": API,
+        "kind": "Agent",
+        "metadata": {"name": "reader", "version": "1.0.0"},
+        "spec": {
+            "description": "Reads.",
+            "model": {"connection": "reader"},
+            "instructions": "Read.",
+            "output": WEIGHED,
+            "policy": {"maxTurns": 1},
+        },
+    }
+    step: JsonObject = {"kind": "agent", "uses": "reader@^1"}
+    assert _output_of(step, ("agents/reader.yaml", agent)) == WEIGHED
+
+
+def test_every_process_and_trigger_has_a_scope_of_its_own() -> None:
+    other = process(
+        {
+            "input": record({"count": {"type": "integer"}}),
+            "output": {},
+            "start": "done",
+            "steps": {"done": END},
+        },
+        name="other",
+    )
+    context = world({**LABORATORY, "processes/other.yaml": other})
+    first = scope_at(context, manifest(context, "processes/batch-intake.yaml"), "register")
+    second = scope_at(context, manifest(context, "processes/other.yaml"), "done")
+    assert first is not None
+    assert second is not None
+    assert (first["input"], second["input"]) == (INPUT, record({"count": {"type": "integer"}}))
+    every: JsonObject = {"type": "schedule", "schedule": {"type": "interval", "interval": "1m"}}
+    event: JsonObject = {"type": "event", "topic": "lab.samples", "payload": REG}
+    both = world({"triggers/a.yaml": _trigger(every, "a"), "triggers/b.yaml": _trigger(event, "b")})
+    contexts = [trigger_context(both, manifest(both, f"triggers/{n}.yaml")) for n in "ab"]
+    names = [None if c is None else list(as_object(at(c.schema, "properties"))) for c in contexts]
+    assert names == [
+        ["scheduledFor", "firedAt"],
+        ["payload", "topic", "id", "publishedAt"],
+    ]
+
+
+def test_a_rejected_input_type_leaves_input_unknown_everywhere() -> None:
+    rejected: JsonObject = {"type": "string", "minLength": 3, "maxLength": 1}
+    reads = "${ input.anything }"
+    composite = skill(
+        "prepare",
+        rejected,
+        REG,
+        kind="composite",
+        steps=[{"id": "a", "uses": "ask@^1", "with": {"x": reads}}],
+        result="${ steps.a.output }",
+    )
+    prompt = skill(
+        "ask",
+        rejected,
+        REG,
+        kind="prompt",
+        model={"connection": "a"},
+        template="Ask.",
+        variables={"v": reads},
+    )
+    typed_prompt = skill(
+        "ask",
+        record({"vialId": TEXT}),
+        REG,
+        kind="prompt",
+        model={"connection": "a"},
+        template="Ask.",
+        variables={"v": reads},
+    )
+    assert [d.code for d in check({"c.yaml": composite, "s.yaml": skill("ask", None, REG)})] == [
+        "PGV010"
+    ]
+    assert [d.code for d in check({"s.yaml": prompt})] == ["PGV010"]
+    assert [(d.code, d.pointer) for d in check({"s.yaml": typed_prompt})] == [
+        ("PGX202", "/spec/implementation/variables/v")
+    ]
+    typed = skill(
+        "prepare",
+        record({"vialId": TEXT}),
+        REG,
+        kind="composite",
+        steps=[{"id": "a", "uses": "ask@^1", "with": {"x": reads}}],
+        result="${ steps.a.output }",
+    )
+    assert [
+        (d.code, d.pointer) for d in check({"c.yaml": typed, "s.yaml": skill("ask", None, REG)})
+    ] == [("PGX202", "/spec/implementation/steps/0/with/x")]
+    initial = process(
+        {
+            "input": record({"vialId": TEXT}),
+            "output": {},
+            "state": record({"n": {}}),
+            "initialState": {"n": reads},
+            "start": "done",
+            "steps": {"done": END},
+        }
+    )
+    assert [(d.code, d.pointer) for d in check({"p.yaml": initial})] == [
+        ("PGX202", "/spec/initialState/n")
+    ]
+
+
+def test_a_trigger_without_a_context_reads_trigger_unchecked() -> None:
+    target = process({"input": {}, "output": {}, "start": "d", "steps": {"d": END}})
+
+    def triggered(spec: JsonObject) -> list[tuple[str, str]]:
+        found = check({"t.yaml": _trigger(spec), "p.yaml": target})
+        return [(d.code, d.pointer) for d in found]
+
+    event: JsonObject = {"type": "event", "topic": "lab.samples", "filter": "${ trigger.nowhere }"}
+    assert triggered(event) == [("PGX202", "/spec/filter")]
+    poll: JsonObject = {
+        "type": "condition",
+        "source": {"uses": "missing@^1"},
+        "interval": "1m",
+        "condition": "${ trigger.nowhere }",
+    }
+    assert triggered(poll) == [("PGV015", "/spec/source/uses")]
+
+
+def test_the_whole_context_of_a_state_trigger() -> None:
+    every_step: list[JsonValue] = [
+        "step-completed",
+        "step-failed",
+        "task-answered",
+        "task-created",
+        "task-overdue",
+    ]
+    found = _context_of(
+        {"type": "state", "process": "watched", "events": ["run-failed", *every_step]},
+        **{"processes/watched.yaml": _watched(record({"n": {"type": "integer"}}))},
+    )
+    assert isinstance(found, dict)
+    assert found["required"] == ["event", "run", "state"]
+    run = as_object(at(found, "properties", "run"))
+    assert list(as_object(run["properties"])) == ["id", "process", "version", "error"]
+    assert at(run, "properties", "process") == TEXT
+    assert at(run, "properties", "version") == TEXT
+    run_id = Type(found, "/properties/run/properties/id").follow().schema
+    assert at(run_id, "maxLength") == 128
+    error = Type(found, "/properties/run/properties/error").follow().schema
+    assert at(error, "required") == ["type"]
+    step = as_object(at(found, "properties", "step"))
+    assert list(as_object(step["properties"])) == ["id", "output", "error"]
+    assert at(step, "properties", "output") == {}
+    assert at(found, "properties", "state") == record({"n": {"type": "integer"}})
+    steps_only = _context_of(
+        {"type": "state", "process": "watched", "events": every_step},
+        **{"processes/watched.yaml": _watched()},
+    )
+    assert at(steps_only, "required") == ["event", "run", "step"]
+
+
+def test_nested_maps_read_every_item_and_the_inner_shadows_the_outer() -> None:
+    inner_body: JsonObject = {"start": "fin", "steps": {"fin": END}}
+    inner: JsonObject = {
+        "kind": "map",
+        "items": "${ ['a'] }",
+        "as": "outer",
+        "concurrency": 1,
+        "body": inner_body,
+        "next": "fin",
+    }
+    renamed: JsonObject = {**inner, "as": "inner"}
+
+    def item_at(step: JsonObject) -> dict[str, JsonValue]:
+        body: JsonObject = {"start": "nested", "steps": {"nested": step, "fin": END}}
+        spec = _routes(
+            first={
+                "kind": "map",
+                "items": "${ [1] }",
+                "as": "outer",
+                "concurrency": 1,
+                "body": body,
+                "next": "done",
+            },
+            done=END,
+        )
+        context = world({"processes/intake.yaml": spec})
+        found = scope_at(context, manifest(context, "processes/intake.yaml"), "fin")
+        assert found is not None
+        return found
+
+    assert item_at(inner)["outer"] == TEXT
+    both = item_at(renamed)
+    assert (both["outer"], both["inner"]) == ({"type": "integer"}, TEXT)
+
+
+def test_a_branch_of_a_parallel_step_reads_the_steps_before_it() -> None:
+    def branch(name: str) -> JsonObject:
+        reads: JsonObject = {"kind": "end", "output": "${ steps.first.output.batchId }"}
+        return {"start": name, "steps": {name: reads}}
+
+    spec = _routes(
+        first={**ASK, "next": "fan"},
+        fan={
+            "kind": "parallel",
+            "branches": {"left": branch("l"), "right": branch("r")},
+            "next": "done",
+        },
+        done=END,
+    )
+    assert check({"processes/intake.yaml": spec, "skills/ask.yaml": skill("ask", None, REG)}) == []
+
+
+def test_a_failure_of_a_step_keeps_the_facts_before_it() -> None:
+    errors: JsonObject = {"lost": {"description": "Lost."}}
+    handled: JsonObject = {
+        **ASK,
+        "next": "done",
+        "onError": {"error": "lost", "message": "${ steps.first.output.batchId }"},
+    }
+    spec = _routes(first={**ASK, "next": "second"}, second=handled, done=END)
+    spec["spec"] = {**as_object(spec["spec"]), "errors": errors}
+    assert check({"processes/intake.yaml": spec, "skills/ask.yaml": skill("ask", None, REG)}) == []
+
+
+def test_a_sub_graph_without_typed_outputs_is_not_warned_about() -> None:
+    errors: JsonObject = {"lost": {"description": "Lost."}}
+    ends: list[JsonObject] = [
+        {"kind": "end", "output": "${ nowhere }"},
+        {"kind": "end", "fail": {"error": "lost"}},
+    ]
+    for end in ends:
+        body: JsonObject = {"start": "fin", "steps": {"fin": end}}
+        spec = _routes(
+            first={
+                "kind": "map",
+                "items": "${ [1] }",
+                "concurrency": 1,
+                "body": body,
+                "next": "done",
+            },
+            done=END,
+        )
+        spec["spec"] = {**as_object(spec["spec"]), "errors": errors}
+        found = [d.code for d in check({"processes/intake.yaml": spec})]
+        assert "PGV024" not in found

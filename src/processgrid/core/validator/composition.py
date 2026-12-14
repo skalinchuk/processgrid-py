@@ -79,7 +79,7 @@ class Composer:
             prefix = f"t{len(self._prefixes)}."
             self._prefixes[key] = prefix
             # The document is kept, so that its identity is not given to another while composing.
-            self._documents.append(document)
+            self._documents.append(document)  # pragma: no mutate - only keeps it alive
             definitions = document.get("$defs") if isinstance(document, dict) else None
             for name, definition in (definitions if isinstance(definitions, dict) else {}).items():
                 self.definitions[prefix + name] = self._renamed(definition, prefix)

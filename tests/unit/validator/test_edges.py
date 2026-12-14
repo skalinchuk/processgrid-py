@@ -1,5 +1,6 @@
 """The rules of the type-check of every edge: PGV021 to PGV024."""
 
+from collections.abc import Callable
 from decimal import Decimal
 
 import pytest
@@ -16,8 +17,23 @@ ASK = skill("ask", record({"vialId": TEXT}), REG)
 NUMBER: JsonObject = {"type": "number"}
 
 
+SAID: list[tuple[str, str]] = []
+"""The pointer and the target of every PGV021 that ``where`` saw, for the tests of messages."""
+
+
 def where(found: list[Diagnostic]) -> list[tuple[str, str, str | None]]:
+    for diagnostic in found:
+        if diagnostic.code == "PGV021":
+            target = diagnostic.message.removeprefix("The value is not assignable to ")
+            SAID.append((diagnostic.pointer, target.split(": at '")[0]))
     return [(d.code, d.pointer, d.source) for d in found]
+
+
+def said(test: Callable[[], None]) -> list[tuple[str, str]]:
+    """Run ``test`` and return the pointers and targets of the PGV021 it saw."""
+    SAID.clear()
+    test()
+    return list(SAID)
 
 
 def edge_only(found: list[tuple[str, str, str | None]]) -> list[tuple[str, str, str | None]]:
@@ -147,6 +163,21 @@ def test_the_payload_of_a_failure_meets_the_payload_type_of_its_error() -> None:
     assert end({"error": "gone"}) == []
     assert end({"error": "gone", "payload": {}}) == [("PGV021", "/spec/steps/first/fail", "p.yaml")]
     assert edge_only(end({"error": "other", "payload": 1})) == []
+
+
+def test_a_payload_of_an_error_type_without_a_payload_type_is_refused() -> None:
+    body: JsonObject = {
+        "input": {},
+        "output": REG,
+        "errors": ERRORS,
+        "start": "first",
+        "steps": {"first": {"kind": "end", "fail": {"error": "gone", "payload": {}}}},
+    }
+    found = check({"p.yaml": process(body)})
+    assert [d.message for d in found] == [
+        "The value is not assignable to the payload type of 'gone': at '' of the value and '' of"
+        " the type, the error type 'gone' has no payload type, so a failure of it has no payload."
+    ]
 
 
 def test_the_failure_of_an_on_error_reads_the_failure_of_its_step() -> None:
@@ -539,3 +570,196 @@ def test_the_type_of_a_value_follows_its_lists_and_templates() -> None:
     assert tag([]) == []
     assert tag([1]) == [("PGV021", "/spec/steps/first/with", "p.yaml")]
     assert [c for c, *_ in tag(["${ input.other }"])] == ["PGX202"]
+
+
+def test_the_message_names_the_target_of_each_edge() -> None:
+    assert said(test_the_with_of_a_step_meets_the_input_of_its_skill) == [
+        ("/spec/steps/first/with", "the input of 'ask@^1'"),
+        ("/spec/steps/first", "the input of 'ask@^1'"),
+    ]
+    assert said(test_the_output_of_an_end_meets_the_output_type_of_the_process) == [
+        ("/spec/steps/first/output", "the output type of the process"),
+        ("/spec/steps/first/output", "the output type of the process"),
+    ]
+    assert said(test_assignments_and_the_initial_state_meet_the_state_type) == [
+        ("/spec/steps/first/assign/count", "the state field 'count'"),
+        ("/spec/initialState", "the state type"),
+    ]
+    assert said(test_the_answer_of_a_timeout_meets_the_form_type) == [
+        ("/spec/steps/first/onTimeout/answer", "the form type of the step")
+    ]
+    payload = "the payload type of 'lost'"
+    assert said(test_the_payload_of_a_failure_meets_the_payload_type_of_its_error) == [
+        ("/spec/steps/first/fail", payload),
+        ("/spec/steps/first/fail", payload),
+        ("/spec/steps/first/fail", "the payload type of 'gone'"),
+    ]
+    assert said(test_the_failure_of_an_on_error_reads_the_failure_of_its_step) == [
+        ("/spec/steps/first/onError", payload)
+    ]
+    process_input = "the input type of 'intake' 1.0.0"
+    assert said(test_the_input_of_a_trigger_meets_the_input_of_its_process) == [
+        ("/spec/input", process_input),
+        ("/spec", process_input),
+        ("/spec", process_input),
+        ("/spec", process_input),
+    ]
+    assert said(test_the_source_of_a_condition_trigger_is_called_with_its_input) == [
+        ("/spec/source", "the input of the source"),
+        ("/spec/source/with", "the input of the source"),
+    ]
+    assert said(test_the_elements_and_the_result_of_a_composite_skill) == [
+        ("/spec/implementation/steps/0", "the input of 'ask@^1'"),
+        ("/spec/implementation/result", "the output type of the skill"),
+        ("/spec/implementation/steps/0/with", "the input of 'ask@^1'"),
+    ]
+    assert said(test_the_guardrails_of_an_agent_screen_its_values_and_give_verdicts) == [
+        ("/spec/policy/guardrails/2/uses", "the input of the guardrail 'bad@^1'"),
+        ("/spec/policy/guardrails/2/uses", "the verdict type"),
+        ("/spec/policy/guardrails/3/uses", "the input of the guardrail 'screen@^1'"),
+    ]
+    assert said(test_a_metric_takes_the_case_and_the_observation_and_gives_a_score) == [
+        ("/spec/metrics/plausible/uses", "a score"),
+        ("/spec/metrics/plausible/uses", "the metric's input"),
+        ("/spec/metrics/plausible/uses", "the metric's input"),
+    ]
+
+
+def test_the_with_of_agent_and_subprocess_steps() -> None:
+    reader: JsonObject = {
+        "apiVersion": API,
+        "kind": "Agent",
+        "metadata": {"name": "reader", "version": "1.0.0"},
+        "spec": {
+            "description": "Reads.",
+            "model": {"connection": "reader"},
+            "instructions": "Read.",
+            "input": record({"vialId": TEXT}),
+            "output": REG,
+            "policy": {"maxTurns": 1},
+        },
+    }
+    child = process(
+        {"input": record({"vialId": TEXT}), "output": REG, "start": "d", "steps": {"d": DONE}},
+        name="child",
+    )
+    for kind, uses in (("agent", "reader@^1"), ("subprocess", "child@^1")):
+        step: JsonObject = {"kind": kind, "uses": uses, "with": {"vialId": 1}, "next": "done"}
+        body: JsonObject = {
+            "input": {},
+            "output": REG,
+            "start": "first",
+            "steps": {"first": step, "done": DONE},
+        }
+        found = check({"p.yaml": process(body), "a.yaml": reader, "c.yaml": child})
+        assert where(found) == [("PGV021", "/spec/steps/first/with", "p.yaml")], kind
+
+
+def test_a_timeout_that_completes_without_an_answer_meets_nothing() -> None:
+    human: JsonObject = {
+        "kind": "human",
+        "title": "Confirm",
+        "form": record({"ok": {"type": "boolean"}}),
+        "assignees": ["user:avery"],
+        "timeout": "1h",
+        "onTimeout": {"action": "complete"},
+        "next": "done",
+    }
+    assert edge_only(run({"first": human, "done": DONE})) == []
+
+
+def test_a_failure_without_a_payload_meets_its_payload_type_as_an_empty_object() -> None:
+    errors: JsonObject = {
+        "lost": {
+            "description": "Lost.",
+            "payload": {"type": "object", "additionalProperties": False},
+        }
+    }
+    assert run({"first": {"kind": "end", "fail": {"error": "lost"}}}, errors=errors) == []
+
+
+def test_webhook_and_manual_triggers() -> None:
+    hook: JsonObject = {
+        "type": "webhook",
+        "signature": {"scheme": "none"},
+        "payload": record({"vialId": TEXT}),
+    }
+    assert triggered(hook) == []
+    assert triggered({**hook, "payload": REG}) == [("PGV021", "/spec", "t.yaml")]
+    assert triggered({"type": "manual"}) == []
+
+
+def test_a_metric_that_names_no_skill_is_not_checked() -> None:
+    assert where(check({"e.yaml": suite("missing@^1"), "a.yaml": agent([])})) == [
+        ("PGV015", "/spec/metrics/plausible/uses", "e.yaml")
+    ]
+
+
+def test_a_type_that_refers_to_a_file_gives_no_edge() -> None:
+    elsewhere = skill("ask", {"$ref": "vial.schema.json"}, REG)
+    step: JsonObject = {"kind": "skill", "uses": "ask@^1", "with": {"vialId": 1}, "next": "done"}
+    body: JsonObject = {
+        "input": {},
+        "output": REG,
+        "start": "first",
+        "steps": {"first": step, "done": DONE},
+    }
+    assert check({"p.yaml": process(body), "s.yaml": elsewhere}) == []
+
+
+def test_an_edge_without_a_type_does_not_end_the_check_of_the_others() -> None:
+    untyped: JsonObject = {
+        "kind": "skill",
+        "uses": "ask@^1",
+        "with": {"vialId": "${ nowhere }"},
+        "next": "second",
+    }
+    wrong: JsonObject = {"kind": "skill", "uses": "ask@^1", "with": {"vialId": 1}, "next": "done"}
+    found = run({"first": untyped, "second": wrong, "done": DONE})
+    assert found == [
+        ("PGX201", "/spec/steps/first/with/vialId", "p.yaml"),
+        ("PGV021", "/spec/steps/second/with", "p.yaml"),
+    ]
+
+
+def test_a_trigger_without_a_payload_passes_the_empty_object() -> None:
+    target = process(
+        {
+            "input": {"type": "object", "additionalProperties": False},
+            "output": {},
+            "start": "d",
+            "steps": {"d": DONE},
+        }
+    )
+    every: JsonObject = {"type": "schedule", "schedule": {"type": "interval", "interval": "1m"}}
+    assert where(check({"t.yaml": _trigger(every), "p.yaml": target})) == []
+    declaration: JsonObject = {
+        "description": "A mention.",
+        "config": record({}),
+        "context": record({}),
+    }
+    lab: JsonObject = {
+        "apiVersion": API,
+        "kind": "Package",
+        "metadata": {"name": "lab-chat", "version": "1.0.0"},
+        "spec": {"triggerTypes": {"lab-chat/mention": declaration}},
+    }
+    mention: JsonObject = {"type": "channel", "channel": "lab-chat/mention", "config": {}}
+    assert where(check({"t.yaml": _trigger(mention), "p.yaml": target, "lab.yaml": lab})) == []
+
+
+def test_the_type_of_a_member_value_by_its_kind() -> None:
+    def call(value: JsonValue, wanted: JsonObject) -> list[tuple[str, str, str | None]]:
+        target = skill("ask", record({"x": wanted}), REG)
+        step: JsonObject = {"kind": "skill", "uses": "ask@^1", "with": {"x": value}, "next": "done"}
+        body: JsonObject = {
+            "input": record({"vialId": TEXT}),
+            "output": REG,
+            "start": "first",
+            "steps": {"first": step, "done": DONE},
+        }
+        return where(check({"p.yaml": process(body), "s.yaml": target}))
+
+    assert call({"a": 1}, record({"a": {"type": "integer"}})) == []
+    assert call("V-${ input.vialId }", TEXT) == []
+    assert call(["a"], {"type": "array", "items": TEXT, "minItems": 1}) == []

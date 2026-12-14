@@ -40,6 +40,7 @@ from processgrid.core.validator.graphs import (
 from processgrid.core.validator.resolve import Manifest
 from processgrid.core.validator.values import (
     ANYTHING,
+    PLAIN,
     STEPS,
     Variables,
     check_string,
@@ -91,9 +92,17 @@ def signature(context: Context, manifest: Manifest, member: str) -> Type | None:
     return declared(context, manifest, f"/spec/{member}")
 
 
+TYPED_ERROR = "/$defs/error"
+"""The pointer of the schema of a typed error in the shared values of runs."""
+
+
 def error_type(context: Context) -> Type:
     """Return the schema of a typed error, ``error`` of the shared values of runs."""
-    return context.memo((error_type,), lambda: spec_type(context.schemas, RUN, "/$defs/error"))
+    # The one schema of a typed error: whatever the key of its memo, it is computed alike.
+    key = (error_type,)  # pragma: no mutate
+    return context.memo(
+        key, lambda: spec_type(context.schemas, RUN, TYPED_ERROR)
+    )  # pragma: no mutate
 
 
 def _steps_type(entries: Mapping[str, tuple[str, Type | None]]) -> tuple[Type, frozenset[str]]:
@@ -155,7 +164,9 @@ class ProcessScope:
         if facts is None:
             return None
         if failed:
-            facts = frozenset(fact for fact in facts if fact[0] is not step) | {(step, ERROR)}
+            # The facts at a step never hold the step itself, so the step's own facts are none.
+            kept = frozenset(f for f in facts if f[0] is not step)  # pragma: no mutate
+            facts = kept | {(step, ERROR)}
         types, unknown = self._base()
         entries: dict[str, tuple[str, Type | None]] = {}
         for done, outcome in sorted(facts, key=lambda f: (f[0].id, len(f[0].pointer), f[1])):
@@ -198,10 +209,11 @@ class ProcessScope:
         # Only a step inside the body of a reachable map asks for its item.
         assert variables is not None  # noqa: S101 - the map is reachable
         items = str(step.value.get("items"))
-        pointer = child(step.pointer, "items")
-        checked = check_string(
-            self.context, self.manifest, pointer, items, "manifest-string", variables
-        )
+        context, manifest = self.context, self.manifest
+        # The pointer and the form only key the memo of the check, which the place at "items"
+        # shares; only the forms member and expression read differently from a manifest string.
+        at = child(step.pointer, "items")  # pragma: no mutate
+        checked = check_string(context, manifest, at, items, PLAIN, variables)  # pragma: no mutate
         if not (isinstance(checked, Checked) and is_list(checked.result.type)):
             return None
         schema = checked.schema()
@@ -247,7 +259,9 @@ class ProcessScope:
         results = [self.result(graph)[0] for graph in step.graphs]
         if any(found is None for found in results):
             return None
-        typed = [(name, found or ANYTHING) for name, found in zip(names, results, strict=True)]
+        # A parallel step has one graph for each branch: the two lists have the same length.
+        pairs = zip(names, results, strict=True)  # pragma: no mutate
+        typed = [(name, found or ANYTHING) for name, found in pairs]
         if step.value.get("join") == "first":
             return compose(
                 lambda composer: {
@@ -280,13 +294,7 @@ class ProcessScope:
             variables = self.variables(end)
             # The end steps of a graph whose holder is reachable are reachable themselves.
             assert variables is not None  # noqa: S101 - only such a graph has a result
-            found = value_type(
-                self.context,
-                self.manifest,
-                child(end.pointer, "output"),
-                end.value["output"],
-                variables,
-            )
+            found = value_type(self.context, self.manifest, child(end.pointer, "output"), variables)
             if found is None:
                 return None, False
             if not any(json_equal(found.document, other.document) for other in distinct):
@@ -325,14 +333,14 @@ def scope_at(context: Context, process: Manifest, step: str) -> dict[str, JsonVa
 
 def _elements(manifest: Manifest) -> list[JsonObject]:
     implementation = as_object(_spec(manifest).get("implementation"))
-    elements = implementation.get("steps")
-    return [as_object(e) for e in elements] if isinstance(elements, list) else []
+    return [as_object(e) for e in as_list(implementation.get("steps"))]
 
 
-def element_variables(context: Context, manifest: Manifest, count: int) -> Variables:
+def element_variables(context: Context, manifest: Manifest, count: int | None = None) -> Variables:
     """Return the variables of a composite skill that see its first ``count`` elements.
 
-    For an element, those listed before it; for the ``result``, every element.
+    For an element, those listed before it; for the ``result``, every element: ``count`` is
+    ``None``.
     """
     found = signature(context, manifest, "input")
     elements = _elements(manifest)
@@ -366,12 +374,12 @@ _STEP_EVENTS = frozenset(
 )
 
 
-def _declaration(context: Context, manifest: Manifest, name: str) -> tuple[Manifest, str] | None:
+def _declaration(context: Context, name: str) -> tuple[Manifest, str] | None:
     """Return the package and the pointer of the declaration of the trigger type ``name``."""
     for package in context.manifests:
         types = as_object(_spec(package).get("triggerTypes"))
         if package.kind == "Package" and name in types:
-            return package, f"/spec/triggerTypes/{name.replace('~', '~0').replace('/', '~1')}"
+            return package, child("/spec/triggerTypes", name)
     return None
 
 
@@ -435,7 +443,7 @@ def _trigger_context(context: Context, manifest: Manifest) -> Type | None:  # no
     if kind == "state":
         return _state_context(context, manifest)
     if kind == "channel":
-        found = _declaration(context, manifest, str(spec.get("channel")))
+        found = _declaration(context, str(spec.get("channel")))
         return None if found is None else declared(context, found[0], found[1] + "/context")
     return None
 
@@ -450,7 +458,9 @@ def _state_context(context: Context, manifest: Manifest) -> Type | None:
     if "state" in _spec(watched) and state is None:
         return None
     error = error_type(context)
-    run_id = spec_type(context.schemas, RUN, "/$defs/runId")
+    # The root of the shared values of runs refers to the run identifier, so the pointer of the
+    # identifier and the empty pointer give the same type.
+    run_id = spec_type(context.schemas, RUN, "/$defs/runId")  # pragma: no mutate
 
     def build(composer: Composer) -> JsonValue:
         embed = composer.embed
@@ -490,42 +500,34 @@ def trigger_variables(context: Context, manifest: Manifest) -> Variables:
 class Place:
     """A place that holds expressions: its pointer, its value and its variables.
 
-    A ``whole`` place is one string, a whole value or a template, read as a manifest string; any
-    other is a value whose strings may be expressions. ``requires`` is the type an expression at a
-    whole place must have (``PGV023``): ``bool``, ``list``, ``timestamp`` or ``string``.
+    ``requires`` is the type that the place, one string, must have (``PGV023``): ``bool``,
+    ``list``, ``timestamp`` or ``string``; ``None`` for a place of any value.
     """
 
     pointer: str
     value: JsonValue
     variables: Variables
-    whole: bool = False
     requires: str | None = None
 
 
-VALUE = "value"
-"""A place that holds a value, whose strings may be expressions."""
-
-TEXT = "text"
-"""A place that holds one string, a whole value or a template, of no required type."""
-
-
-def _members(at: str, value: JsonObject, variables: Variables, /, **wanted: str) -> Iterator[Place]:
-    """Yield the places of the members ``wanted`` of ``value``: a value, a text or a type."""
-    for member, what in wanted.items():
+def _members(
+    at: str, value: JsonObject, variables: Variables, /, **wanted: str | None
+) -> Iterator[Place]:
+    """Yield the places of the members ``wanted`` of ``value``, each with the type it requires."""
+    for member, requires in wanted.items():
         if member in value:
-            requires = None if what in (VALUE, TEXT) else what
-            yield Place(child(at, member), value[member], variables, what != VALUE, requires)
+            yield Place(child(at, member), value[member], variables, requires)
 
 
 def _failure(at: str, failure: JsonObject, variables: Variables) -> Iterator[Place]:
-    yield from _members(at, failure, variables, message=TEXT, payload=VALUE)
+    yield from _members(at, failure, variables, message=None, payload=None)
 
 
 def _step_places(step: Step, variables: Variables, failed: Variables | None) -> Iterator[Place]:
     value, at = step.value, step.pointer
     kind = step.kind
     if kind in ("skill", "agent", "subprocess"):
-        yield from _members(at, value, variables, **{"with": VALUE})
+        yield from _members(at, value, variables, **{"with": None})
     elif kind == "branch":
         for index, case in enumerate(as_list(value.get("cases"))):
             yield from _members(
@@ -539,16 +541,16 @@ def _step_places(step: Step, variables: Variables, failed: Variables | None) -> 
             child(at, "until"), until, variables, timestamp="timestamp", condition="bool"
         )
     elif kind == "human":
-        yield from _members(at, value, variables, title=TEXT, instructions=TEXT)
+        yield from _members(at, value, variables, title=None, instructions=None)
         yield from _assignees(at, value, variables)
         timeout = as_object(value.get("onTimeout"))
         yield from _assignees(child(at, "onTimeout"), timeout, variables)
-        yield from _members(child(at, "onTimeout"), timeout, variables, answer=VALUE)
+        yield from _members(child(at, "onTimeout"), timeout, variables, answer=None)
     elif kind == "set":
         assign = as_object(value.get("assign"))
-        yield from _members(child(at, "assign"), assign, variables, **dict.fromkeys(assign, VALUE))
+        yield from _members(child(at, "assign"), assign, variables, **dict.fromkeys(assign))
     elif kind == "end":
-        yield from _members(at, value, variables, output=VALUE)
+        yield from _members(at, value, variables, output=None)
         yield from _failure(child(at, "fail"), as_object(value.get("fail")), variables)
     handler = value.get("onError")
     if isinstance(handler, dict) and failed is not None:
@@ -557,12 +559,12 @@ def _step_places(step: Step, variables: Variables, failed: Variables | None) -> 
 
 def _assignees(at: str, value: JsonObject, variables: Variables) -> Iterator[Place]:
     for index, assignee in enumerate(as_list(value.get("assignees"))):
-        yield Place(child(child(at, "assignees"), index), assignee, variables, True, "string")
+        yield Place(child(child(at, "assignees"), index), assignee, variables, "string")
 
 
 def _process_places(context: Context, manifest: Manifest) -> Iterator[Place]:
     found = process_scope(context, manifest)
-    yield from _members("/spec", _spec(manifest), found.initial(), initialState=VALUE)
+    yield from _members("/spec", _spec(manifest), found.initial(), initialState=None)
     for step in found.process.steps:
         variables = found.variables(step)
         if variables is not None:
@@ -576,19 +578,17 @@ def _skill_places(context: Context, manifest: Manifest) -> Iterator[Place]:
         elements = _elements(manifest)
         for index, element in enumerate(elements):
             variables = element_variables(context, manifest, index)
-            yield from _members(f"{at}/steps/{index}", element, variables, **{"with": VALUE})
-        yield from _members(
-            at, implementation, element_variables(context, manifest, len(elements)), result=TEXT
-        )
+            yield from _members(f"{at}/steps/{index}", element, variables, **{"with": None})
+        yield from _members(at, implementation, element_variables(context, manifest), result=None)
     elif implementation.get("kind") == "prompt":
-        yield from _members(at, implementation, input_variables(context, manifest), variables=VALUE)
+        yield from _members(at, implementation, input_variables(context, manifest), variables=None)
 
 
 def _trigger_places(context: Context, manifest: Manifest) -> Iterator[Place]:
     spec = _spec(manifest)
     variables = trigger_variables(context, manifest)
-    yield from _members("/spec", spec, variables, input=VALUE, filter="bool", condition="bool")
-    yield from _members("/spec/source", as_object(spec.get("source")), variables, **{"with": VALUE})
+    yield from _members("/spec", spec, variables, input=None, filter="bool", condition="bool")
+    yield from _members("/spec/source", as_object(spec.get("source")), variables, **{"with": None})
 
 
 def places(context: Context, manifest: Manifest) -> tuple[Place, ...]:

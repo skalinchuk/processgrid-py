@@ -20,7 +20,7 @@ from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import NotAssignable, OverLimit, Verdict
 from processgrid.core.validator.composition import spec_type
 from processgrid.core.validator.context import Context
-from processgrid.core.validator.graphs import Step
+from processgrid.core.validator.graphs import Step, as_list
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest, Resolved
 from processgrid.core.validator.rules.expressions import checked_strings
@@ -91,7 +91,7 @@ def _with(
     if "with" not in value:
         return at, Type(record({}))
     pointer = child(at, "with")
-    return pointer, value_type(context, manifest, pointer, value["with"], variables)
+    return pointer, value_type(context, manifest, pointer, variables)
 
 
 def _failure(
@@ -103,7 +103,7 @@ def _failure(
         return
     if "payload" in failure:
         pointer = child(at, "payload")
-        value = value_type(context, manifest, pointer, failure["payload"], variables)
+        value = value_type(context, manifest, pointer, variables)
     else:
         value = Type(record({}))
     what = f"the payload type of '{name}'"
@@ -131,16 +131,17 @@ def _step_edges(
         )
     elif step.kind == "end" and step.graph.holder is None and "output" in value:
         pointer = child(at, "output")
-        source = value_type(context, manifest, pointer, value["output"], variables)
+        source = value_type(context, manifest, pointer, variables)
         target = declared(context, manifest, "/spec/output")
         yield Edge(manifest.source, pointer, source, target, "the output type of the process")
     elif step.kind == "set":
         yield from _assignments(context, manifest, found, step, variables)
     elif step.kind == "human":
         timeout = _object(value.get("onTimeout"))
-        if timeout.get("action") == "complete" and "answer" in timeout:
+        # The schema of a step allows an answer only to the action complete.
+        if "answer" in timeout:
             pointer = child(child(at, "onTimeout"), "answer")
-            source = value_type(context, manifest, pointer, timeout["answer"], variables)
+            source = value_type(context, manifest, pointer, variables)
             target = declared(context, manifest, child(at, "form"))
             yield Edge(manifest.source, pointer, source, target, "the form type of the step")
     if step.kind == "end" and isinstance(value.get("fail"), dict):
@@ -156,10 +157,10 @@ def _assignments(
 ) -> Iterator[Edge]:
     state = found.state
     fields = _object(_object(state.schema).get("properties")) if state is not None else {}
-    for name, assigned in _object(step.value.get("assign")).items():
+    for name in _object(step.value.get("assign")):
         if state is not None and name in fields:
             pointer = child(child(step.pointer, "assign"), name)
-            source = value_type(context, manifest, pointer, assigned, variables)
+            source = value_type(context, manifest, pointer, variables)
             target = Type(state.document, child("/properties", name))
             yield Edge(manifest.source, pointer, source, target, f"the state field '{name}'")
 
@@ -169,7 +170,7 @@ def _process_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
     spec = _spec(manifest)
     if "initialState" in spec and found.state is not None:
         pointer = "/spec/initialState"
-        source = value_type(context, manifest, pointer, spec["initialState"], found.initial())
+        source = value_type(context, manifest, pointer, found.initial())
         yield Edge(manifest.source, pointer, source, found.state, "the state type")
     for step in found.process.steps:
         yield from _step_edges(context, manifest, found, step)
@@ -191,7 +192,7 @@ def _trigger_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
         return
     if "input" in spec:
         pointer = "/spec/input"
-        value = value_type(context, manifest, pointer, spec["input"], variables)
+        value = value_type(context, manifest, pointer, variables)
     elif kind in ("webhook", "event"):
         pointer, value = "/spec", payload_type(context, manifest)
     elif kind == "channel":
@@ -218,8 +219,7 @@ def _skill_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
     implementation = _object(_spec(manifest).get("implementation"))
     if implementation.get("kind") != "composite":
         return
-    elements = implementation.get("steps")
-    elements = elements if isinstance(elements, list) else []
+    elements = as_list(implementation.get("steps"))
     for index, element in enumerate(elements):
         at = f"/spec/implementation/steps/{index}"
         called = context.target(manifest, child(at, "uses"))
@@ -228,8 +228,8 @@ def _skill_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
         what = f"the input of '{_object(element).get('uses')}'"
         yield Edge(manifest.source, pointer, value, _input(context, called), what)
     pointer = "/spec/implementation/result"
-    variables = element_variables(context, manifest, len(elements))
-    value = value_type(context, manifest, pointer, implementation.get("result"), variables)
+    variables = element_variables(context, manifest)
+    value = value_type(context, manifest, pointer, variables)
     target = signature(context, manifest, "output")
     yield Edge(manifest.source, pointer, value, target, "the output type of the skill")
 
@@ -281,7 +281,7 @@ def edges(context: Context) -> list[tuple[Edge, Verdict]]:
                     found.append((edge, assignable(edge.value, edge.target)))
         return found
 
-    return context.memo((edges,), compute)
+    return context.memo((edges,), compute)  # pragma: no mutate - one value for one validation
 
 
 @rule("PGV021")

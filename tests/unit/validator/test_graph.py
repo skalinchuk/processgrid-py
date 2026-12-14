@@ -595,6 +595,9 @@ def test_the_activation_of_a_first_visit_is_bounded() -> None:
     # 1045.
     assert over(7, "parallel") == []
     assert over(8, "parallel") == [9]
+    deep = process({"input": {}, "output": {}, **nested(8, "parallel")})
+    lengths = [d.message.split(" has ")[1] for d in check({"p.yaml": deep}) if d.code == "PGV118"]
+    assert lengths == ["1045 characters, more than its bound of 1024."]
     message = [
         d.message
         for d in check({"p.yaml": process({"input": {}, "output": {}, **nested(15, "map")})})
@@ -604,3 +607,26 @@ def test_the_activation_of_a_first_visit_is_bounded() -> None:
         "The activation of the first visit of 'fin' has 1040 characters,"
         " more than its bound of 1024."
     ]
+
+
+def test_an_on_error_that_names_no_step_is_reported() -> None:
+    diagnostics = run({"first": {**WAIT, "next": "done", "onError": "nope"}, "done": DONE})
+    assert found(diagnostics) == [("PGV030", "/spec/steps/first/onError")]
+
+
+def test_every_call_that_closes_a_cycle_is_reported_once() -> None:
+    diagnostics = check(
+        {"a.yaml": agent("reader", "helper"), "b.yaml": agent("helper", "reader", "helper")}
+    )
+    assert [(d.source, d.pointer) for d in diagnostics if d.code == "PGV036"] == [
+        ("b.yaml", "/spec/skills/0"),
+        ("b.yaml", "/spec/skills/1"),
+    ]
+
+
+def test_a_recursion_after_other_steps_is_reported() -> None:
+    call: JsonObject = {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": "done"}
+    steps: JsonObject = {"pause": {**WAIT, "next": "call"}, "call": call, "done": DONE}
+    spec: JsonObject = {"input": {}, "output": {}, "start": "pause", "steps": steps}
+    found_here = check({"p.yaml": process(spec, name="intake")})
+    assert found(found_here) == [("PGV035", "/spec/steps/call/uses")]

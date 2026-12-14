@@ -53,7 +53,7 @@ def identifier_repeated(context: Context) -> Iterator[Finding]:
 
 
 def _routes(graph: Graph) -> Iterator[Route]:
-    yield Route(child(graph.pointer, "start"), graph.start, failure=False)
+    yield Route(child(graph.pointer, "start"), graph.start)
     for step in graph.steps.values():
         yield from step.routes()
 
@@ -120,21 +120,30 @@ def step_unreachable(context: Context) -> Iterator[Finding]:
                     )
 
 
-def _may_end(graph: Graph) -> set[Step]:
+def reach[T](starts: list[T], follow: Callable[[T], list[T]], bound: int) -> list[T]:
+    """Return ``starts`` and every node reached from them along ``follow``, in ``bound`` steps.
+
+    With ``bound`` the number of nodes, every node reachable at all is reached.
+    """
+    found = list(starts)
+    for _ in range(bound):
+        found += [target for node in found for target in follow(node) if target not in found]
+    return found
+
+
+def _may_end(graph: Graph) -> list[Step]:
     """Return the steps of ``graph`` from which an end step may be reached (see the module)."""
-    ending = {
+    steps = list(graph.steps.values())
+    ending = [
         step
-        for step in graph.steps.values()
+        for step in steps
         if step.kind == "end" or any(r.target not in graph.steps for r in step.routes())
-    }
-    changed = True
-    while changed:
-        changed = False
-        for step in graph.steps.values():
-            if step not in ending and any(target in ending for target, _ in graph.edges(step)):
-                ending.add(step)
-                changed = True
-    return ending
+    ]
+
+    def before(step: Step) -> list[Step]:
+        return [other for other in steps if any(t is step for t, _ in graph.edges(other))]
+
+    return reach(ending, before, len(steps))
 
 
 @rule("PGV033")
@@ -167,16 +176,7 @@ def components[T](nodes: list[T], edges: Callable[[T], list[T]]) -> list[list[T]
     def targets(at: int) -> list[int]:
         return [position[id(target)] for target in edges(nodes[at]) if id(target) in position]
 
-    reaches: list[set[int]] = []
-    for at in range(len(nodes)):
-        seen: set[int] = set()
-        pending = targets(at)
-        while pending:
-            target = pending.pop()
-            if target not in seen:
-                seen.add(target)
-                pending += targets(target)
-        reaches.append(seen)
+    reaches = [set(reach(targets(at), targets, len(nodes))) for at in range(len(nodes))]
     found: list[list[T]] = []
     placed: set[int] = set()
     for at in range(len(nodes)):
@@ -273,18 +273,14 @@ def _subprocess_calls(context: Context, manifest: Manifest) -> list[Call]:
 
 def _ends_without(graph: Graph, blocked: set[Step]) -> bool:
     """Return whether an end step of ``graph`` is reachable from its start, avoiding ``blocked``."""
-    seen: set[str] = set()
-    pending = [graph.start]
-    while pending:
-        identifier = pending.pop()
-        step = graph.steps.get(identifier)
-        if step is None or step in blocked or identifier in seen:
-            continue
-        if step.kind == "end":
-            return True
-        seen.add(identifier)
-        pending += [target.id for target, _ in graph.edges(step)]
-    return False
+    start = graph.steps.get(graph.start)
+    open_steps = [step for step in graph.steps.values() if step not in blocked]
+
+    def after(step: Step) -> list[Step]:
+        return [target for target, _ in graph.edges(step) if target in open_steps]
+
+    found = reach([start] if start in open_steps else [], after, len(open_steps))
+    return any(step.kind == "end" for step in found)
 
 
 def _can_end(context: Context, manifest: Manifest, cycle: list[Manifest]) -> bool:
