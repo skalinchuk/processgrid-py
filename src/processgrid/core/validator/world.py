@@ -200,10 +200,10 @@ def followed(contents: Mapping[str, File], relative: str) -> bytes | None:
     directory, to nothing or round a cycle of links. A link through a directory that is itself a
     link is not followed: such a path leads to no file of ``contents``.
     """
-    seen: set[str] = set()
     name = relative
-    while name not in seen:
-        seen.add(name)
+    # Each step but the last passes a link of ``contents`` and the last reads a file of it: a path
+    # that takes more steps than there are entries passes a link twice, round a cycle.
+    for _ in range(len(contents)):
         content = contents.get(name)
         if not isinstance(content, Link):
             return content

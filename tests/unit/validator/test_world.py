@@ -326,6 +326,7 @@ def test_a_descriptor_that_is_a_link_is_read_from_the_file_it_leads_to() -> None
         {"processgrid.yaml": Link("../real.yaml")},
         {"processgrid.yaml": Link("conf/../../lab/real.yaml"), "real.yaml": b"r"},
         {"processgrid.yaml": Link("/abs/real.yaml")},
+        {"processgrid.yaml": Link("/real.yaml"), "real.yaml": b"r"},
         {"processgrid.yaml": Link("gone.yaml")},
         {"processgrid.yaml": Link("conf"), "conf/d.yaml": b"d"},
         {"processgrid.yaml": Link("a"), "a": Link("b"), "b": Link("processgrid.yaml")},
@@ -354,6 +355,12 @@ def test_followed_reads_a_regular_file_through_links_inside_the_package() -> Non
     assert followed(contents, "a") is None
     assert followed({"a/l": Link("../x"), "x": b"x"}, "a/l") == b"x"
     assert followed({"a/l": Link("../../x"), "x": b"x"}, "a/l") is None
+    assert followed({"a/l": Link("/x"), "x": b"x"}, "a/l") is None
+    # The longest chain: every entry a link but the file it ends in.
+    chain: dict[str, bytes | Link] = {"a": Link("b"), "b": Link("c"), "c": b"c"}
+    assert followed(chain, "a") == b"c"
+    assert followed({"a": Link("a")}, "a") is None
+    assert followed({}, "a") is None
 
 
 def test_a_descriptor_listed_among_the_manifests_is_one_document() -> None:
