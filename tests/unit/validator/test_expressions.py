@@ -195,7 +195,7 @@ def test_a_prompt_variable_and_a_trigger_read_their_own_scopes() -> None:
 
 
 def test_a_step_or_an_element_named_after_a_keyword_is_reported() -> None:
-    found = run({"first": {**ASKED, "next": "null"}, "null": DONE, "done": DONE})
+    found = run({"first": {**ASKED, "next": "null"}, "null": DONE})
     assert [(d.code, d.pointer) for d in found if d.code == "PGV027"] == [
         ("PGV027", "/spec/steps/null")
     ]
