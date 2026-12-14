@@ -178,6 +178,14 @@ IMPLEMENTED = sorted(
         *range(1, 21),
         *range(37, 42),
         *range(43, 58),
+        *range(87, 91),
+        92,
+        93,
+        94,
+        *range(96, 107),
+        119,
+        120,
+        122,
     ]
 )
 """The codes the engine checks."""
@@ -193,7 +201,7 @@ def test_the_rules_of_the_engine_are_found_in_order() -> None:
         "processgrid.core.validator.rules.reading.reference_unresolved",
     ]
     files = {r.code for r in found if r.needs == frozenset({"files"})}
-    assert files == {"PGV006", "PGV018", "PGV019", "PGV020"}
+    assert files == {"PGV006", "PGV018", "PGV019", "PGV020", "PGV088", "PGV089"}
 
 
 def test_the_catalogue_lists_every_code_of_the_pinned_specification() -> None:
@@ -201,10 +209,10 @@ def test_the_catalogue_lists_every_code_of_the_pinned_specification() -> None:
     assert len(catalogue.codes) == 122
     assert all(entry.code.startswith("PGV") for entry in catalogue.codes)
     assert catalogue.implemented() == tuple(IMPLEMENTED)
-    assert len(catalogue.pending()) == 82
+    assert len(catalogue.pending()) == 61
     assert "PGV021" in catalogue.pending()
     assert set(catalogue.implemented()).isdisjoint(catalogue.pending())
-    assert catalogue.describe() == "static rules: 122 codes, 40 implemented, 82 pending"
+    assert catalogue.describe() == "static rules: 122 codes, 61 implemented, 61 pending"
     entry = catalogue.codes[0]
     assert (entry.code, entry.severity) == ("PGV001", "error")
     assert entry.title == "File is not one YAML document"
