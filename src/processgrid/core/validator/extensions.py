@@ -101,7 +101,7 @@ def _descriptors(context: Context, manifest: Manifest) -> list[Manifest] | None:
         return None
     found = [own.descriptor]
     for name, _ in own.dependencies:
-        dependency = context.resolver.selected.get(name)
+        dependency = context.resolver.dependency(own, name)
         if dependency is None or dependency.descriptor is None:
             return None
         if dependency is not own:

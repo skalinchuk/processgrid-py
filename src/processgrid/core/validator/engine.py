@@ -81,13 +81,14 @@ def accept(world: World, schemas: SchemaSet) -> tuple[Context, list[Diagnostic]]
         kind = _text(item.value, "kind")
         name = _text(item.value, "metadata", "name")
         problems = validate_manifest(item.value, schemas=schemas, source=item.name)
+        text = _text(item.value, "metadata", "version")
+        written = Version.parse(text) if text is not None else None
         # A manifest its schema accepts is an object with a kind and a name.
         if problems or not isinstance(item.value, dict):
             found += problems
-            rejected.append(Rejected(item.name, kind, name, root))
+            rejected.append(Rejected(item.name, kind, name, root, written))
             continue
-        text = _text(item.value, "metadata", "version")
-        version = Version.parse(text) if kind in VERSIONED_KINDS and text is not None else None
+        version = written if kind in VERSIONED_KINDS else None
         manifests.append(Manifest(item.name, item.value, str(kind), str(name), version, root))
     context = Context(world, schemas, Accepted(manifests, rejected, unreadable, roots))
     return context, found

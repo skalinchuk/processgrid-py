@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from decimal import Decimal
 
+import pytest
 from tests.unit.validator.manifests import environment, package, process, skill
 
 from processgrid import _spec
@@ -216,6 +217,17 @@ def test_two_manifests_of_one_identity_are_both_reported() -> None:
     assert check({"a.yaml": environment(), "b.yaml": skill(name="bench")}) == []
 
 
+def test_versions_that_differ_only_in_build_metadata_are_one_identity() -> None:
+    found = check({"a.yaml": skill(version="1.0.0+a"), "b.yaml": skill(version="1.0.0+b")})
+    assert where(found) == [("PGV012", "a.yaml", "/metadata"), ("PGV012", "b.yaml", "/metadata")]
+    assert [d.message for d in found] == [
+        "Another Skill named 'measure-ph' of version 1.0.0+b is in b.yaml.",
+        "Another Skill named 'measure-ph' of version 1.0.0+a is in a.yaml.",
+    ]
+    # A pre-release is another version.
+    assert check({"a.yaml": skill(version="1.0.0-a"), "b.yaml": skill(version="1.0.0")}) == []
+
+
 def test_identity_is_checked_within_one_package() -> None:
     manifests: dict[str, JsonValue] = {
         "lab/processgrid.yaml": package("lab"),
@@ -319,6 +331,27 @@ def test_a_reference_to_a_manifest_of_another_kind_only() -> None:
 def test_a_reference_to_a_rejected_manifest_is_not_reported() -> None:
     rejected = {**skill(), "spec": {}}
     assert [d.code[:3] for d in check({"p.yaml": process(), "s.yaml": rejected})] == ["PGS"]
+
+
+@pytest.mark.parametrize(
+    ("version", "codes"),
+    [
+        ("1.1.0", ["PGS"]),
+        ("1.0.1-rc.1", ["PGS", "PGV021"]),
+        ("2.0.0", ["PGS", "PGV021"]),
+        ("1.0.0", ["PGS", "PGV021"]),
+        ("0.9.0", ["PGS", "PGV021"]),
+        ("not-a-version", ["PGS", "PGS", "PGV021"]),
+    ],
+)
+def test_a_reference_that_may_name_a_rejected_higher_version_is_not_checked(
+    version: str, codes: list[str]
+) -> None:
+    # The accepted 1.0.0 needs a vial the step does not give; the rejected version would be named
+    # instead of it only when the range admits it and it is the higher.
+    rejected = {**skill(version=version), "spec": {}}
+    found = check({"p.yaml": process(), "old.yaml": skill(), "new.yaml": rejected})
+    assert [d.code[:3] if d.code.startswith("PGS") else d.code for d in found] == codes
 
 
 def prompt(template: JsonValue) -> dict[str, JsonValue]:

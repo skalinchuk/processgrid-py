@@ -8,8 +8,10 @@ and so do the manifests of a world with descriptors that lie under no root.
 
 **Visibility.** A manifest of a package sees every manifest of its own package and the exported
 manifests of the packages its package depends on directly ("Exports and resolution of
-references"). The dependency graph holds one version of each package: the highest version among
-the packages of the world that satisfies every range on that name in the descriptors of the world.
+references"). The dependency graph of a package holds one version of each package of it: the
+highest version among the packages of the world that satisfies every range on that name in the
+descriptors of the versions selected for the graph (``Graph``). A dependency that no version
+satisfies is not seen; when a descriptor that was not accepted may describe it, it is not known.
 
 **Resolution** of a reference ``name@range`` or a name, from a manifest, among the manifests it
 sees (``Resolver.resolve``) gives a value:
@@ -20,7 +22,9 @@ sees (``Resolver.resolve``) gives a value:
 - ``Unavailable`` (``PGV015``), ``OtherKind`` (``PGV016``), ``Ambiguous`` (``PGV017``): why it does
   not resolve, as the rule that reports it needs.
 - ``Suppressed``: it does not resolve, and is not reported, because a manifest it may name was
-  rejected earlier (its schema, or the descriptor of the package that decides what it sees).
+  rejected earlier (its schema, or the descriptor of the package that decides what it sees, or of
+  a dependency it may lie in), or a rejected manifest it may name writes a version that satisfies
+  its range and is higher than the one it would resolve to.
 
 **Files.** ``resolve_file`` resolves the path of a file reference, or of a reference to a schema
 file, from the directory of its manifest, inside the package and through its symbolic links:
@@ -32,7 +36,7 @@ from dataclasses import dataclass, field
 
 from processgrid.core._json import JsonObject
 from processgrid.core.validator.positions import Reference
-from processgrid.core.validator.versions import Version, parse_range
+from processgrid.core.validator.versions import Range, Version, parse_range
 from processgrid.core.validator.world import File, Link, is_descriptor_name, root_of
 
 EXPORTED_KINDS = {
@@ -73,12 +77,16 @@ class Manifest:
 
 @dataclass(frozen=True, slots=True)
 class Rejected:
-    """A manifest that was read but that its schema rejects, with its kind and name if known."""
+    """A manifest that was read but that its schema rejects, with its kind and name if known.
+
+    ``version`` is the version its metadata writes, when that is a version.
+    """
 
     source: str
     kind: str | None
     name: str | None
     root: str | None
+    version: Version | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -177,46 +185,172 @@ class _Seen:
     origin: str | None
 
 
+def _precedence(version: Version | None) -> tuple[object, ...]:
+    """Return the key that orders ``version``; no version is below every version."""
+    return version.key() if version is not None else ()
+
+
 def _highest(manifests: Iterable[Manifest]) -> list[Manifest]:
-    return sorted(manifests, key=lambda m: (m.version.key() if m.version else (), m.source))
+    return sorted(manifests, key=lambda m: (_precedence(m.version), m.source))
+
+
+def _ranges(packages: Iterable[Package], own: str) -> dict[str, tuple[str, ...]]:
+    """Return the ranges the descriptors of ``packages`` write on each package but ``own``."""
+    ranges: dict[str, list[str]] = {}
+    for package in packages:
+        for name, text in package.dependencies:
+            if name != own:
+                ranges.setdefault(name, []).append(text)
+    return {name: tuple(sorted(set(texts))) for name, texts in sorted(ranges.items())}
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Graph:
+    """The dependency graph of a package, with one version selected for each package of it.
+
+    ``selected`` holds the version of each package of the graph by its name, the root's included.
+    ``unresolved`` holds, for each package that no version satisfies, the ranges on it written in
+    the descriptors of the selected versions; ``unknown`` the packages that no accepted version
+    satisfies but that a descriptor that was not accepted may describe: whether they resolve is
+    not known.
+    """
+
+    root: Package
+    selected: Mapping[str, Package]
+    unresolved: Mapping[str, tuple[str, ...]]
+    unknown: frozenset[str]
 
 
 @dataclass(eq=False)
 class Resolver:
-    """The packages of a world and the resolution of references among its accepted manifests."""
+    """The packages of a world and the resolution of references among its accepted manifests.
+
+    Every package with an accepted descriptor has its own dependency graph (``graphs``, by root).
+    A package that no package of another name depends on is a **top**, and its graph is the one
+    the world is checked in. The manifests of a package see through the graph they are checked in
+    (``home``): their own package's when it is a top, otherwise that of the first top, by root,
+    that selects it. A package that no top selects, such as a version of a dependency that is not
+    the one selected, is checked in its own graph, but that graph is not reported on: where it
+    cannot be resolved, what its manifests see is not known.
+    """
 
     manifests: Sequence[Manifest]
     rejected: Sequence[Rejected]
     roots: frozenset[str]
     packages: dict[str, Package] = field(init=False)
-    selected: dict[str, Package] = field(init=False)
+    graphs: dict[str, Graph] = field(init=False)
+    tops: frozenset[str] = field(init=False)
+    home: dict[str, Graph] = field(init=False)
+    _versions: dict[str, tuple[Manifest, Version]] = field(init=False)
+    _unaccepted: set[str | None] = field(init=False)
 
     def __post_init__(self) -> None:
-        """Build the packages from their roots and select one version of each dependency."""
+        """Build the packages from their roots and select the versions of each graph."""
         descriptors = {
             m.root: m
             for m in self.manifests
             if m.kind == "Package" and is_descriptor_name(m.source) and m.root == root_of(m.source)
         }
         self.packages = {root: _package(root, descriptors.get(root)) for root in self.roots}
-        ranges: dict[str, list[str]] = {}
-        for package in self.packages.values():
-            for name, text in package.dependencies:
-                ranges.setdefault(name, []).append(text)
-        self.selected = {}
-        for name, texts in ranges.items():
-            parsed = [parse_range(text) for text in texts]
-            candidates = [
-                p
-                for p in self.packages.values()
-                if p.descriptor is not None
-                and p.descriptor.name == name
-                and p.descriptor.version is not None
-                and all(r is not None and r.admits(p.descriptor.version) for r in parsed)
-            ]
-            if candidates:
-                best = _highest(p.descriptor for p in candidates if p.descriptor is not None)[-1]
-                self.selected[name] = self.packages[str(best.root)]
+        self._versions = {
+            root: (package.descriptor, package.descriptor.version)
+            for root, package in sorted(self.packages.items())
+            if package.descriptor is not None and package.descriptor.version is not None
+        }
+        described = {root: descriptor for root, (descriptor, _) in self._versions.items()}
+        # The name a descriptor that was not accepted may give its package; ``None``: any name.
+        self._unaccepted = {
+            next(
+                (
+                    other.name
+                    for other in self.rejected
+                    if is_descriptor_name(other.source) and root_of(other.source) == root
+                ),
+                None,
+            )
+            for root, package in self.packages.items()
+            if not package.complete
+        }
+        self.graphs = {root: self._select(self.packages[root]) for root in described}
+        depended = {
+            name
+            for root, descriptor in described.items()
+            for name, _ in self.packages[root].dependencies
+            if name != descriptor.name
+        }
+        self.tops = frozenset(
+            root for root, descriptor in described.items() if descriptor.name not in depended
+        )
+        self.home = {}
+        for root, descriptor in described.items():
+            package = self.packages[root]
+            self.home[root] = next(
+                (
+                    self.graphs[top]
+                    for top in sorted(self.tops)
+                    if self.graphs[top].selected.get(descriptor.name) is package
+                ),
+                self.graphs[root],
+            )
+
+    def _best(self, name: str, texts: Sequence[str]) -> Package | None:
+        """Return the highest version of the package ``name`` that every range admits."""
+        parsed = [parse_range(text) for text in texts]
+        candidates = [
+            descriptor
+            for descriptor, version in self._versions.values()
+            if descriptor.name == name and all(r is not None and r.admits(version) for r in parsed)
+        ]
+        if not candidates:
+            return None
+        return self.packages[str(_highest(candidates)[-1].root)]
+
+    def _select(self, root: Package) -> Graph:
+        """Select one version of each package of the graph of ``root``.
+
+        The selection is the highest version of each package that satisfies the ranges on it in
+        the descriptors of the versions selected for the others. It is found by selecting again
+        from the ranges of the last selection until nothing changes: as many rounds as there are
+        packages reach that point on a graph without a cycle, and bound it on one with a cycle.
+        """
+        own = self._versions[root.root][0].name
+        selected: dict[str, Package] = {own: root}
+        for _ in range(len(self.packages)):
+            chosen = {own: root}
+            for name, texts in _ranges(selected.values(), own).items():
+                best = self._best(name, texts)
+                if best is not None:
+                    chosen[name] = best
+            if chosen == selected:
+                break
+            selected = chosen
+        # The root is always selected, so whether its own name is left out changes nothing here.
+        ranges = _ranges(selected.values(), own)  # pragma: no mutate
+        missing = {name: texts for name, texts in ranges.items() if name not in selected}
+        unknown = frozenset(
+            name for name in missing if None in self._unaccepted or name in self._unaccepted
+        )
+        unresolved = {name: texts for name, texts in missing.items() if name not in unknown}
+        return Graph(root, selected, unresolved, unknown)
+
+    def dependency(self, package: Package, name: str) -> Package | None:
+        """Return the version of ``name`` that the graph ``package`` is checked in selects."""
+        graph = self.home.get(package.root)
+        return None if graph is None else graph.selected.get(name)
+
+    def _hidden(self, own: Package) -> bool:
+        """Whether a dependency of ``own`` may hold what its manifests refer to, unseen.
+
+        That is so when the dependency is not selected and either a descriptor that was not
+        accepted may describe it, or the graph is not a top's, so that nothing reports it.
+        """
+        graph = self.home.get(own.root)
+        if graph is None:
+            return False
+        hidden = set(graph.unknown)
+        if graph.root.root not in self.tops:
+            hidden.update(graph.unresolved)
+        return any(name in hidden for name, _ in own.dependencies)
 
     def package_of(self, manifest: Manifest | Rejected) -> Package | None:
         """Return the package of ``manifest``; ``None`` when it belongs to none."""
@@ -231,7 +365,7 @@ class Resolver:
             return [(None, None)]
         seen: list[tuple[str | None, frozenset[tuple[str, str]] | None]] = [(own.root, None)]
         for name, _ in own.dependencies:
-            dependency = self.selected.get(name)
+            dependency = self.dependency(own, name)
             if dependency is not None and dependency is not own:
                 seen.append((dependency.root, dependency.exports))
         return seen
@@ -247,14 +381,37 @@ class Resolver:
             ]
         return found
 
-    def _rejected_target(self, manifest: Manifest, reference: Reference) -> bool:
-        """Whether a rejected manifest that ``manifest`` sees may be what ``reference`` names."""
-        roots = {root for root, _ in self._sources(manifest)}
-        return any(
-            other.root in roots
-            and other.name in (None, reference.name)
-            and (other.kind is None or other.kind in reference.kinds)
+    def _rejected_targets(self, manifest: Manifest, reference: Reference) -> list[Rejected]:
+        """Return the rejected manifests ``manifest`` sees that may be what ``reference`` names.
+
+        A manifest of a dependency is seen only when the dependency exports its kind and name.
+        """
+        return [
+            other
+            for root, exports in self._sources(manifest)
             for other in self.rejected
+            if any(
+                other.root == root
+                and other.name in (None, reference.name)
+                and other.kind in (None, kind)
+                and (exports is None or (kind, reference.name) in exports)
+                for kind in reference.kinds
+            )
+        ]
+
+    def _rejected_above(
+        self, manifest: Manifest, reference: Reference, interval: Range, best: Manifest
+    ) -> bool:
+        """Whether ``reference`` may name a rejected manifest of a version above ``best``.
+
+        That is a rejected manifest it may name whose written version satisfies ``interval``, the
+        range of the reference, and is higher than the one it resolves to among the accepted ones.
+        """
+        return any(
+            other.version is not None
+            and interval.admits(other.version)
+            and _precedence(other.version) > _precedence(best.version)
+            for other in self._rejected_targets(manifest, reference)
         )
 
     def resolve(self, manifest: Manifest, reference: Reference) -> Resolution:
@@ -266,6 +423,7 @@ class Resolver:
             if len({seen.origin for seen in group}) > 1:
                 return Ambiguous(tuple(_highest(seen.manifest for seen in group)))
         admitted = [seen.manifest for seen in allowed]
+        interval = None
         if reference.ranged:
             interval = parse_range(reference.range) if reference.range else None
             admitted = [
@@ -278,9 +436,15 @@ class Resolver:
             return Ambiguous(tuple(_highest(m for m in admitted if m.kind == k)[-1] for k in kinds))
         if kinds:
             ordered = tuple(_highest(admitted))
-            return Resolved(ordered[-1:] if reference.ranged else ordered)
+            above = interval is not None and self._rejected_above(
+                manifest, reference, interval, ordered[-1]
+            )
+            return (
+                Suppressed() if above else Resolved(ordered[-1:] if reference.ranged else ordered)
+            )
         own = self.package_of(manifest)
-        if (own is not None and not own.complete) or self._rejected_target(manifest, reference):
+        unknown = own is not None and (not own.complete or self._hidden(own))
+        if unknown or self._rejected_targets(manifest, reference):
             return Suppressed()
         others = sorted({seen.manifest.kind for seen in named} - set(reference.kinds))
         if not allowed and others:

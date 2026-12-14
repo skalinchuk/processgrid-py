@@ -163,8 +163,12 @@ def test_a_package_sees_its_own_and_what_its_selected_dependencies_export() -> N
     assert package.complete
     assert package.dependencies == (("units", "^1"), ("tools", "^1"), ("lab", "^1"))
     # "tools" asks for "units" <1.5.0, so the graph holds units 1.0.0, not 1.5.0.
-    assert resolver.selected["units"].root == "units"
-    assert resolver.selected["tools"].root == "tools"
+    assert package is not None
+    assert getattr(resolver.dependency(package, "units"), "root", None) == "units"
+    assert getattr(resolver.dependency(package, "tools"), "root", None) == "tools"
+    # A package that depends on itself is still one that nothing else depends on.
+    assert resolver.tops == {"lab"}
+    assert resolver.dependency(package, "lab") is package
     assert sources(resolver.resolve(process, ref("weigh@^1"))) == ["units/w.yaml"]
     assert sources(resolver.resolve(process, ref("mine@^1"))) == ["lab/private.yaml"]
     # Not exported, or exported by nothing: neither is visible.
@@ -184,7 +188,116 @@ def test_a_dependency_that_no_version_satisfies_is_not_selected() -> None:
     resolver = Resolver(
         [lab_package, bad, units, weigh, process], [], frozenset({"lab", "units", "bad"})
     )
-    assert resolver.selected == {}
+    graph = resolver.graphs["lab"]
+    assert graph.selected == {"lab": resolver.packages["lab"]}
+    assert graph.unresolved == {"bad": ("x",), "none": ("^1",), "units": ("^2",)}
+    assert graph.unknown == frozenset()
+    assert isinstance(resolver.resolve(process, ref("weigh@^1")), Unavailable)
+
+
+def vendors() -> list[Manifest]:
+    return [
+        descriptor("lab", "lab", dependencies={"vendor": "^1"}),
+        make("lab/p.yaml", "Process", "p", root="lab"),
+        descriptor("old", "vendor", "1.0.0", dependencies={"units": "^2"}),
+        make("old/p.yaml", "Process", "q", root="old"),
+        descriptor("new", "vendor", "1.1.0", dependencies={"units": "^1"}),
+        make("new/p.yaml", "Process", "q", "1.1.0", root="new"),
+        descriptor("units", "units", exports={"skills": ["weigh"]}),
+    ]
+
+
+VENDORS = frozenset({"lab", "old", "new", "units"})
+
+
+def test_each_graph_counts_the_ranges_of_its_selected_versions_only() -> None:
+    manifests = vendors()
+    resolver = Resolver(manifests, [], VENDORS)
+    assert resolver.tops == {"lab"}
+    graph = resolver.graphs["lab"]
+    assert {name: p.root for name, p in graph.selected.items()} == {
+        "lab": "lab",
+        "vendor": "new",
+        "units": "units",
+    }
+    assert graph.unresolved == {}
+    # A version that is not selected has a graph of its own, which is not the one it is seen in.
+    assert resolver.graphs["old"].unresolved == {"units": ("^2",)}
+    assert resolver.home["new"] is graph
+    assert resolver.home["old"] is resolver.graphs["old"]
+    assert resolver.home["units"] is graph
+    # What it cannot see for want of a selection nothing reports is not known.
+    assert resolver.resolve(manifests[3], ref("weigh@^1")) == Suppressed()
+    assert isinstance(resolver.resolve(manifests[5], ref("weigh@^1")), Unavailable)
+
+
+def test_a_dependency_unresolved_in_a_top_s_graph_is_reported_unavailable() -> None:
+    manifests = [*vendors()[:2], descriptor("units", "units", "2.0.0")]
+    resolver = Resolver(manifests, [], frozenset({"lab", "units"}))
+    assert resolver.graphs["lab"].unresolved == {"vendor": ("^1",)}
+    assert isinstance(resolver.resolve(manifests[1], ref("weigh@^1")), Unavailable)
+
+
+def test_a_package_selected_by_several_tops_is_seen_in_the_first() -> None:
+    manifests = [
+        descriptor("b", "b", dependencies={"units": "^1"}),
+        descriptor("a", "a", dependencies={"units": "^1", "base": "1.0.0"}),
+        descriptor("units", "units", dependencies={"base": "^1"}),
+        descriptor("base", "base", "1.0.0"),
+        descriptor("base2", "base", "1.2.0"),
+    ]
+    resolver = Resolver(manifests, [], frozenset({"a", "b", "units", "base", "base2"}))
+    assert resolver.tops == {"a", "b"}
+    assert resolver.home["units"] is resolver.graphs["a"]
+    units = resolver.packages["units"]
+    assert getattr(resolver.dependency(units, "base"), "root", None) == "base"
+    assert resolver.graphs["b"].selected["base"].root == "base2"
+
+
+def test_a_selection_that_does_not_settle_stops() -> None:
+    manifests = [
+        descriptor("r", "r", dependencies={"x": "^1", "y": "^1"}),
+        descriptor("x", "x", "1.0.0"),
+        descriptor("x2", "x", "1.1.0", dependencies={"y": "<1.1.0"}),
+        descriptor("y", "y", "1.0.0"),
+        descriptor("y2", "y", "1.1.0", dependencies={"x": "<1.1.0"}),
+    ]
+    resolver = Resolver(manifests, [], frozenset({"r", "x", "x2", "y", "y2"}))
+    assert set(resolver.graphs["r"].selected) == {"r", "x", "y"}
+
+
+def test_a_dependency_a_descriptor_not_accepted_may_describe_is_not_known() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"vendor": "^1"})
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    roots = frozenset({"lab", "vendor"})
+    named = Rejected("vendor/processgrid.yaml", "Package", "vendor", "vendor")
+    resolver = Resolver([lab_package, process], [named], roots)
+    assert resolver.graphs["lab"].unknown == {"vendor"}
+    assert resolver.graphs["lab"].unresolved == {}
+    assert resolver.resolve(process, ref("weigh@^1")) == Suppressed()
+    # A descriptor that could not be read may describe any package.
+    unread = Resolver([lab_package, process], [], roots)
+    assert unread.graphs["lab"].unknown == {"vendor"}
+    assert unread.resolve(process, ref("weigh@^1")) == Suppressed()
+    # One that names another package, or a manifest that is no descriptor, does not.
+    other = Rejected("vendor/processgrid.yaml", "Package", "tools", "vendor")
+    manifest = Rejected("vendor/x/s.yaml", None, None, "vendor")
+    for rejected in ([other], [other, manifest]):
+        known = Resolver([lab_package, process], rejected, roots)
+        assert known.graphs["lab"].unknown == frozenset()
+        assert known.graphs["lab"].unresolved == {"vendor": ("^1",)}
+        assert isinstance(known.resolve(process, ref("weigh@^1")), Unavailable)
+
+
+def test_a_descriptor_without_a_version_selects_nothing() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"units": "^1"})
+    lab_package = Manifest(lab_package.source, lab_package.value, "Package", "lab", None, "lab")
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    resolver = Resolver([lab_package, process], [], frozenset({"lab"}))
+    package = resolver.packages["lab"]
+    assert package.complete
+    assert resolver.graphs == {}
+    assert resolver.dependency(package, "units") is None
     assert isinstance(resolver.resolve(process, ref("weigh@^1")), Unavailable)
 
 
@@ -330,3 +443,75 @@ def test_a_path_passes_through_at_most_forty_symbolic_links() -> None:
     assert resolve_file(files, frozenset(), "", None, deeper) == Missing(
         deeper, " (its symbolic links form a cycle)"
     )
+
+
+def test_a_rejected_manifest_of_a_dependency_suppresses_only_what_it_exports() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"vendor": "^1"})
+    process = make("lab/p.yaml", "Process", "p", root="lab")
+    vendor = descriptor("vendor", "vendor", exports={"skills": ["s"], "agents": ["a"]})
+    roots = frozenset({"lab", "vendor"})
+
+    def resolve(rejected: Rejected, text: str) -> object:
+        resolver = Resolver([lab_package, process, vendor], [rejected], roots)
+        return resolver.resolve(process, ref(text))
+
+    exported = Rejected("vendor/s.yaml", "Skill", "s", "vendor")
+    assert resolve(exported, "s@^1") == Suppressed()
+    # A private manifest of the dependency cannot be what another package names.
+    private = Rejected("vendor/t.yaml", "Skill", "t", "vendor")
+    assert isinstance(resolve(private, "t@^1"), Unavailable)
+    # Exported under another kind than the one rejected: not the target.
+    assert isinstance(
+        resolve(Rejected("vendor/a.yaml", "Skill", "a", "vendor"), "a@^1"), Unavailable
+    )
+    # Of no known kind or name, it may be any manifest the dependency exports, and no other.
+    unknown = Rejected("vendor/x.yaml", None, None, "vendor")
+    assert resolve(unknown, "a@^1") == Suppressed()
+    assert isinstance(resolve(unknown, "t@^1"), Unavailable)
+    # In its own package, every rejected manifest may be the target.
+    own = Rejected("lab/t.yaml", "Skill", "t", "lab")
+    assert resolve(own, "t@^1") == Suppressed()
+
+
+def test_a_rejected_version_above_the_one_resolved_to_suppresses_it() -> None:
+    process = make("p.yaml", "Process", "p")
+    accepted = make("s.yaml", "Skill", "s", "1.0.0")
+    higher = Version.parse("1.1.0")
+
+    def resolve(rejected: Rejected, text: str = "s@^1") -> object:
+        return Resolver([process, accepted], [rejected], frozenset()).resolve(process, ref(text))
+
+    assert resolve(Rejected("t.yaml", "Skill", "s", None, higher)) == Suppressed()
+    assert resolve(Rejected("t.yaml", None, None, None, higher)) == Suppressed()
+    # Below or equal to it, outside the range, of another name or without a version: resolved.
+    for rejected in (
+        Rejected("t.yaml", "Skill", "s", None, Version.parse("0.9.0")),
+        Rejected("t.yaml", "Skill", "s", None, Version.parse("1.0.0+b")),
+        Rejected("t.yaml", "Skill", "s", None, Version.parse("2.0.0")),
+        Rejected("t.yaml", "Skill", "x", None, higher),
+        Rejected("t.yaml", "Skill", "s", None),
+    ):
+        assert sources(resolve(rejected)) == ["s.yaml"]
+    # A name without a range resolves to every version, and is not suppressed.
+    assert sources(
+        Resolver(
+            [process, accepted], [Rejected("t.yaml", "Skill", "s", None, higher)], frozenset()
+        ).resolve(process, name("s", "Skill"))
+    ) == ["s.yaml"]
+
+
+def test_the_root_of_a_graph_is_its_own_version_whatever_it_asks_for_itself() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"lab": "^2"})
+    later = descriptor("lab2", "lab", "2.0.0", dependencies={"lab": "^2"})
+    resolver = Resolver([lab_package, later], [], frozenset({"lab", "lab2"}))
+    package = resolver.packages["lab"]
+    assert resolver.dependency(package, "lab") is package
+    assert resolver.graphs["lab"].unresolved == {}
+
+
+def test_each_descriptor_not_accepted_names_only_its_own_package() -> None:
+    lab_package = descriptor("lab", "lab", dependencies={"vendor": "^1"})
+    tools = Rejected("tools/processgrid.yaml", "Package", "tools", "tools")
+    # The descriptor of "vendor" could not be read: it may be any package, "vendor" too.
+    resolver = Resolver([lab_package], [tools], frozenset({"lab", "tools", "vendor"}))
+    assert resolver.graphs["lab"].unknown == {"vendor"}
