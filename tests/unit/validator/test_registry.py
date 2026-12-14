@@ -88,6 +88,15 @@ def test_a_finding_becomes_a_diagnostic_of_its_rule() -> None:
     assert check.diagnostic(Finding(source="a.yaml", pointer="", message="m")).fix is None
 
 
+def test_a_finding_may_pass_on_a_code_of_another_area_only() -> None:
+    check = Rule("PGV025", frozenset(), "error", nothing)
+    passed = Finding(source="a.yaml", pointer="/spec", message="m", code="PGX201")
+    assert (check.diagnostic(passed).code, check.diagnostic(passed).severity) == ("PGX201", "error")
+    own = Finding(source="a.yaml", pointer="/spec", message="m", code="PGV026")
+    with pytest.raises(ValueError, match="passes on the code PGV026 of static validation"):
+        check.diagnostic(own)
+
+
 def test_a_finding_of_a_diagnostic_keeps_its_fields_and_its_source() -> None:
     diagnostic = Diagnostic(
         code="PGV004",
@@ -176,16 +185,18 @@ IMPLEMENTED = tuple(
     sorted(
         f"PGV{n:03d}"
         for n in [
-            *range(1, 21),
+            *range(1, 37),
             *range(37, 42),
             *range(43, 58),
             *range(58, 76),
+            *range(76, 87),
             *range(87, 91),
             92,
             93,
             94,
             *range(96, 107),
             *range(107, 118),
+            118,
             119,
             120,
             121,
@@ -220,7 +231,7 @@ def test_the_catalogue_lists_every_code_of_the_pinned_specification() -> None:
     assert all(entry.code.startswith("PGV") for entry in catalogue.codes)
     assert catalogue.implemented() == IMPLEMENTED
     assert len(catalogue.pending()) == 122 - len(IMPLEMENTED)
-    assert "PGV021" in catalogue.pending()
+    assert "PGV042" in catalogue.pending()
     assert set(catalogue.implemented()).isdisjoint(catalogue.pending())
     assert catalogue.describe() == (
         f"static rules: 122 codes, {len(IMPLEMENTED)} implemented, {122 - len(IMPLEMENTED)} pending"

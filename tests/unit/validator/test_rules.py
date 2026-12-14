@@ -371,5 +371,8 @@ def test_a_file_that_need_not_be_text() -> None:
         },
     }
     manifests: dict[str, JsonValue] = {"s.yaml": suite, "p.yaml": process(), "k.yaml": skill()}
-    # PGV020 does not apply to a dataset; the dataset's own rule reads it as JSON Lines.
-    assert [d.code for d in check(manifests, {"d.jsonl": b"\xff"})] == ["PGV107"]
+    # PGV020 does not apply to a dataset; the dataset's own rule reads it as JSON Lines. The world
+    # is not well typed (its edges are the subject of other tests): only its files count here.
+    found = check(manifests, {"d.jsonl": b"\xff"})
+    assert [d for d in found if d.code in ("PGV018", "PGV019", "PGV020")] == []
+    assert {d.code for d in found} == {"PGV021", "PGV107"}

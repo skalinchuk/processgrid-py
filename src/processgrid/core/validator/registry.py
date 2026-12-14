@@ -13,7 +13,10 @@ states its code, the contexts it needs beyond the manifests and its severity::
 A finding carries no code and no severity: those of its rule are given to it when it becomes a
 ``Diagnostic`` (``Rule.diagnostic``), so that a rule cannot report another rule's code. A code may
 have more than one function, each with the contexts it needs: ``PGV006`` of a reference inside a
-type needs only the manifests, and of a reference to a schema file the files of the package.
+type needs only the manifests, and of a reference to a schema file the files of the package. The
+one exception to the code of the rule is a code of another area that a rule passes on, such as a
+code of the expression profile (``PGX``) for an expression that is not well typed at its place:
+the finding then names it.
 
 The rules are found by importing every module of a package (``discover``), by default
 ``processgrid.core.validator.rules``: a module added there is found without editing another file.
@@ -50,7 +53,8 @@ class Finding:
     """One violation a rule found: where, and what to tell the person who fixes it.
 
     ``pointer`` points into the document named ``source``, the manifest whose rule is broken.
-    ``fix`` is the suggested correction, a sentence or a ``Fix`` with a replacement.
+    ``fix`` is the suggested correction, a sentence or a ``Fix`` with a replacement. ``code`` is
+    set only for a code of another area that the rule passes on; never for a code of the area V.
     """
 
     source: str
@@ -60,6 +64,7 @@ class Finding:
     span: Span | None = None
     expected: JsonValue | Absent = ABSENT
     actual: JsonValue | Absent = ABSENT
+    code: str | None = None
 
     @classmethod
     def of(cls, diagnostic: Diagnostic, source: str) -> "Finding":
@@ -94,10 +99,16 @@ class Rule:
         return f"{self.check.__module__}.{self.check.__qualname__}"
 
     def diagnostic(self, finding: Finding) -> Diagnostic:
-        """Return ``finding`` as a diagnostic of this rule's code and severity."""
+        """Return ``finding`` as a diagnostic of this rule's code and severity.
+
+        A finding that names a code of its own, of another area, keeps it; one that names a code of
+        the area V is refused with ``ValueError``, since only its rule reports such a code.
+        """
+        if finding.code is not None and finding.code.startswith(AREA):
+            raise ValueError(f"{self.name} passes on the code {finding.code} of static validation")
         fix = Fix(finding.fix) if isinstance(finding.fix, str) else finding.fix
         return Diagnostic(
-            code=self.code,
+            code=self.code if finding.code is None else finding.code,
             severity=self.severity,
             pointer=finding.pointer,
             message=finding.message,

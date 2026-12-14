@@ -1,0 +1,632 @@
+"""The rules of reachability, termination and processes: PGV029-PGV036, PGV076-PGV086, PGV118."""
+
+from decimal import Decimal
+
+from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skill
+
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.diagnostics import Diagnostic, Fix, Replacement
+from processgrid.core.validator.rules.graph import components
+from processgrid.core.validator.rules.processes import milliseconds
+from processgrid.core.validator.checked import record
+
+ASK = skill("ask", None, REG)
+DONE: JsonObject = {"kind": "end", "output": {}}
+WAIT: JsonObject = {"kind": "wait", "until": {"type": "duration", "duration": "1m"}}
+
+
+def run(steps: JsonObject, start: str = "first", **spec: JsonValue) -> list[Diagnostic]:
+    body: JsonObject = {
+        "input": record({"urgent": {"type": "boolean"}}),
+        "output": {},
+        "start": start,
+        "steps": steps,
+        **spec,
+    }
+    return check({"p.yaml": process(body), "s.yaml": ASK})
+
+
+def found(diagnostics: list[Diagnostic], *codes: str) -> list[tuple[str, str]]:
+    return [(d.code, d.pointer) for d in diagnostics if not codes or d.code in codes]
+
+
+def branch(when: str, default: str, test: str = "${ input.urgent }") -> JsonObject:
+    return {
+        "kind": "branch",
+        "cases": [{"when": test, "next": when}],
+        "default": default,
+    }
+
+
+def body(**steps: JsonValue) -> JsonObject:
+    return {"start": next(iter(steps)), "steps": steps}
+
+
+def mapped(graph: JsonObject, then: str = "done") -> JsonObject:
+    return {"kind": "map", "items": "${ [1] }", "concurrency": 1, "body": graph, "next": then}
+
+
+# --- PGV029 to PGV032 ------------------------------------------------------------------------
+
+
+def test_a_repeated_identifier_is_reported_at_every_step_with_it() -> None:
+    diagnostics = run({"first": mapped(body(done=DONE)), "done": DONE})
+    assert found(diagnostics) == [
+        ("PGV029", "/spec/steps/done"),
+        ("PGV029", "/spec/steps/first/body/steps/done"),
+    ]
+    assert [d.message for d in diagnostics] == [
+        "The step identifier 'done' is used again at /spec/steps/first/body/steps/done.",
+        "The step identifier 'done' is used again at /spec/steps/done.",
+    ]
+    assert diagnostics[0].fix == Fix("Rename one of the steps.")
+
+
+def test_a_route_to_no_step_is_reported_with_the_steps_of_its_graph() -> None:
+    misspelt = run({"first": {**WAIT, "next": "dnoe", "onError": "done"}, "done": DONE})
+    assert found(misspelt) == [("PGV030", "/spec/steps/first/next")]
+    assert misspelt[0].message == "No step is named 'dnoe'."
+    assert misspelt[0].fix == Fix(
+        "Name an existing step: 'first', 'done'.", Replacement("/spec/steps/first/next", "done")
+    )
+    far = run({"first": {**WAIT, "next": "elsewhere", "onError": "done"}, "done": DONE})
+    assert found(far) == [("PGV030", "/spec/steps/first/next")]
+    assert far[0].fix == Fix("Name an existing step: 'first', 'done'.")
+    started = run({"first": DONE}, start="nowhere")
+    assert found(started) == [("PGV030", "/spec/start")]
+    routes = run({"first": branch("nope", "done"), "done": DONE})
+    assert found(routes) == [("PGV030", "/spec/steps/first/cases/0/next")]
+    defaults = run({"first": {**branch("done", "nope")}, "done": DONE})
+    assert found(defaults) == [("PGV030", "/spec/steps/first/default")]
+
+
+def test_a_route_into_or_out_of_a_sub_graph_is_reported() -> None:
+    inside = run({"first": branch("fin", "each"), "each": mapped(body(fin=DONE)), "done": DONE})
+    assert found(inside) == [("PGV031", "/spec/steps/first/cases/0/next")]
+    assert inside[0].message == (
+        "'fin' is a step of /spec/steps/each/body, not of the graph this step is in."
+    )
+    outside = run({"first": mapped(body(go={**WAIT, "next": "done"})), "done": DONE})
+    assert found(outside) == [("PGV031", "/spec/steps/first/body/steps/go/next")]
+    started = run({"first": mapped({"start": "done", "steps": {"fin": DONE}}), "done": DONE})
+    assert found(started) == [("PGV031", "/spec/steps/first/body/start")]
+
+
+def test_a_step_not_reached_from_the_start_is_reported() -> None:
+    diagnostics = run({"first": DONE, "spare": {**WAIT, "next": "first"}})
+    assert found(diagnostics) == [("PGV032", "/spec/steps/spare")]
+    assert diagnostics[0].message == "The step 'spare' is never reached from 'first'."
+    assert diagnostics[0].fix == Fix("Route to 'spare' from a step of its graph, or remove it.")
+    in_body = run({"first": mapped(body(fin=DONE, spare=DONE)), "done": DONE})
+    assert found(in_body) == [("PGV032", "/spec/steps/first/body/steps/spare")]
+    assert found(run({"first": DONE, "spare": DONE}, start="nowhere"), "PGV032") == []
+
+
+# --- PGV033 to PGV036 ------------------------------------------------------------------------
+
+
+def test_a_step_from_which_no_end_can_be_reached_is_reported() -> None:
+    loop = run({"first": {**WAIT, "next": "second"}, "second": {**WAIT, "next": "first"}})
+    assert found(loop) == [("PGV033", "/spec/steps/first"), ("PGV033", "/spec/steps/second")]
+    assert loop[0].message == "No end step can be reached from 'first'."
+    assert loop[0].fix == Fix(
+        "Give a step of the loop a case, a default or an onError that leads to an end step."
+    )
+    way_out: JsonObject = {**WAIT, "next": "first", "onError": "done"}
+    assert run({"first": {**WAIT, "next": "second"}, "second": way_out, "done": DONE}) == []
+    broken = run({"first": {**WAIT, "next": "second"}, "second": {**WAIT, "next": "nope"}})
+    assert found(broken) == [("PGV030", "/spec/steps/second/next")]
+
+
+def test_a_loop_in_which_nothing_waits_is_reported_once() -> None:
+    state = record({"n": {"type": "integer"}})
+    loop: JsonObject = {
+        "first": {"kind": "set", "assign": {"n": 1}, "next": "check"},
+        "check": branch("done", "first"),
+        "done": DONE,
+    }
+    diagnostics = run(loop, state=state, initialState={"n": 0})
+    assert found(diagnostics) == [("PGV034", "/spec/steps/check")]
+    assert (
+        diagnostics[0].message == "The steps 'check', 'first' form a loop in which nothing waits."
+    )
+    assert diagnostics[0].fix == Fix(
+        "Put a step that waits or calls a skill into the loop, or end it."
+    )
+    itself = run({"first": branch("done", "first"), "done": DONE})
+    assert found(itself) == [("PGV034", "/spec/steps/first")]
+    waiting: JsonObject = {
+        "first": {**WAIT, "next": "check"},
+        "check": branch("done", "first"),
+        "done": DONE,
+    }
+    assert run(waiting) == []
+
+
+def test_the_components_of_a_graph_that_have_a_cycle() -> None:
+    edges: dict[str, list[str]] = {
+        "a": ["b"],
+        "b": ["a", "c"],
+        "c": ["d", "x"],
+        "d": ["d"],
+        "e": [],
+    }
+    assert components(list(edges), lambda node: edges.get(node, [])) == [["a", "b"], ["d"]]
+
+
+def subprocess(name: str, calls: str, *, way_out: bool = False) -> JsonObject:
+    call: JsonObject = {"kind": "subprocess", "uses": f"{calls}@^1", "with": {}, "next": "done"}
+    steps: JsonObject = {"call": call, "done": DONE}
+    if way_out:
+        steps = {"route": branch("call", "done", "${ true }"), **steps}
+    spec: JsonObject = {"input": {}, "output": {}, "start": next(iter(steps)), "steps": steps}
+    return process(spec, name=name)
+
+
+def test_a_recursion_of_processes_without_an_end_is_reported() -> None:
+    itself = check({"p.yaml": subprocess("intake", "intake")})
+    assert found(itself) == [("PGV035", "/spec/steps/call/uses")]
+    assert itself[0].message == (
+        "The process 'intake' calls itself through 'intake' -> 'intake' on every path."
+    )
+    assert itself[0].fix == Fix(
+        "Give one process of the cycle a path to an end step that does not call the next."
+    )
+    pair = check({"a.yaml": subprocess("a", "b"), "b.yaml": subprocess("b", "a")})
+    assert [(d.source, d.pointer, d.message) for d in pair] == [
+        (
+            "b.yaml",
+            "/spec/steps/call/uses",
+            "The process 'a' calls itself through 'a' -> 'b' -> 'a' on every path.",
+        )
+    ]
+    escape = check({"a.yaml": subprocess("a", "b", way_out=True), "b.yaml": subprocess("b", "a")})
+    assert escape == []
+    unresolved = check({"a.yaml": subprocess("a", "nowhere")})
+    assert found(unresolved, "PGV035") == []
+
+
+def test_a_recursion_inside_a_sub_graph_is_a_call_but_no_obstacle() -> None:
+    call: JsonObject = {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": "fin"}
+    spec: JsonObject = {
+        "input": {},
+        "output": {},
+        "start": "each",
+        "steps": {"each": mapped(body(call=call, fin=DONE)), "done": DONE},
+    }
+    assert found(check({"p.yaml": process(spec)}), "PGV035") == []
+
+
+def composite(name: str, *calls: str) -> JsonObject:
+    elements: list[JsonValue] = [{"id": f"e{i}", "uses": f"{c}@^1"} for i, c in enumerate(calls)]
+    return skill(name, None, REG, kind="composite", steps=elements, result="${ steps.e0.output }")
+
+
+def agent(name: str, *skills: str) -> JsonObject:
+    return {
+        "apiVersion": API,
+        "kind": "Agent",
+        "metadata": {"name": name, "version": "1.0.0"},
+        "spec": {
+            "description": "Reads.",
+            "model": {"connection": "reader"},
+            "instructions": "Read.",
+            "input": record({"vialId": TEXT}),
+            "output": REG,
+            "skills": [f"{s}@^1" for s in skills],
+            "policy": {"maxTurns": 1},
+        },
+    }
+
+
+def test_a_composite_skill_or_an_agent_that_calls_itself_is_reported() -> None:
+    itself = check({"c.yaml": composite("prepare", "ask", "prepare"), "s.yaml": ASK})
+    assert found(itself, "PGV036") == [("PGV036", "/spec/implementation/steps/1/uses")]
+    message = [d.message for d in itself if d.code == "PGV036"]
+    assert message == ["'prepare' calls itself through 'prepare' -> 'prepare'."]
+    mutual = check({"a.yaml": agent("reader", "helper"), "c.yaml": composite("helper", "reader")})
+    assert [(d.source, d.pointer) for d in mutual if d.code == "PGV036"] == [
+        ("c.yaml", "/spec/implementation/steps/0/uses")
+    ]
+    via_process = check(
+        {
+            "a.yaml": agent("reader", "intake"),
+            "p.yaml": process(
+                {
+                    "input": {},
+                    "output": {},
+                    "start": "ask",
+                    "steps": {
+                        "ask": {"kind": "agent", "uses": "reader@^1", "with": {}, "next": "done"},
+                        "done": DONE,
+                    },
+                },
+                name="intake",
+            ),
+        }
+    )
+    assert [(d.source, d.pointer) for d in via_process if d.code == "PGV036"] == [
+        ("p.yaml", "/spec/steps/ask/uses")
+    ]
+
+
+def test_a_manifest_searched_once_is_not_searched_again() -> None:
+    diagnostics = check(
+        {
+            "a.yaml": agent("reader", "helper", "lister"),
+            "b.yaml": agent("helper", "lister"),
+            "c.yaml": agent("lister", "reader"),
+        }
+    )
+    assert [(d.source, d.pointer, d.message) for d in diagnostics if d.code == "PGV036"] == [
+        (
+            "c.yaml",
+            "/spec/skills/0",
+            "'reader' calls itself through 'reader' -> 'helper' -> 'lister' -> 'reader'.",
+        )
+    ]
+
+
+def test_a_cycle_of_processes_alone_is_not_one_of_skills_or_agents() -> None:
+    pair = check({"a.yaml": subprocess("a", "b", way_out=True), "b.yaml": subprocess("b", "a")})
+    assert found(pair, "PGV036") == []
+    chain = check(
+        {"c.yaml": composite("prepare", "ask"), "s.yaml": ASK, "a.yaml": agent("reader", "prepare")}
+    )
+    assert found(chain, "PGV036") == []
+
+
+# --- PGV076 to PGV086 ------------------------------------------------------------------------
+
+
+def parallel(*names: str) -> JsonObject:
+    return {
+        "kind": "parallel",
+        "branches": {name: body(**{f"{name}End": DONE}) for name in names},
+        "next": "done",
+    }
+
+
+def test_a_parallel_step_has_two_branches() -> None:
+    one = run({"first": parallel("only"), "done": DONE})
+    assert [(d.code, d.pointer, d.message) for d in one] == [
+        (
+            "PGV076",
+            "/spec/steps/first/branches",
+            "A parallel step needs at least two branches; it has 1.",
+        )
+    ]
+    assert one[0].fix == Fix("Add a branch, or replace the step by its one branch.")
+    assert run({"first": parallel("left", "right"), "done": DONE}) == []
+
+
+def test_an_end_step_has_output_or_fail() -> None:
+    errors: JsonObject = {"lost": {"description": "Lost."}}
+    both = run({"first": {"kind": "end", "output": {}, "fail": {"error": "lost"}}}, errors=errors)
+    assert [(d.code, d.message) for d in both] == [
+        ("PGV077", "The end step has both output and fail.")
+    ]
+    neither = run({"first": {"kind": "end"}})
+    assert [(d.code, d.message) for d in neither] == [
+        ("PGV077", "The end step has neither output nor fail.")
+    ]
+    assert neither[0].fix == Fix("Give it either output or fail.")
+
+
+STATE = record({"count": {"type": "integer"}, "label": TEXT})
+
+
+def test_the_state_and_its_initial_value_go_together() -> None:
+    missing = run({"first": DONE}, state=STATE)
+    assert [(d.code, d.pointer, d.message) for d in missing] == [
+        ("PGV078", "/spec", "The process has a state type but no initialState.")
+    ]
+    bump: JsonObject = {"kind": "set", "assign": {"count": 1}, "next": "done"}
+    stateless = run({"first": bump, "done": DONE}, initialState={})
+    assert [(d.code, d.pointer, d.message) for d in stateless] == [
+        (
+            "PGV079",
+            "/spec/initialState",
+            "The process has no state type, so initialState has nothing to set.",
+        ),
+        (
+            "PGV079",
+            "/spec/steps/first",
+            "The process has no state type, so the set step 'first' has nothing to set.",
+        ),
+    ]
+    assert stateless[0].fix == Fix("Declare a state type, or remove initialState.")
+
+
+def test_the_state_is_a_closed_record() -> None:
+    def state(schema: JsonValue) -> list[tuple[str, str]]:
+        return found(run({"first": DONE}, state=schema, initialState=1), "PGV080")
+
+    assert state({"type": "integer"}) == [("PGV080", "/spec/state")]
+    assert state(
+        {"type": "object", "properties": {"n": {"type": "integer"}}, "additionalProperties": True}
+    ) == [("PGV080", "/spec/state")]
+    assert state({"type": "object", "additionalProperties": False}) == []
+    assert (
+        state(
+            {"$ref": "#/$defs/s", "$defs": {"s": {"type": "object", "additionalProperties": False}}}
+        )
+        == []
+    )
+    assert state({"type": "string", "minLength": 2, "maxLength": 1}) == []
+
+
+def test_every_key_of_assign_is_a_field_of_the_state() -> None:
+    bump: JsonObject = {
+        "kind": "set",
+        "assign": {"count": 1, "lable": "x", "other": 2},
+        "next": "done",
+    }
+    diagnostics = run(
+        {"first": bump, "done": DONE}, state=STATE, initialState={"count": 0, "label": ""}
+    )
+    assert found(diagnostics) == [
+        ("PGV081", "/spec/steps/first/assign/lable"),
+        ("PGV081", "/spec/steps/first/assign/other"),
+    ]
+    assert diagnostics[0].message == "'lable' is not a field of the state."
+    assert diagnostics[0].fix == Fix(
+        "Assign a field of the state: 'count', 'label'.",
+        Replacement("/spec/steps/first/assign", {"count": 1, "label": "x", "other": 2}),
+    )
+    assert diagnostics[1].fix == Fix("Assign a field of the state: 'count', 'label'.")
+    open_state: JsonObject = {"type": "object", "properties": {"count": {"type": "integer"}}}
+    assert (
+        found(run({"first": bump, "done": DONE}, state=open_state, initialState={}), "PGV081") == []
+    )
+
+
+ERRORS: JsonObject = {"lost": {"description": "Lost."}}
+
+
+def retrying(step: JsonObject, *errors: str) -> JsonObject:
+    return {**step, "retry": {"maxAttempts": 2, "retryOn": list(errors)}, "next": "done"}
+
+
+def test_a_step_retries_only_on_errors_it_can_fail_with() -> None:
+    asking = retrying({"kind": "skill", "uses": "ask@^1"}, "timeout", "lost")
+    diagnostics = run({"first": asking, "done": DONE}, errors=ERRORS)
+    assert found(diagnostics) == [("PGV082", "/spec/steps/first/retry/retryOn/1")]
+    assert diagnostics[0].message == "The step cannot fail with 'lost'."
+    assert diagnostics[0].fix is not None
+    assert diagnostics[0].fix.description.startswith(
+        "Name an error type the step can fail with: 'timeout', "
+    )
+    child = process(
+        {"input": {}, "output": {}, "errors": ERRORS, "start": "d", "steps": {"d": DONE}},
+        name="child",
+    )
+    calling = retrying({"kind": "subprocess", "uses": "child@^1", "with": {}}, "lost", "gone")
+    spec: JsonObject = {
+        "input": {},
+        "output": {},
+        "start": "first",
+        "steps": {"first": calling, "done": DONE},
+    }
+    found_child = check({"p.yaml": process(spec), "c.yaml": child})
+    assert found(found_child) == [("PGV082", "/spec/steps/first/retry/retryOn/1")]
+    assert found(check({"p.yaml": process(spec)}), "PGV082") == []
+
+
+def test_a_failure_names_a_declared_error_type() -> None:
+    def fails(error: str, errors: JsonObject) -> list[Diagnostic]:
+        handler: JsonObject = {
+            "kind": "skill",
+            "uses": "ask@^1",
+            "next": "done",
+            "onError": {"error": error},
+        }
+        return run(
+            {"first": handler, "done": {"kind": "end", "fail": {"error": error}}}, errors=errors
+        )
+
+    assert fails("lost", ERRORS) == []
+    diagnostics = fails("gone", ERRORS)
+    assert found(diagnostics) == [
+        ("PGV083", "/spec/steps/done/fail/error"),
+        ("PGV083", "/spec/steps/first/onError/error"),
+    ]
+    assert diagnostics[0].message == "The process does not declare the error type 'gone'."
+    assert diagnostics[0].fix == Fix("Declare 'gone' in errors, or use a declared type: 'lost'.")
+    assert fails("gone", {})[0].fix == Fix(
+        "Declare 'gone' in errors, or use a declared type: none."
+    )
+
+
+def test_a_core_error_type_is_not_declared() -> None:
+    errors: JsonObject = {"timeout": {"description": "Late."}, "lost": {"description": "Lost."}}
+    diagnostics = run({"first": DONE}, errors=errors)
+    assert [(d.code, d.pointer, d.message) for d in diagnostics] == [
+        ("PGV084", "/spec/errors/timeout", "'timeout' is a core error type and cannot be declared.")
+    ]
+    assert diagnostics[0].fix == Fix("Choose another name, such as 'intake-timeout'.")
+
+
+def test_durations_that_must_be_positive() -> None:
+    zero, some = "0s", "1m"
+    retry: JsonObject = {"maxAttempts": 2, "backoff": {"delay": zero, "maxDelay": zero}}
+    human: JsonObject = {
+        "kind": "human",
+        "title": "Look",
+        "form": record({}),
+        "assignees": ["user:avery"],
+        "timeout": zero,
+        "onTimeout": {"action": "escalate", "assignees": ["user:blake"], "timeout": "0h0m"},
+        "next": "done",
+    }
+    asking: JsonObject = {
+        "kind": "skill",
+        "uses": "ask@^1",
+        "retry": retry,
+        "timeout": some,
+        "next": "look",
+    }
+    diagnostics = run({"first": asking, "look": human, "done": DONE})
+    assert found(diagnostics) == [
+        ("PGV085", "/spec/steps/first/retry/backoff/delay"),
+        ("PGV085", "/spec/steps/first/retry/backoff/maxDelay"),
+        ("PGV085", "/spec/steps/look/onTimeout/timeout"),
+        ("PGV085", "/spec/steps/look/timeout"),
+    ]
+    assert diagnostics[0].message == "The duration must be greater than zero."
+    assert diagnostics[0].fix == Fix("Write a positive duration.")
+    completing: JsonObject = {**human, "timeout": some, "onTimeout": {"action": "fail"}}
+    assert run({"first": completing, "done": DONE}) == []
+
+
+def trigger(spec: JsonObject) -> dict[str, JsonValue]:
+    target = process({"input": {}, "output": {}, "start": "d", "steps": {"d": DONE}})
+    return {
+        "t.yaml": {
+            "apiVersion": API,
+            "kind": "Trigger",
+            "metadata": {"name": "t"},
+            "spec": {"target": {"process": "intake", "channel": "stable"}, **spec},
+        },
+        "p.yaml": target,
+    }
+
+
+def test_the_durations_of_triggers_and_policies() -> None:
+    every: JsonObject = {"type": "schedule", "schedule": {"type": "interval", "interval": "0ms"}}
+    assert found(check(trigger(every)), "PGV085") == [("PGV085", "/spec/schedule/interval")]
+    cron: JsonObject = {"type": "schedule", "schedule": {"type": "cron", "cron": "0 * * * *"}}
+    assert found(check(trigger(cron)), "PGV085") == []
+    poll: JsonObject = {
+        "type": "condition",
+        "source": {"uses": "ask@^1"},
+        "interval": "0d",
+        "condition": "${ true }",
+    }
+    assert found(check({**trigger(poll), "s.yaml": ASK}), "PGV085") == [
+        ("PGV085", "/spec/interval")
+    ]
+    api: JsonObject = {"type": "api", "mode": "sync", "timeout": "0s"}
+    assert found(check(trigger(api)), "PGV085") == [("PGV085", "/spec/timeout")]
+    assert found(check(trigger({"type": "api", "mode": "sync"})), "PGV085") == []
+    policy: JsonObject = {
+        "apiVersion": API,
+        "kind": "Policy",
+        "metadata": {"name": "release"},
+        "spec": {
+            "environments": ["prod"],
+            "gates": {
+                "drift": {
+                    "suite": "accuracy",
+                    "metrics": ["m"],
+                    "window": "0m",
+                    "minRuns": 1,
+                    "maxDrift": Decimal("0.1"),
+                }
+            },
+        },
+    }
+    assert found(check({"policy.yaml": policy}), "PGV085") == [
+        ("PGV085", "/spec/gates/drift/window")
+    ]
+
+
+def test_max_delay_is_not_below_delay() -> None:
+    def backoff(delay: str, most: str) -> list[Diagnostic]:
+        retry: JsonObject = {"maxAttempts": 3, "backoff": {"delay": delay, "maxDelay": most}}
+        return run(
+            {
+                "first": {"kind": "skill", "uses": "ask@^1", "retry": retry, "next": "done"},
+                "done": DONE,
+            }
+        )
+
+    below = backoff("1m", "59s")
+    at = "/spec/steps/first/retry/backoff/maxDelay"
+    assert [(d.code, d.pointer, d.message) for d in below] == [
+        ("PGV086", at, "maxDelay 59s is less than delay 1m.")
+    ]
+    assert below[0].fix == Fix("Make maxDelay at least 1m.", Replacement(at, "1m"))
+    assert backoff("1m", "60s") == []
+    assert backoff("1h", "1d") == []
+
+
+def test_a_duration_in_milliseconds() -> None:
+    assert milliseconds("1d2h3m4s5ms") == 86_400_000 + 2 * 3_600_000 + 3 * 60_000 + 4000 + 5
+    assert milliseconds("250ms") == 250
+    assert milliseconds("0s") == 0
+
+
+# --- PGV118 ----------------------------------------------------------------------------------
+
+
+def test_the_activation_of_a_first_visit_is_bounded() -> None:
+    long = "a" + "b" * 62
+
+    def nested(depth: int, kind: str) -> JsonObject:
+        graph: JsonObject = body(fin=DONE)
+        for _ in range(depth):
+            step: JsonObject
+            if kind == "map":
+                step = mapped(graph, then="fin")
+            else:
+                step = {
+                    "kind": "parallel",
+                    "branches": {long: graph, "other": body(fin=DONE)},
+                    "next": "fin",
+                }
+            graph = {"start": long, "steps": {long: step, "fin": DONE}}
+        return graph
+
+    def over(depth: int, kind: str) -> list[int]:
+        graph = nested(depth, kind)
+        spec: JsonObject = {"input": {}, "output": {}, **graph}
+        return [
+            d.pointer.count("/steps/")
+            for d in check({"p.yaml": process(spec)})
+            if d.code == "PGV118"
+        ]
+
+    # A map frame is 63 + "#1[0]/" = 69 characters; 14 of them and "fin#1" make 971, 15 make 1040;
+    # the innermost map step itself, after 14 frames, has 14 * 69 + 65 = 1031 characters.
+    assert over(14, "map") == []
+    assert over(15, "map") == [15, 16]
+    # A parallel frame is 63 + "#1." + 63 + "/" = 130 characters; 7 and "fin#1" make 915, 8 make
+    # 1045.
+    assert over(7, "parallel") == []
+    assert over(8, "parallel") == [9]
+    deep = process({"input": {}, "output": {}, **nested(8, "parallel")})
+    lengths = [d.message.split(" has ")[1] for d in check({"p.yaml": deep}) if d.code == "PGV118"]
+    assert lengths == ["1045 characters, more than its bound of 1024."]
+    message = [
+        d.message
+        for d in check({"p.yaml": process({"input": {}, "output": {}, **nested(15, "map")})})
+        if d.code == "PGV118"
+    ]
+    assert message[1:] == [
+        "The activation of the first visit of 'fin' has 1040 characters,"
+        " more than its bound of 1024."
+    ]
+
+
+def test_an_on_error_that_names_no_step_is_reported() -> None:
+    diagnostics = run({"first": {**WAIT, "next": "done", "onError": "nope"}, "done": DONE})
+    assert found(diagnostics) == [("PGV030", "/spec/steps/first/onError")]
+
+
+def test_every_call_that_closes_a_cycle_is_reported_once() -> None:
+    diagnostics = check(
+        {"a.yaml": agent("reader", "helper"), "b.yaml": agent("helper", "reader", "helper")}
+    )
+    assert [(d.source, d.pointer) for d in diagnostics if d.code == "PGV036"] == [
+        ("b.yaml", "/spec/skills/0"),
+        ("b.yaml", "/spec/skills/1"),
+    ]
+
+
+def test_a_recursion_after_other_steps_is_reported() -> None:
+    call: JsonObject = {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": "done"}
+    steps: JsonObject = {"pause": {**WAIT, "next": "call"}, "call": call, "done": DONE}
+    spec: JsonObject = {"input": {}, "output": {}, "start": "pause", "steps": steps}
+    found_here = check({"p.yaml": process(spec, name="intake")})
+    assert found(found_here) == [("PGV035", "/spec/steps/call/uses")]
