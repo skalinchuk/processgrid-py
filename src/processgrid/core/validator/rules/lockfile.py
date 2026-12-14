@@ -1,0 +1,287 @@
+"""The rules of the lockfile in "Versions, packages and the lockfile": ``PGV073`` to ``PGV075``.
+
+The lockfile ``processgrid.lock`` lies at the root of a package, beside its descriptor, among the
+files of the packages, **P**. It is read like a manifest and must be valid under its schema; one
+that cannot be read or that its schema rejects is checked by none of these rules.
+
+The dependency graph of a package is the package and the packages selected for its dependencies,
+and theirs, as the resolver selects one version of each for the world. When a dependency of the
+graph cannot be selected (``PGV068``) the graph is not known, and what the lockfile lists is not
+compared with it. The references the lockfile must record are the references ``name@range`` of the
+manifests of every package of the graph that resolve to a manifest of another package.
+
+The ``dependencies`` of an entry of ``packages`` are not compared with the graph.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.diagnostics import child
+from processgrid.core.digests import LOCKFILE
+from processgrid.core.documents import Parsed, read_yaml
+from processgrid.core.validator.content import digest_of, package_digest_of
+from processgrid.core.validator.context import Context
+from processgrid.core.validator.registry import Finding, rule
+from processgrid.core.validator.resolve import Manifest, Package, Resolved
+from processgrid.core.validator.rules.packages import described
+from processgrid.core.validator.versions import Version, parse_range
+
+SCHEMA = "schemas/lockfile.schema.json"
+"""The schema of the lockfile."""
+
+FIX = "Write the lockfile again."
+
+
+@dataclass(frozen=True, slots=True)
+class Lockfile:
+    """The lockfile of a package: its name among the files, its data, and the package."""
+
+    source: str
+    data: JsonObject
+    package: Package
+    descriptor: Manifest
+
+
+# A lockfile is checked only when its schema accepts it: every value read through these is of the
+# type asked for, and the other way out is never taken.
+
+
+def _object(value: JsonValue) -> JsonObject:
+    return value if isinstance(value, dict) else {}  # pragma: no mutate - see above
+
+
+def _list(value: JsonValue) -> list[JsonValue]:
+    return value if isinstance(value, list) else []  # pragma: no mutate - see above
+
+
+def _once(data: JsonValue) -> JsonValue:
+    """Return ``data`` with each entry of its ``references`` once.
+
+    The schema rejects two equal entries (``uniqueItems``); an entry recorded twice is the subject
+    of ``PGV074``, which reports it at the second, so the schema is checked without the repeats.
+    """
+    if not isinstance(data, dict):
+        return data
+    references = data.get("references")
+    if not isinstance(references, list):
+        return data
+    entries: list[JsonValue] = []
+    for entry in references:
+        if entry not in entries:
+            entries.append(entry)
+    return {**data, "references": entries}
+
+
+def lockfiles(context: Context) -> Iterator[Lockfile]:
+    """Yield the lockfile of every package that has one, read and valid under its schema."""
+    files = context.files or {}
+    for package, descriptor in described(context):
+        source = f"{package.root}/{LOCKFILE}" if package.root else LOCKFILE
+        content = files.get(source)
+        if not isinstance(content, bytes):
+            continue
+        reading = read_yaml(content)
+        if not isinstance(reading, Parsed) or context.schemas.validate(
+            _once(reading.value), SCHEMA
+        ):
+            continue
+        yield Lockfile(source, _object(reading.value), package, descriptor)
+
+
+def graph(context: Context, package: Package) -> list[Package] | None:
+    """Return the packages of the dependency graph of ``package``, itself first.
+
+    ``None`` when a dependency of the graph cannot be selected.
+    """
+    found = [package]
+    # The list grows while it is walked: each package is visited once, in the order found.
+    for each in found:
+        for name, _ in each.dependencies:
+            selected = context.resolver.selected.get(name)
+            if selected is None:
+                return None
+            if selected not in found:
+                found.append(selected)
+    return found
+
+
+def _name(package: Package) -> str:
+    # Every package of a graph has an accepted descriptor: the resolver selects only those.
+    descriptor = package.descriptor
+    return descriptor.name if descriptor is not None else ""  # pragma: no mutate - see above
+
+
+@dataclass(frozen=True, slots=True)
+class Expected:
+    """A reference the lockfile must record: the manifest it resolves to, and its package."""
+
+    package: str
+    manifest: Manifest
+
+
+def expected(context: Context, packages: list[Package]) -> dict[tuple[str, str, str], Expected]:
+    """Return the references of ``packages`` that resolve into another package.
+
+    Each is keyed by the identity of an entry of ``references``: ``from``, ``kind`` and
+    ``reference``.
+    """
+    found: dict[tuple[str, str, str], Expected] = {}
+    for package in packages:
+        for manifest in context.manifests:
+            if manifest.root != package.root:
+                continue
+            for reference in context.references(manifest):
+                resolution = context.resolve(manifest, reference)
+                if not reference.ranged or not isinstance(resolution, Resolved):
+                    continue
+                target = resolution.manifest
+                owner = context.package_of(target)
+                if owner is None or owner is package:
+                    continue
+                key = (_name(package), target.kind, reference.text)
+                found[key] = Expected(_name(owner), target)
+    return found
+
+
+def _identity(entry: JsonValue) -> tuple[str, str, str]:
+    data = _object(entry)
+    return (str(data.get("from")), str(data.get("kind")), str(data.get("reference")))
+
+
+def _same(text: JsonValue, version: Version | None) -> bool:
+    parsed = Version.parse(str(text))
+    return parsed is not None and version is not None and parsed.key() == version.key()
+
+
+def _finding(lockfile: Lockfile, pointer: str, reason: str) -> Finding:
+    return Finding(
+        source=lockfile.source,
+        pointer=pointer,
+        message=f"The lockfile does not match the package: {reason}.",
+        fix=FIX,
+    )
+
+
+def _packages(lockfile: Lockfile, packages: list[Package]) -> Iterator[Finding]:
+    listed = _object(lockfile.data["packages"])
+    names = {_name(package) for package in packages[1:]}
+    ranges = [(name, text) for package in packages for name, text in package.dependencies]
+    for name in sorted(names - set(listed)):
+        yield _finding(lockfile, "/packages", f"it does not list the package '{name}'")
+    for name, entry in listed.items():
+        at = child("/packages", name)
+        if name not in names:
+            yield _finding(lockfile, at, f"'{name}' is not in the dependency graph")
+            continue
+        version = Version.parse(str(_object(entry).get("version")))
+        admitted = [
+            text
+            for other, text in ranges
+            if other == name
+            and (interval := parse_range(text)) is not None
+            and version is not None
+            and interval.admits(version)
+        ]
+        if len(admitted) < len([text for other, text in ranges if other == name]):
+            yield _finding(
+                lockfile,
+                child(at, "version"),
+                f"the version of '{name}' does not satisfy every range on it",
+            )
+
+
+def _references(context: Context, lockfile: Lockfile, packages: list[Package]) -> Iterator[Finding]:
+    wanted = expected(context, packages)
+    entries = _list(lockfile.data["references"])
+    recorded = {_identity(entry) for entry in entries}
+    for key in sorted(set(wanted) - recorded):
+        yield _finding(
+            lockfile, "/references", f"it does not record the reference '{key[2]}' of '{key[0]}'"
+        )
+    for index, entry in enumerate(entries):
+        at = child("/references", index)
+        found = wanted.get(_identity(entry))
+        data = _object(entry)
+        if found is None:
+            yield _finding(lockfile, at, "no manifest of the graph makes this reference")
+        elif data.get("package") != found.package:
+            yield _finding(
+                lockfile, child(at, "package"), f"the reference resolves into '{found.package}'"
+            )
+        elif not _same(data.get("version"), found.manifest.version):
+            yield _finding(
+                lockfile,
+                child(at, "version"),
+                f"the reference resolves to the version {found.manifest.version}",
+            )
+
+
+@rule("PGV073", needs=["files"])
+def lockfile_mismatch(context: Context) -> Iterator[Finding]:
+    """Report a lockfile that does not record the package and its graph as they resolve."""
+    for lockfile in lockfiles(context):
+        name = lockfile.descriptor.name
+        if lockfile.data["package"] != name:
+            yield _finding(lockfile, "/package", f"it names another package than '{name}'")
+        packages = graph(context, lockfile.package)
+        if packages is not None:
+            yield from _packages(lockfile, packages)
+            yield from _references(context, lockfile, packages)
+
+
+@rule("PGV074", needs=["files"])
+def reference_recorded_twice(context: Context) -> Iterator[Finding]:
+    """Report an entry of ``references`` whose ``from``, ``kind`` and ``reference`` came before."""
+    for lockfile in lockfiles(context):
+        seen: set[tuple[str, str, str]] = set()
+        for index, entry in enumerate(_list(lockfile.data["references"])):
+            identity = _identity(entry)
+            if identity in seen:
+                yield Finding(
+                    source=lockfile.source,
+                    pointer=child("/references", index),
+                    message=f"The reference '{identity[2]}' of '{identity[0]}' is recorded twice.",
+                    fix="Remove one of the entries.",
+                )
+            seen.add(identity)
+
+
+def _wrong(
+    pointer: str, lockfile: Lockfile, name: str, actual: str | None, digest: JsonValue
+) -> Iterator[Finding]:
+    if actual is None or actual == digest:
+        return
+    yield Finding(
+        source=lockfile.source,
+        pointer=pointer,
+        message=f"The content of '{name}' has the digest {actual}, not {digest}.",
+        fix="Restore the content, or write the lockfile again.",
+    )
+
+
+@rule("PGV075", needs=["files"])
+def digest_mismatch(context: Context) -> Iterator[Finding]:
+    """Report a digest of the lockfile that is not the digest of the content it names."""
+    for lockfile in lockfiles(context):
+        for name, entry in _object(lockfile.data["packages"]).items():
+            data = _object(entry)
+            for package, descriptor in described(context):
+                if descriptor.name == name and _same(data.get("version"), descriptor.version):
+                    actual = package_digest_of(context, package)
+                    at = child(child("/packages", name), "digest")
+                    yield from _wrong(at, lockfile, name, actual, data.get("digest"))
+        for index, entry in enumerate(_list(lockfile.data["references"])):
+            data = _object(entry)
+            owner = context.resolver.selected.get(str(data.get("package")))
+            reference = str(data.get("reference")).split("@", 1)[0]
+            for manifest in context.manifests:
+                if (
+                    owner is not None
+                    and manifest.root == owner.root
+                    and (manifest.kind, manifest.name) == (data.get("kind"), reference)
+                    and _same(data.get("version"), manifest.version)
+                ):
+                    at = child(child("/references", index), "digest")
+                    actual = digest_of(context, manifest)
+                    yield from _wrong(at, lockfile, reference, actual, data.get("digest"))
