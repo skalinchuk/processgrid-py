@@ -63,9 +63,13 @@ jobs:
         with:
           version: "0.9.24"
           enable-cache: true
+      # The benchmark of static validation validates the worked example of the pinned release.
+      - run: conformance/check.sh archive "$RUNNER_TEMP/spec.tar.gz"
       # The results are uploaded below whatever the verdict; a benchmark that the baseline does
       # not name, or an empty baseline, fails this step until a baseline is imported from them.
       - run: scripts/verify.sh benchmark --require-baseline
+        env:
+          PROCESSGRID_SPEC_ARCHIVE: ${{ runner.temp }}/spec.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
