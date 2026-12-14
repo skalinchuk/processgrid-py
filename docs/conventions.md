@@ -28,7 +28,7 @@ Enforced by: `scripts/verify.sh tests` and `scripts/verify.sh property` for the 
 
 ## Coverage
 
-The unit tests cover `processgrid.core` to at least 90 % of its lines and at least 90 % of its branches. Each figure is gated on its own: covered branches never make up for uncovered lines, nor the other way round. The thresholds are `coverage-min-lines` and `coverage-min-branches` in `[tool.quality-gates]` of `pyproject.toml`.
+The unit tests cover `processgrid.core` and `processgrid.cli` to at least 90 % of its lines and at least 90 % of its branches. Each figure is gated on its own: covered branches never make up for uncovered lines, nor the other way round. The thresholds are `coverage-min-lines` and `coverage-min-branches` in `[tool.quality-gates]` of `pyproject.toml`.
 
 Enforced by: `scripts/verify.sh tests`.
 

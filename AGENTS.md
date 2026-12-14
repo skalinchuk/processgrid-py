@@ -17,7 +17,7 @@ This engine implements the ProcessGrid specification (`processgrid-spec`). Behav
 - **Types:** pyright strict and mypy strict, zero findings. No `Any`, `cast` or `# type: ignore` without a comment that says why.
 - **Format and lint:** ruff, zero findings.
 - **Tests:** every module of the core has tests of its negative and boundary cases. Tests assert behaviour; they never mock the thing under test and never assert their own input. State a law as a Hypothesis property where one exists. A bug fix comes with a test that fails without it.
-- **Coverage:** line and branch coverage of `processgrid.core` each at least 90 %, each gated on its own.
+- **Coverage:** line and branch coverage of `processgrid.core` and `processgrid.cli` each at least 90 %, each gated on its own.
 - **Mutation testing:** every mutant of the core is killed. An equivalent mutant is excluded at its line with `# pragma: no mutate` and a reason; the threshold is never lowered.
 - **Errors:** a stable code and a location a tool can act on; the specification's code wherever it defines one.
 - **Purity of the core:** `processgrid.core` imports nothing else of the package and nothing that reaches outside the process (`asyncio`, `socket`, `subprocess`, `threading`, `time`, `random`, `os`, `pathlib`, `io`), and never reads the clock (`datetime.now`, `date.today`, `time.time`) or draws randomness. Time and randomness come in as arguments.

@@ -1,11 +1,12 @@
-"""Coverage gate: line coverage and branch coverage of the core, each against its own minimum.
+"""Coverage gate: line and branch coverage, each against its own minimum.
 
 Usage: ``coverage_gate.py COVERAGE.json`` with the report written by ``pytest --cov-report=json``.
 
-The two are gated separately, never as coverage.py's combined score: fully covered branches must
-not make up for uncovered lines, nor the other way round. The minimums are ``coverage-min-lines``
-and ``coverage-min-branches`` in ``[tool.quality-gates]`` of ``pyproject.toml``, in percent. The
-check fails when the report measured no line at all.
+The report measures the core and the command line. The two figures are gated separately, never
+as coverage.py's combined score: fully covered branches must not make up for uncovered lines, nor
+the other way round. The minimums are ``coverage-min-lines`` and ``coverage-min-branches`` in
+``[tool.quality-gates]`` of ``pyproject.toml``, in percent. The check fails when the report
+measured no line at all.
 """
 
 import json
