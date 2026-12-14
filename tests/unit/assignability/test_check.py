@@ -748,7 +748,10 @@ def test_a_value_that_cannot_be_validated_is_no_counterexample() -> None:
     unchecked: JsonObject = {"type": "string", "maxLength": 0, "pattern": "(?=x)"}
     verdict = decided_no(unchecked, {"type": "string", "minLength": 1})
     assert verdict.counterexample is ABSENT
-    assert verdict.reason.startswith("the target rejects the value '', which stands for")
+    assert verdict.reason == (
+        "the target rejects the value '', which stands for the source's values of its type but "
+        "cannot be validated against the source"
+    )
     # With a portable pattern the source accepts, it is one.
     accepted: JsonObject = {"type": "string", "maxLength": 0, "pattern": "^$"}
     assert decided_no(accepted, {"type": "string", "minLength": 1}).counterexample == ""

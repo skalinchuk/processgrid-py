@@ -264,7 +264,7 @@ class _Comparison:
                     f"the target rejects the value {value!r}",
                     value,
                     unwitnessed=f"the target rejects the value {value!r}, which stands for the "
-                    "source's values of its type although the source does not accept it",
+                    "source's values of its type but cannot be validated against the source",
                 )
         return _YES
 
