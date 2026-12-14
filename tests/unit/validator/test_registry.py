@@ -196,7 +196,7 @@ def test_the_rules_of_the_engine_are_found_in_order() -> None:
     ]
     files = {r.code for r in found if r.needs == frozenset({"files"})}
     assert files == {
-        *("PGV006", "PGV018", "PGV019", "PGV020"),
+        *("PGV001", "PGV002", "PGV003", "PGV006", "PGV018", "PGV019", "PGV020"),
         *("PGV065", "PGV066", "PGV068", "PGV072", "PGV073", "PGV074", "PGV075"),
         *("PGV088", "PGV089"),
         *("PGV107", "PGV108", "PGV109", "PGV110"),

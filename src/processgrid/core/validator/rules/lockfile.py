@@ -1,8 +1,12 @@
 """The rules of the lockfile in "Versions, packages and the lockfile": ``PGV073`` to ``PGV075``.
 
 The lockfile ``processgrid.lock`` lies at the root of a package, beside its descriptor, among the
-files of the packages, **P**. It is read like a manifest and must be valid under its schema; one
-that cannot be read or that its schema rejects is checked by none of these rules.
+files of the packages, **P**. It is read by the same rules as a manifest, and must be valid under
+its schema: what reading finds is reported with the codes of reading (``PGV001`` to ``PGV003``), and
+what the schema finds with its ``PGS`` codes, reduced as for a manifest, both at the lockfile. One
+that cannot be read or that its schema rejects is checked by none of the rules ``PGV073`` to
+``PGV075``. The ``PGS`` diagnostics are passed on by a function of ``PGV073``, the rule of a
+lockfile that does not record its package, as a rule passes on a code of another area.
 
 The dependency graph of a package is the package and the packages selected for its dependencies,
 and theirs, as the resolver selects one version of each for the graph. When a dependency of the
@@ -14,10 +18,11 @@ The ``dependencies`` of an entry of ``packages`` are not compared with the graph
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics import child
+from processgrid.core.diagnostics import Diagnostic, child
 from processgrid.core.digests import LOCKFILE
 from processgrid.core.documents import Parsed, read_yaml
 from processgrid.core.validator.content import digest_of, package_digest_of
@@ -73,20 +78,79 @@ def _once(data: JsonValue) -> JsonValue:
     return {**data, "references": entries}
 
 
-def lockfiles(context: Context) -> Iterator[Lockfile]:
-    """Yield the lockfile of every package that has one, read and valid under its schema."""
+@dataclass(frozen=True, slots=True)
+class _Read:
+    """A lockfile as reading and its schema leave it.
+
+    ``reading`` holds the diagnostics of reading, ``schema`` those of the schema, and ``value`` the
+    data when there are none of either.
+    """
+
+    reading: tuple[Diagnostic, ...]
+    schema: tuple[Diagnostic, ...]
+    value: JsonObject | None
+
+
+def _read(context: Context, content: bytes) -> _Read:
+    # The findings name the lockfile; the diagnostics are read without a source of their own.
+    reading = read_yaml(content)
+    if not isinstance(reading, Parsed):
+        return _Read(reading.diagnostics, (), None)
+    problems = context.schemas.validate(_once(reading.value), SCHEMA)
+    return _Read((), problems, None if problems else _object(reading.value))
+
+
+def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, _Read]]:
+    """Yield the lockfile of every package that has one, read once for every rule that asks."""
     files = context.files or {}
     for package, descriptor in described(context):
         source = f"{package.root}/{LOCKFILE}" if package.root else LOCKFILE
         content = files.get(source)
         if not isinstance(content, bytes):
             continue
-        reading = read_yaml(content)
-        if not isinstance(reading, Parsed) or context.schemas.validate(
-            _once(reading.value), SCHEMA
-        ):
-            continue
-        yield Lockfile(source, _object(reading.value), package, descriptor)
+        yield (
+            source,
+            package,
+            descriptor,
+            context.memo((_read, source), partial(_read, context, content)),
+        )
+
+
+def lockfiles(context: Context) -> Iterator[Lockfile]:
+    """Yield the lockfile of every package that has one, read and valid under its schema."""
+    for source, package, descriptor, read in _present(context):
+        if read.value is not None:
+            yield Lockfile(source, read.value, package, descriptor)
+
+
+def _reading(context: Context, code: str) -> Iterator[Finding]:
+    for source, _, _, read in _present(context):
+        yield from (Finding.of(d, source) for d in read.reading if d.code == code)
+
+
+@rule("PGV001", needs=["files"])
+def lockfile_not_one_document(context: Context) -> Iterator[Finding]:
+    """Report that a lockfile is not exactly one YAML document that can be parsed."""
+    return _reading(context, "PGV001")
+
+
+@rule("PGV002", needs=["files"])
+def lockfile_duplicate_key(context: Context) -> Iterator[Finding]:
+    """Report that a mapping of a lockfile has a duplicate key."""
+    return _reading(context, "PGV002")
+
+
+@rule("PGV003", needs=["files"])
+def lockfile_not_json_data(context: Context) -> Iterator[Finding]:
+    """Report that the data of a lockfile is not JSON data."""
+    return _reading(context, "PGV003")
+
+
+@rule("PGV073", needs=["files"])
+def lockfile_invalid(context: Context) -> Iterator[Finding]:
+    """Pass on the ``PGS`` diagnostics of a lockfile that its schema rejects."""
+    for source, _, _, read in _present(context):
+        yield from (replace(Finding.of(d, source), code=d.code) for d in read.schema)
 
 
 def graph(context: Context, package: Package) -> list[Package] | None:

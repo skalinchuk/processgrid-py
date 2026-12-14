@@ -3,10 +3,10 @@
 The worlds are drawn by ``tests.property.worlds``: documents of arbitrary JSON values (and of
 bytes), and manifests of every kind drawn from the specification's schemas, often wrong (missing
 references, cycles, values of another type, expressions with errors), with or without the files
-of their packages, an environment, a registry and the time. For every world, ``validate``
-returns diagnostics without raising; it returns the same diagnostics in the same order when it is
-given the same world again, rebuilt from copies of its data; and it returns them for the same
-documents and files given in another order.
+of their packages, an environment, a registry, the time and what the engine supports. For every
+world, ``validate`` returns diagnostics without raising; it returns the same diagnostics in the
+same order when it is given the same world again, rebuilt from copies of its data; and it returns
+them for the same documents and files given in another order.
 
 Diagnostics are compared by their ``repr``, so that a number written ``1`` and one written ``1.0``
 differ and every field of a diagnostic counts.
@@ -19,7 +19,8 @@ explicit example.
 
 Three seeded rules show that the properties catch what they are about: a rule that raises on a
 world of two manifests, one whose findings change from one validation to the next, and one whose
-findings name the manifest given first.
+findings name the manifest given first. The worlds reach the rules that need what the engine
+supports: each of them reports on some world drawn.
 
 Each property runs on the examples of the active Hypothesis profile; ``scripts/verify.sh
 property`` runs the profile "verify" of ``tests/property/conftest.py``, 2,000 examples of each.
@@ -28,10 +29,12 @@ property`` runs the profile "verify" of ``tests/property/conftest.py``, 2,000 ex
 import copy
 import itertools
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from hypothesis import currently_in_test_context, event, example, find, given, settings
+import pytest
+from hypothesis import Phase, currently_in_test_context, event, example, find, given, settings
 from hypothesis import strategies as st
 from tests.property.worlds import json_worlds, worlds
 
@@ -46,6 +49,7 @@ from processgrid.core.validator import (
     Registry,
     Rule,
     World,
+    discover,
     validate,
 )
 
@@ -109,7 +113,7 @@ def _copied(world: World, order: list[int] | None = None) -> World:
             ),
             world.registry.transition,
         )
-    return World(documents, files, world.environment, registry, world.now)
+    return World(documents, files, world.environment, registry, world.now, world.engine)
 
 
 @given(json_worlds())
@@ -186,3 +190,28 @@ def test_the_properties_catch_a_rule_that_depends_on_the_order_of_documents() ->
     world = find(worlds(), lambda w: _breaks(w, rules, order=True), settings=SEEDED)
     # The same world in its own order gives the same diagnostics: only the order breaks it.
     assert not _breaks(world, rules)
+
+
+REACHED = settings(max_examples=3000, database=None, phases=[Phase.generate])
+"""For a search of a world that reaches a rule: without shrinking, since any such world will do.
+
+A skill with a code implementation the schema accepts is drawn in about one world of a hundred,
+so the search stops early, and 3,000 worlds make a miss vanishingly unlikely.
+"""
+
+
+@pytest.mark.parametrize("code", ["PGV042", "PGV091", "PGV095"])
+def test_the_worlds_reach_the_rules_of_what_the_engine_supports(code: str) -> None:
+    rules = [registered for registered in discover() if registered.code == code]
+    assert [registered.needs for registered in rules] == [frozenset({"engine"})]
+
+    def reported(world: World) -> bool:
+        # Without an engine the rule is not checked: that world is passed over without validating.
+        return world.engine is not None and any(code in text for text in _diagnostics(world, rules))
+
+    world = find(worlds(), reported, settings=REACHED)
+    assert world.engine is not None
+    # The copy keeps the engine: the same world without it reports nothing of the rule.
+    assert _diagnostics(_copied(world), rules) == _diagnostics(world, rules)
+    without = replace(world, engine=None)
+    assert not any(code in text for text in _diagnostics(without, rules))

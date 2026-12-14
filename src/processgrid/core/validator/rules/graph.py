@@ -10,10 +10,16 @@ The calls of PGV035 and PGV036 are the references of skills, agents and processe
 the steps of a process, of the elements of a composite skill and of the skills and guardrails of an
 agent. A reference that does not resolve is no call. A cycle of calls is found by a depth-first
 search in the order of the manifests and of their references; the reference that closes the cycle
-is the one the search follows back to a manifest it is still inside.
+is the one the search follows back to a manifest it is still inside. A path of PGV035 passes
+through a ``parallel`` step only as its branches let it: with ``join: all`` every branch must
+finish without calling the cycle, with ``join: first`` one branch; the ``body`` of a ``map`` never
+stands in the way, since a ``map`` of an empty list does not run it.
+
+Every walk of a graph follows each step and edge a bounded number of times, so that the rules stay
+linear in the size of a process.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass
 
 from processgrid.core.cel.checker import closest
@@ -22,13 +28,17 @@ from processgrid.core.validator.context import Context
 from processgrid.core.validator.graphs import WAITS, Graph, Process, Route, Step, as_object
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest
-from processgrid.core.validator.scope import process_scope
+
+
+def _process(context: Context, manifest: Manifest) -> Process:
+    """Return the graphs of ``manifest``, a process, made once; without the facts of its scope."""
+    return context.memo((Process.of, manifest.source), lambda: Process.of(manifest.value["spec"]))
 
 
 def _processes(context: Context) -> Iterator[tuple[Manifest, Process]]:
     for manifest in context.manifests:
         if manifest.kind == "Process":
-            yield manifest, process_scope(context, manifest).process
+            yield manifest, _process(context, manifest)
 
 
 def _quoted(names: list[str]) -> str:
@@ -39,8 +49,11 @@ def _quoted(names: list[str]) -> str:
 def identifier_repeated(context: Context) -> Iterator[Finding]:
     """Report every step whose identifier another step of the process has."""
     for manifest, process in _processes(context):
+        named: dict[str, list[Step]] = {}
         for step in process.steps:
-            others = [other for other in process.steps if other.id == step.id and other is not step]
+            named.setdefault(step.id, []).append(step)
+        for step in process.steps:
+            others = [other for other in named[step.id] if other is not step]
             if others:
                 yield Finding(
                     source=manifest.source,
@@ -120,18 +133,25 @@ def step_unreachable(context: Context) -> Iterator[Finding]:
                     )
 
 
-def reach[T](starts: list[T], follow: Callable[[T], list[T]], bound: int) -> list[T]:
-    """Return ``starts`` and every node reached from them along ``follow``, in ``bound`` steps.
+def reach[T: Hashable](
+    starts: Iterable[T], follow: Callable[[T], Iterable[T]], bound: int
+) -> list[T]:
+    """Return ``starts`` and every node reached from them along ``follow``, each once, in order.
 
-    With ``bound`` the number of nodes, every node reachable at all is reached.
+    The walk goes out one layer of edges at a time, keeping only the nodes not found before, so
+    each node is followed once. With ``bound`` the number of nodes, every node reachable at all
+    is found: each layer but the last holds a node not found before. The bound also ends a walk
+    whose test of what was found has gone wrong.
     """
-    found = list(starts)
+    found = dict.fromkeys(starts)
+    layer = list(found)
     for _ in range(bound):
-        found += [target for node in found for target in follow(node) if target not in found]
-    return found
+        layer = list(dict.fromkeys(t for node in layer for t in follow(node) if t not in found))
+        found.update(dict.fromkeys(layer))
+    return list(found)
 
 
-def _may_end(graph: Graph) -> list[Step]:
+def _may_end(graph: Graph) -> set[Step]:
     """Return the steps of ``graph`` from which an end step may be reached (see the module)."""
     steps = list(graph.steps.values())
     ending = [
@@ -139,11 +159,11 @@ def _may_end(graph: Graph) -> list[Step]:
         for step in steps
         if step.kind == "end" or any(r.target not in graph.steps for r in step.routes())
     ]
-
-    def before(step: Step) -> list[Step]:
-        return [other for other in steps if any(t is step for t, _ in graph.edges(other))]
-
-    return reach(ending, before, len(steps))
+    before: dict[Step, list[Step]] = {step: [] for step in steps}
+    for step in steps:
+        for target, _ in graph.edges(step):
+            before[target].append(step)
+    return set(reach(ending, before.__getitem__, len(steps)))
 
 
 @rule("PGV033")
@@ -172,19 +192,67 @@ def components[T](nodes: list[T], edges: Callable[[T], list[T]]) -> list[list[T]
     the order of ``nodes``. An edge to a node that is not among ``nodes`` is left out.
     """
     position = {id(node): at for at, node in enumerate(nodes)}
+    adjacent = [
+        [position[id(target)] for target in edges(node) if id(target) in position] for node in nodes
+    ]
+    found = [
+        members
+        for members in _strongly_connected(adjacent)
+        if len(members) > 1 or members[0] in adjacent[members[0]]
+    ]
+    return [[nodes[at] for at in members] for members in sorted(found)]
 
-    def targets(at: int) -> list[int]:
-        return [position[id(target)] for target in edges(nodes[at]) if id(target) in position]
 
-    reaches = [set(reach(targets(at), targets, len(nodes))) for at in range(len(nodes))]
-    found: list[list[T]] = []
-    placed: set[int] = set()
-    for at in range(len(nodes)):
-        if at not in placed and at in reaches[at]:
-            members = [other for other in sorted(reaches[at]) if at in reaches[other]]
-            placed.update(members)
-            found.append([nodes[other] for other in members])
-    return found
+def _strongly_connected(adjacent: list[list[int]]) -> Iterator[list[int]]:
+    """Yield the strongly connected components of the graph ``adjacent``, each sorted.
+
+    Tarjan's algorithm, with an explicit stack of the nodes being visited and the next of their
+    edges to follow, so that a long chain does not exhaust the stack of the interpreter. Every node
+    and edge is followed once.
+    """
+    order: dict[int, int] = {}
+    low: dict[int, int] = {}
+    held: list[int] = []
+    holding: set[int] = set()
+
+    def enter(node: int) -> None:
+        order[node] = low[node] = len(order)
+        held.append(node)
+        holding.add(node)
+
+    # Each turn follows an edge or leaves a node, so a walk takes at most one turn for each node
+    # and edge; the count also ends a walk that has gone wrong.
+    turns = len(adjacent) + sum(len(targets) for targets in adjacent)
+    for root in range(len(adjacent)):
+        if root in order:
+            continue
+        enter(root)
+        visiting = [(root, 0)]
+        taken = 0
+        # A correct walk never uses up its turns: one more turn, or a count that never reaches
+        # them, is the same walk; only a walk gone wrong is ended by the count.
+        while visiting and taken < turns:  # pragma: no mutate - see above
+            taken += 1  # pragma: no mutate - see above
+            node, edge = visiting[-1]
+            if edge < len(adjacent[node]):
+                visiting[-1] = (node, edge + 1)
+                target = adjacent[node][edge]
+                if target not in order:
+                    enter(target)
+                    visiting.append((target, 0))
+                elif target in holding:
+                    low[node] = min(low[node], order[target])
+                continue
+            visiting.pop()
+            if visiting:
+                parent = visiting[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == order[node]:
+                at = held.index(node)
+                members = held[at:]
+                del held[at:]
+                holding.difference_update(members)
+                yield sorted(members)
 
 
 @rule("PGV034")
@@ -266,34 +334,48 @@ def _cycle(cycle: list[Manifest]) -> str:
 
 
 def _subprocess_calls(context: Context, manifest: Manifest) -> list[Call]:
-    process = process_scope(context, manifest).process
+    process = _process(context, manifest)
     pointers = {child(step.pointer, "uses") for step in process.steps if step.kind == "subprocess"}
     return [call for call in calls(context, manifest) if call.pointer in pointers]
 
 
-def _ends_without(graph: Graph, blocked: set[Step]) -> bool:
-    """Return whether an end step of ``graph`` is reachable from its start, avoiding ``blocked``."""
-    start = graph.steps.get(graph.start)
-    open_steps = [step for step in graph.steps.values() if step not in blocked]
+def _finishes(graph: Graph, calling: set[str]) -> bool:
+    """Return whether a run of ``graph`` can reach an end step without a call of ``calling``.
+
+    ``calling`` holds the pointers of the ``uses`` of the ``subprocess`` steps that call a process
+    of the cycle. A path passes through such a step only by making the call. It passes through a
+    ``parallel`` step with ``join: all`` only when every branch can finish without such a call,
+    since every branch runs to its end; with ``join: first`` when one branch can, since the step
+    completes with the first branch and cancels the others. The ``body`` of a ``map`` is no
+    obstacle: a ``map`` of an empty list completes without running it.
+    """
+
+    def passes(step: Step) -> bool:
+        if step.kind == "subprocess":
+            return child(step.pointer, "uses") not in calling
+        if step.kind == "parallel":
+            done = [_finishes(branch, calling) for branch in step.graphs]
+            return any(done) if step.value.get("join") == "first" else all(done)
+        return True
+
+    # Each step is judged once, so that a parallel step reached by many edges is walked once.
+    passing = {step: passes(step) for step in graph.steps.values()}
 
     def after(step: Step) -> list[Step]:
-        return [target for target, _ in graph.edges(step) if target in open_steps]
+        return [target for target, _ in graph.edges(step) if passing[target]]
 
-    found = reach([start] if start in open_steps else [], after, len(open_steps))
+    start = graph.steps.get(graph.start)
+    found = reach([start] if start is not None and passing[start] else [], after, len(passing))
     return any(step.kind == "end" for step in found)
 
 
 def _can_end(context: Context, manifest: Manifest, cycle: list[Manifest]) -> bool:
     """Return whether ``manifest`` can end without calling a process of ``cycle``."""
     on_cycle = {id(member) for member in cycle}
-    process = process_scope(context, manifest).process
-    blocked = {
-        step
-        for step in process.graphs[0].steps.values()
-        for call in _subprocess_calls(context, manifest)
-        if call.pointer == child(step.pointer, "uses") and id(call.callee) in on_cycle
+    calling = {
+        call.pointer for call in _subprocess_calls(context, manifest) if id(call.callee) in on_cycle
     }
-    return _ends_without(process.graphs[0], blocked)
+    return _finishes(_process(context, manifest).graphs[0], calling)
 
 
 @rule("PGV035")

@@ -53,9 +53,6 @@ EVERY_TYPE = frozenset({"null", "boolean", "string", "number", "integer", "array
 
 _DEFINITION = re.compile(r"#/\$defs/([^/]+)")
 
-# The largest power of ten a bound or a step may have for the search of a multiple between the
-# bounds; beyond it the integers of the exact arithmetic would grow without use.
-
 type _Schema = dict[str, JsonValue]
 
 
