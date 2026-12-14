@@ -1,0 +1,1068 @@
+# Worlds and verdicts for the rules of the section "Expressions and scope" of docs/validation.md.
+entries:
+
+- id: static-pgv025-one-path-skips-step
+  rule: PGV025
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: done is reached from route by its default without passing review, so review is not certain to have completed there.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: review
+              default: done
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+            done:
+              kind: end
+              output:
+                label: ${ steps.review.output.label }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV025
+      pointer: /spec/steps/done/output/label
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv025-near-every-path-passes
+  rule: PGV025
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: Every path to fast and to slow passes review and leaves it by its completion edge, so its output is in their scope.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: route
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: fast
+              default: slow
+            fast:
+              kind: end
+              output:
+                label: ${ steps.review.output.label }
+            slow:
+              kind: end
+              output:
+                label: ${ steps.review.output.label }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv025-after-failure-edge
+  rule: PGV025
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: recover is reached only along the failure edge of review, so the facts there hold review with error and its output is not certain.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError: recover
+            recover:
+              kind: end
+              output:
+                label: ${ steps.review.output.label }
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV025
+      pointer: /spec/steps/recover/output/label
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv025-step-inside-map-body
+  rule: PGV025
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: A step after a map reads the output of the map, never the steps inside its body, so weigh is not in the scope of done.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 1
+              body:
+                start: weigh
+                steps:
+                  weigh:
+                    kind: skill
+                    uses: ask@^1.0
+                    next: fin
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output:
+                label: ${ steps.weigh.output.label }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV025
+      pointer: /spec/steps/done/output/label
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv025-composite-reads-later-element
+  rule: PGV025
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: An element reads the outputs of the elements listed before it only, and second is listed after first.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: first
+              uses: echo@^1.0
+              with: ${ steps.second.output }
+            - id: second
+              uses: echo@^1.0
+            result: ${ steps.second.output }
+      skills/echo.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: echo
+          version: 1.0.0
+        spec:
+          description: Answers the request echo.
+          input: {}
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV025
+      pointer: /spec/implementation/steps/0/with
+      source: skills/pipeline.yaml
+      severity: error
+
+- id: static-pgv025-near-composite-reads-earlier-element
+  rule: PGV025
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: The second element reads the output of the first, which is listed before it.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: first
+              uses: echo@^1.0
+            - id: second
+              uses: echo@^1.0
+              with: ${ steps.first.output }
+            result: ${ steps.second.output }
+      skills/echo.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: echo
+          version: 1.0.0
+        spec:
+          description: Answers the request echo.
+          input: {}
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv026-error-where-output-known
+  rule: PGV026
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: done is reached only by the completion edge of review, so review is in its scope with its output, and its failure is not known there.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError: recover
+            recover:
+              kind: end
+              output: {}
+            done:
+              kind: end
+              output:
+                failure: ${ steps.review.error }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV026
+      pointer: /spec/steps/done/output/failure
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv026-error-of-uncertain-step
+  rule: PGV026
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: review is not in the scope of done but has an onError, so reading its failure there is reported as this rule.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: review
+              default: done
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError: recover
+            recover:
+              kind: end
+              output: {}
+            done:
+              kind: end
+              output:
+                failure: ${ steps.review.error }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV026
+      pointer: /spec/steps/done/output/failure
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv026-near-error-in-handler
+  rule: PGV026
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: recover is reached only through the onError of review, where the scope holds its failure.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError: recover
+            recover:
+              kind: end
+              output:
+                cause: ${ steps.review.error.type }
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv027-step-named-null
+  rule: PGV027
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: null is a keyword of the expression profile, so a step named null could never be read as steps.null.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: 'null'
+          steps:
+            'null':
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV027
+      pointer: /spec/steps/null
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv027-step-named-in
+  rule: PGV027
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: in is a keyword of the expression profile, which the rule forbids as a step identifier although no expression reads it.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: in
+          steps:
+            in:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV027
+      pointer: /spec/steps/in
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv027-near-keyword-prefix
+  rule: PGV027
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: nullCheck begins with a keyword but is not one, so it is a valid step identifier.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: nullCheck
+          steps:
+            nullCheck:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv028-as-input
+  rule: PGV028
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: 'The name in as cannot name the item: input is the name of a scope of the process.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              as: input
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV028
+      pointer: /spec/steps/each/as
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv028-as-math
+  rule: PGV028
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: 'The name in as cannot name the item: math is the namespace of functions and never a variable.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              as: math
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV028
+      pointer: /spec/steps/each/as
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv028-as-let
+  rule: PGV028
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: 'The name in as cannot name the item: let is a reserved word of the expression profile, not an identifier.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              as: let
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV028
+      pointer: /spec/steps/each/as
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv028-shadows-enclosing-map
+  rule: PGV028
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: The inner map names its item row, which is already the name in as of the map that encloses it.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              rows:
+                type: array
+                items:
+                  type: array
+                  items:
+                    type: integer
+            required:
+            - rows
+            additionalProperties: false
+          output: {}
+          start: outer
+          steps:
+            outer:
+              kind: map
+              items: ${ input.rows }
+              as: row
+              concurrency: 1
+              body:
+                start: inner
+                steps:
+                  inner:
+                    kind: map
+                    items: ${ row }
+                    as: row
+                    concurrency: 1
+                    body:
+                      start: leaf
+                      steps:
+                        leaf:
+                          kind: end
+                          output: {}
+                    next: fin
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV028
+      pointer: /spec/steps/outer/body/steps/inner/as
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv028-near-distinct-nested-names
+  rule: PGV028
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: The inner map names its item cell, distinct from row of the enclosing map and from every scope.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              rows:
+                type: array
+                items:
+                  type: array
+                  items:
+                    type: integer
+            required:
+            - rows
+            additionalProperties: false
+          output: {}
+          start: outer
+          steps:
+            outer:
+              kind: map
+              items: ${ input.rows }
+              as: row
+              concurrency: 1
+              body:
+                start: inner
+                steps:
+                  inner:
+                    kind: map
+                    items: ${ row }
+                    as: cell
+                    concurrency: 1
+                    body:
+                      start: leaf
+                      steps:
+                        leaf:
+                          kind: end
+                          output: {}
+                    next: fin
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv028-near-explicit-item
+  rule: PGV028
+  section:
+    file: docs/validation.md
+    heading: Expressions and scope
+  reason: item is the default name of the item and may be written explicitly.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              as: item
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid

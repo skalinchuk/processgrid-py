@@ -1,0 +1,1507 @@
+# Worlds and verdicts for the rules of the section "Identity and reference resolution" of docs/validation.md.
+entries:
+
+- id: static-pgv012-two-processes-same-version
+  rule: PGV012
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: Two processes share the name intake and the version 1.0.0, so each is reported at its metadata.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      processes/intake-copy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV012
+      pointer: /metadata
+      source: processes/intake-copy.yaml
+      severity: error
+    - code: PGV012
+      pointer: /metadata
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv012-two-environments-same-name
+  rule: PGV012
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: Environment is not versioned, so two environments named prod collide by name alone, whatever their content.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      environments/prod-eu.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          principals:
+          - user:avery.lab
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV012
+      pointer: /metadata
+      source: environments/prod-eu.yaml
+      severity: error
+    - code: PGV012
+      pointer: /metadata
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv012-near-other-version
+  rule: PGV012
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: Two processes of one name with different versions are two versions of one manifest and do not collide.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      processes/intake-next.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.1.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv012-near-other-kind
+  rule: PGV012
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A skill and a process may share a name and a version, because the rule compares manifests of the same kind only.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          description: Answers the request intake.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv013-reference-name-64
+  rule: PGV013
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The name inside the reference has 64 characters, one more than a name may have; no manifest can carry such a name, so the reference also resolves to nothing.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: sample-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV013
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV015
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv013-near-reference-name-63
+  rule: PGV013
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A name of exactly 63 characters is within the limit, and the skill of that name resolves.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: sample-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/long.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: sample-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+          version: 1.0.0
+        spec:
+          description: Answers the request sample-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv014-lower-above-upper
+  rule: PGV014
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The range >=2.0.0 <1.0.0 admits no version, and with no version admitted the reference also resolves to no skill.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: ask@>=2.0.0 <1.0.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV014
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV015
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv014-empty-tilde-intersection
+  rule: PGV014
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: ~1.2 admits only versions below 1.3.0 and >=1.3.0 only versions from it, so together they admit none.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: ask@~1.2 >=1.3.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.2.5
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV014
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV015
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv014-near-single-version
+  rule: PGV014
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The range >=1.0.0 <=1.0.0 admits exactly the version 1.0.0, which the skill has.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: ask@>=1.0.0 <=1.0.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv015-skill-missing
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: No manifest of any kind is named weigh, so the reference of the skill step resolves to nothing.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: weigh@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV015
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv015-major-outside-range
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The only skill ask has the version 1.4.0, which ^2.0 does not admit.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: ask@^2.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.4.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV015
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv015-pre-release-not-named
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: ^1.0 admits no pre-release because none of its comparators names one, so the only version 1.1.0-rc.1 is not available to it.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.1.0-rc.1
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV015
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv015-near-pre-release-named
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A comparator that names a pre-release of 1.1.0 lets the range admit 1.1.0-rc.1.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: ask@>=1.1.0-rc.1 <2.0.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.1.0-rc.1
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv015-trigger-target-missing
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The target of a trigger names a process by name, and no process is named intake.
+  given:
+    manifests:
+      triggers/manual.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: start-intake
+        spec:
+          type: manual
+          target:
+            process: intake
+            channel: stable
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV015
+      pointer: /spec/target/process
+      source: triggers/manual.yaml
+      severity: error
+
+- id: static-pgv015-binding-connection-missing
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The connection of a binding is a name of a Connection, and no connection is named lims-prod.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          connections:
+            lab-database:
+              connection: lims-prod
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV015
+      pointer: /spec/connections/lab-database/connection
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv015-policy-environment-missing
+  rule: PGV015
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The environments of a policy are names of Environment manifests, and no environment is named prod.
+  given:
+    manifests:
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            static: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV015
+      pointer: /spec/environments/0
+      source: policies/release.yaml
+      severity: error
+
+- id: static-pgv016-subprocess-uses-skill
+  rule: PGV016
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A subprocess step requires a process, and the only manifest named ask is a skill.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: subprocess
+              uses: ask@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV016
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv016-agent-step-uses-skill
+  rule: PGV016
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: An agent step requires an agent, and the only manifest named ask is a skill.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: agent
+              uses: ask@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV016
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv016-trigger-targets-agent
+  rule: PGV016
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The target of a trigger requires a process, and the only manifest named intake is an agent.
+  given:
+    manifests:
+      triggers/manual.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: start-intake
+        spec:
+          type: manual
+          target:
+            process: intake
+            channel: stable
+      agents/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          description: Decides as intake.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV016
+      pointer: /spec/target/process
+      source: triggers/manual.yaml
+      severity: error
+
+- id: static-pgv016-near-skill-step-uses-process
+  rule: PGV016
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A reference in the place of a skill may resolve to a process, which is then called as a skill with its own input and output types.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: weigh@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      processes/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv017-skill-and-agent
+  rule: PGV017
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A skill step allows a skill and an agent, and a skill and an agent named check both satisfy ^1.0.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: check@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/check.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: check
+          version: 1.0.0
+        spec:
+          description: Answers the request check.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+      agents/check.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: check
+          version: 1.0.0
+        spec:
+          description: Decides as check.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV017
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv017-near-subprocess-allows-process-only
+  rule: PGV017
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A subprocess step allows only a process, so a skill of the same name beside the process makes the reference neither ambiguous nor wrong.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: subprocess
+              uses: check@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/check.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: check
+          version: 1.0.0
+        spec:
+          description: Answers the request check.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+      processes/check.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: check
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv018-template-climbs-out
+  rule: PGV018
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: From skills/ the path ../../prompts/classify.md climbs above the root of the package; whether its absence is reported as well is left open, so further diagnostics are allowed.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: ../../prompts/classify.md
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV018
+      pointer: /spec/implementation/template/file
+      source: skills/classify.yaml
+      severity: error
+    additionalDiagnostics: allowed
+
+- id: static-pgv018-near-climbs-within
+  rule: PGV018
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: From skills/ the path ../prompts/classify.md climbs to the root of the package and stays inside it, and the file exists.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: ../prompts/classify.md
+    files:
+      prompts/classify.md: |
+        Classify the sample.
+  expect:
+    outcome: valid
+
+- id: static-pgv019-template-missing
+  rule: PGV019
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The files of the package are given and prompts/classify.md is not among them, so the referenced file does not exist.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: prompts/classify.md
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV019
+      pointer: /spec/implementation/template/file
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv019-path-is-directory
+  rule: PGV019
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: prompts/classify.md is a directory because a file lies inside it, and a file reference must name a regular file.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: prompts/classify.md
+    files:
+      skills/prompts/classify.md/notes.txt: |
+        Notes.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV019
+      pointer: /spec/implementation/template/file
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv019-agent-instructions-missing
+  rule: PGV019
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The instructions of an agent are a file reference whose file is not among the files of the package.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions:
+            file: triage.md
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV019
+      pointer: /spec/instructions/file
+      source: agents/triage.yaml
+      severity: error
+
+- id: static-pgv019-near-resolved-from-manifest
+  rule: PGV019
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: A file reference is resolved against the directory of the manifest, so prompts/classify.md written in skills/ names skills/prompts/classify.md, which exists.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: prompts/classify.md
+    files:
+      skills/prompts/classify.md: |
+        Classify the sample.
+  expect:
+    outcome: valid
+
+- id: static-pgv020-template-not-utf8
+  rule: PGV020
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The byte 0xFF never occurs in UTF-8, so a prompt template made of it is not UTF-8 text.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: classify.md
+    files:
+      skills/classify.md:
+        type: bytes
+        base64: Q2xhc3NpZnkg/w==
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV020
+      pointer: /spec/implementation/template/file
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv020-instructions-latin1
+  rule: PGV020
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The instructions hold the byte 0xE9 alone, the Latin-1 form of é, which is not UTF-8.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions:
+            file: triage.md
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+    files:
+      agents/triage.md:
+        type: bytes
+        base64: Q2Fm6Q==
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV020
+      pointer: /spec/instructions/file
+      source: agents/triage.yaml
+      severity: error
+
+- id: static-pgv020-near-utf8-bytes
+  rule: PGV020
+  section:
+    file: docs/validation.md
+    heading: Identity and reference resolution
+  reason: The bytes 0xC3 0xA9 are é in UTF-8, so the template given as bytes is UTF-8 text.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: classify.md
+    files:
+      skills/classify.md:
+        type: bytes
+        base64: Q2Fmw6k=
+  expect:
+    outcome: valid

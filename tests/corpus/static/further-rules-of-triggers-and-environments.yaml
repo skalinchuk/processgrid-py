@@ -1,0 +1,1823 @@
+# Worlds and verdicts for the rules of the section "Further rules of triggers and environments" of docs/validation.md.
+entries:
+
+- id: static-pgv096-channel-missing
+  rule: PGV096
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The environment has the channel stable for intake, and the trigger names canary.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: intake-api
+        spec:
+          type: api
+          target:
+            process: intake
+            channel: canary
+          mode: async
+    environment:
+      name: prod
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV096
+      pointer: /spec/target/channel
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv096-near-channel-exists
+  rule: PGV096
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The environment has the channel stable for intake.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: intake-api
+        spec:
+          type: api
+          target:
+            process: intake
+            channel: stable
+          mode: async
+    environment:
+      name: prod
+  expect:
+    outcome: valid
+
+- id: static-pgv097-unknown-zone
+  rule: PGV097
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: Europe/Atlantis has the form of a zone name but is not a zone of the IANA database.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 30 2 * * *
+          timeZone: Europe/Atlantis
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV097
+      pointer: /spec/timeZone
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv097-near-three-part-zone
+  rule: PGV097
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: America/Argentina/Buenos_Aires is a zone of the IANA database.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 30 2 * * *
+          timeZone: America/Argentina/Buenos_Aires
+  expect:
+    outcome: valid
+
+- id: static-pgv098-minute-60
+  rule: PGV098
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: 'The cron expression is wrong in one field: the minute 60 is outside 0 to 59.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 60 2 * * *
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV098
+      pointer: /spec/schedule/cron
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv098-weekday-7
+  rule: PGV098
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: 'The cron expression is wrong in one field: the day of the week is from 0 to 6, so 7 is out of range.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 0 2 * * 7
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV098
+      pointer: /spec/schedule/cron
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv098-reversed-range
+  rule: PGV098
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: 'The cron expression is wrong in one field: the range 5-1 has its upper end first.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 0 5-1 * * *
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV098
+      pointer: /spec/schedule/cron
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv098-step-zero
+  rule: PGV098
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: 'The cron expression is wrong in one field: a step must be greater than zero.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: '*/0 * * * *'
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV098
+      pointer: /spec/schedule/cron
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv098-day-zero
+  rule: PGV098
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: 'The cron expression is wrong in one field: the day of the month is from 1 to 31.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 0 0 0 * *
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV098
+      pointer: /spec/schedule/cron
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv098-near-field-limits
+  rule: PGV098
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: Every field is at an end of its range, with steps and lists that the grammar allows.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: cron
+            cron: 0,59 */23 1-31 12 0-6/2
+  expect:
+    outcome: valid
+
+- id: static-pgv099-once-in-the-past
+  rule: PGV099
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The only firing lies before the time of the deployment, so the trigger never fires; a warning, so the set stays valid.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: once
+            at: '2026-01-01T08:00:00Z'
+    now: '2026-12-14T09:00:00Z'
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV099
+      pointer: /spec/schedule/at
+      source: triggers/intake.yaml
+      severity: warning
+
+- id: static-pgv099-near-once-in-the-future
+  rule: PGV099
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The firing lies after the time of the deployment.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: once
+            at: '2027-01-01T08:00:00+01:00'
+    now: '2026-12-14T09:00:00Z'
+  expect:
+    outcome: valid
+
+- id: static-pgv100-step-missing
+  rule: PGV100
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: audit has no step named weigh.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      processes/audit.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: audit
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Audit
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - group:auditors
+              next: done
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: on-audit
+        spec:
+          type: state
+          target:
+            process: intake
+            channel: stable
+          process: audit
+          events:
+          - step-completed
+          steps:
+          - weigh
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV100
+      pointer: /spec/steps/0
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv100-task-event-on-end-step
+  rule: PGV100
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: Task events concern human steps, and done is an end step.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      processes/audit.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: audit
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Audit
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - group:auditors
+              next: done
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: on-audit
+        spec:
+          type: state
+          target:
+            process: intake
+            channel: stable
+          process: audit
+          events:
+          - task-created
+          steps:
+          - done
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV100
+      pointer: /spec/steps/0
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv100-near-task-event-on-human
+  rule: PGV100
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: review is a human step of audit, which has task events.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      processes/audit.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: audit
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Audit
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - group:auditors
+              next: done
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: on-audit
+        spec:
+          type: state
+          target:
+            process: intake
+            channel: stable
+          process: audit
+          events:
+          - task-created
+          steps:
+          - review
+  expect:
+    outcome: valid
+
+- id: static-pgv101-restarts-itself
+  rule: PGV101
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: Every run of intake starts, and each start would start another run of intake; a warning, so the set stays valid.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: again
+        spec:
+          type: state
+          target:
+            process: intake
+            channel: stable
+          process: intake
+          events:
+          - run-started
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV101
+      pointer: /spec/target
+      source: triggers/intake.yaml
+      severity: warning
+
+- id: static-pgv101-near-failed-runs-only
+  rule: PGV101
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: Not every run of intake fails, so a trigger on run-failed does not start runs without end.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: again
+        spec:
+          type: state
+          target:
+            process: intake
+            channel: stable
+          process: intake
+          events:
+          - run-failed
+  expect:
+    outcome: valid
+
+- id: static-pgv102-trigger-type-undeclared
+  rule: PGV102
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: No package of the set declares the trigger type lab/mention.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/chat.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: chat
+        spec:
+          type: channel
+          target:
+            process: intake
+            channel: stable
+          channel: lab/mention
+          input: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV102
+      pointer: /spec/channel
+      source: triggers/chat.yaml
+      severity: error
+
+- id: static-pgv103-config-missing-member
+  rule: PGV103
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The configuration schema requires room, and the config is empty, reported at the config object.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            lab/mention:
+              description: A mention in the laboratory chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: object
+                properties:
+                  text:
+                    type: string
+                required:
+                - text
+                additionalProperties: false
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/chat.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: chat
+        spec:
+          type: channel
+          target:
+            process: intake
+            channel: stable
+          channel: lab/mention
+          config: {}
+          input: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV103
+      pointer: /spec/config
+      source: triggers/chat.yaml
+      severity: error
+
+- id: static-pgv103-config-wrong-type
+  rule: PGV103
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: room must be a string and is a number, reported at the member.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            lab/mention:
+              description: A mention in the laboratory chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: object
+                properties:
+                  text:
+                    type: string
+                required:
+                - text
+                additionalProperties: false
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/chat.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: chat
+        spec:
+          type: channel
+          target:
+            process: intake
+            channel: stable
+          channel: lab/mention
+          config:
+            room: 12
+          input: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV103
+      pointer: /spec/config/room
+      source: triggers/chat.yaml
+      severity: error
+
+- id: static-pgv103-near-valid-config
+  rule: PGV103
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The config has the room its declaration requires.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            lab/mention:
+              description: A mention in the laboratory chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: object
+                properties:
+                  text:
+                    type: string
+                required:
+                - text
+                additionalProperties: false
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/chat.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: chat
+        spec:
+          type: channel
+          target:
+            process: intake
+            channel: stable
+          channel: lab/mention
+          config:
+            room: bench-requests
+          input: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv104-context-string
+  rule: PGV104
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The context schema of a trigger type must be a record, and this one is a string.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            lab/mention:
+              description: A mention in the laboratory chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: string
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV104
+      pointer: /spec/triggerTypes/lab~1mention/context
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv104-context-map
+  rule: PGV104
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The context schema of a trigger type must be a record, and this one is a map, whose keys are not declared.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            lab/mention:
+              description: A mention in the laboratory chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: object
+                additionalProperties:
+                  type: string
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV104
+      pointer: /spec/triggerTypes/lab~1mention/context
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv104-near-open-record
+  rule: PGV104
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: An open record is a record.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            lab/mention:
+              description: A mention in the laboratory chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: object
+                properties:
+                  text:
+                    type: string
+                required:
+                - text
+                additionalProperties: true
+  expect:
+    outcome: valid
+
+- id: static-pgv105-unknown-user
+  rule: PGV105
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: user:robin.lab is not among the principals of the environment.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          principals:
+          - user:avery.lab
+          - group:lab-technicians
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: start-intake
+        spec:
+          type: manual
+          target:
+            process: intake
+            channel: stable
+          allowed:
+          - group:lab-technicians
+          - user:robin.lab
+    environment:
+      name: prod
+      principals:
+      - user:avery.lab
+      - group:lab-technicians
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV105
+      pointer: /spec/allowed/1
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv105-user-is-not-group
+  rule: PGV105
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The environment has the user lab-technicians, not a group of that name, and a principal is its kind and its identifier together.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          principals:
+          - user:lab-technicians
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: start-intake
+        spec:
+          type: manual
+          target:
+            process: intake
+            channel: stable
+          allowed:
+          - group:lab-technicians
+    environment:
+      name: prod
+      principals:
+      - user:lab-technicians
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV105
+      pointer: /spec/allowed/0
+      source: triggers/intake.yaml
+      severity: error
+
+- id: static-pgv105-near-principals-from-host
+  rule: PGV105
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: An environment without principals leaves them to its host, so the rule has no list to check against and nothing is reported.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+      triggers/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: start-intake
+        spec:
+          type: manual
+          target:
+            process: intake
+            channel: stable
+          allowed:
+          - user:robin.lab
+    environment:
+      name: prod
+  expect:
+    outcome: valid
+
+- id: static-pgv122-assignee-missing
+  rule: PGV122
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: group:night-shift is written literally and is not a principal of the environment.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Check the sample
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - group:night-shift
+              next: done
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          principals:
+          - group:lab-technicians
+    environment:
+      name: prod
+      principals:
+      - group:lab-technicians
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV122
+      pointer: /spec/steps/review/assignees/0
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv122-escalation-assignee-missing
+  rule: PGV122
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The assignees of an escalation are checked as well, and user:robin.lab does not exist.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Check the sample
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - group:lab-technicians
+              next: done
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees:
+                - user:robin.lab
+                timeout: 4h
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          principals:
+          - group:lab-technicians
+    environment:
+      name: prod
+      principals:
+      - group:lab-technicians
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV122
+      pointer: /spec/steps/review/onTimeout/assignees/0
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv122-near-computed-assignee
+  rule: PGV122
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: An assignee that is an expression is not written literally and is resolved only when the step runs.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              who:
+                type: string
+            required:
+            - who
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Check the sample
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - ${ input.who }
+              next: done
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          principals:
+          - group:lab-technicians
+    environment:
+      name: prod
+      principals:
+      - group:lab-technicians
+  expect:
+    outcome: valid
+
+- id: static-pgv106-drift-with-digest-inputs
+  rule: PGV106
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: The policy of prod has a drift gate, and prod keeps only digests of inputs.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          payloadCapture:
+            inputs: digest
+            outputs: full
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            evaluation:
+              suites:
+              - accuracy
+            drift:
+              suite: accuracy
+              metrics:
+              - match
+              window: 1d
+              maxDrift: 0.1
+    environment:
+      name: prod
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV106
+      pointer: /spec/payloadCapture
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv106-near-default-capture
+  rule: PGV106
+  section:
+    file: docs/validation.md
+    heading: Further rules of triggers and environments
+  reason: Without payloadCapture both inputs and outputs are kept in full.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            evaluation:
+              suites:
+              - accuracy
+            drift:
+              suite: accuracy
+              metrics:
+              - match
+              window: 1d
+              maxDrift: 0.1
+    environment:
+      name: prod
+  expect:
+    outcome: valid
