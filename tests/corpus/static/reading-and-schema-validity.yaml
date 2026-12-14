@@ -1362,7 +1362,7 @@ entries:
   section:
     file: docs/validation.md
     heading: Reading and schema validity
-  reason: null is a value of a schema whose type is nullable, so the const has a declared type.
+  reason: "null is a value of a schema whose type is nullable, so the const has a declared type. Corrected: the end step gave the output {}, which lacks the required note and is not assignable to the output type (PGV021), so the world was not minimal; it now gives note: null."
   given:
     manifests:
       processes/intake.yaml:
@@ -1391,7 +1391,8 @@ entries:
           steps:
             done:
               kind: end
-              output: {}
+              output:
+                note: null
   expect:
     outcome: valid
 
@@ -1400,7 +1401,7 @@ entries:
   section:
     file: docs/validation.md
     heading: Reading and schema validity
-  reason: A number whose fractional part is zero is an integer however it is written, so 2.0 has the declared type integer.
+  reason: "A number whose fractional part is zero is an integer however it is written, so 2.0 has the declared type integer. Corrected: the end step gave the output {}, which lacks the required grams and is not assignable to the output type (PGV021), so the world was not minimal; it now gives grams: 2."
   given:
     manifests:
       processes/intake.yaml:
@@ -1427,7 +1428,8 @@ entries:
           steps:
             done:
               kind: end
-              output: {}
+              output:
+                grams: 2
   expect:
     outcome: valid
 

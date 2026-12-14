@@ -1375,7 +1375,7 @@ entries:
   section:
     file: docs/validation.md
     heading: Further rules of triggers and environments
-  reason: An environment without principals leaves them to its host, so the rule has no list to check against and nothing is reported.
+  reason: "An environment without principals leaves them to its host, and the host provides user:robin.lab, so the entry exists and nothing is reported. Corrected: the context E gave no principals, which the case format reads as an empty list (\"A list that is left out is empty\"), so the host provided no principal and PGV105 was due; the context now lists the host's user:robin.lab."
   given:
     manifests:
       processes/intake.yaml:
@@ -1419,6 +1419,8 @@ entries:
           - user:robin.lab
     environment:
       name: prod
+      principals:
+      - user:robin.lab
   expect:
     outcome: valid
 
