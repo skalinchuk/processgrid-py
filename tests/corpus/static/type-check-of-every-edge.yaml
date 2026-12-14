@@ -1,0 +1,1866 @@
+# Worlds and verdicts for the rules of the section "Type-check of every edge" of docs/validation.md.
+entries:
+
+- id: static-pgv021-with-string-for-number
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The type of the with is a record whose grams is the literal 'heavy', which the number that the skill's input type requires does not admit.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with:
+                grams: heavy
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          description: Answers the request weigh.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+            required:
+            - grams
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/weigh/with
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-with-left-out
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A step without with passes the empty object, which lacks the member grams that the skill requires, and the diagnostic is then at the step.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          description: Answers the request weigh.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+            required:
+            - grams
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/weigh
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-near-with-left-out-optional
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The empty object passed by a step without with is assignable to an input type whose members are all optional.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          description: Answers the request weigh.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv021-plain-path-keeps-bounds
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A plain path keeps the bounds of the scope it reads, so grams of at most 500 is not assignable to grams of at most 100.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0
+                maximum: 500
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with:
+                grams: ${ input.grams }
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          description: Answers the request weigh.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0
+                maximum: 100
+            required:
+            - grams
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/weigh/with
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-near-plain-path-within-bounds
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A plain path keeps the bounds of the scope it reads, so grams between 0 and 500 is assignable to grams between 0 and 1000.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0
+                maximum: 500
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with:
+                grams: ${ input.grams }
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          description: Answers the request weigh.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0
+                maximum: 1000
+            required:
+            - grams
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv021-end-output-number-for-boolean
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The output of the end step gives accepted the literal 1, and the output type of the process requires a boolean.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              accepted:
+                type: boolean
+            required:
+            - accepted
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output:
+                accepted: 1
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/done/output
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-end-output-extra-member
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The type of an object value is a closed record with a required property for each member, so the extra member note is not admitted by a closed output type that does not declare it.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              accepted:
+                type: boolean
+            required:
+            - accepted
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output:
+                accepted: true
+                note: ok
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/done/output
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-initial-state-below-minimum
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The literal -1 of initialState is below the minimum 0 of the field count of the state type.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              count:
+                type: integer
+                minimum: 0
+            required:
+            - count
+            additionalProperties: false
+          initialState:
+            count: -1
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/initialState
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-set-computed-loses-bounds
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A computed arithmetic result carries no bounds, so state.count - 1 is an integer without minimum and not assignable to a field of minimum 0.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              count:
+                type: integer
+                minimum: 0
+            required:
+            - count
+            additionalProperties: false
+          initialState:
+            count: 0
+          start: lower
+          steps:
+            lower:
+              kind: set
+              assign:
+                count: ${ state.count - 1 }
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/lower/assign/count
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-near-set-literal-in-bounds
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The literal 5 assigned to count is within its bounds of 0 and 10.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              count:
+                type: integer
+                minimum: 0
+                maximum: 10
+            required:
+            - count
+            additionalProperties: false
+          initialState:
+            count: 0
+          start: raise
+          steps:
+            raise:
+              kind: set
+              assign:
+                count: 5
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv021-payload-without-payload-type
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The error type rejected declares no payload type, so a failure that gives it a payload is not assignable.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            rejected:
+              description: The sample was rejected.
+          start: reject
+          steps:
+            reject:
+              kind: end
+              fail:
+                error: rejected
+                payload:
+                  reason: late
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/reject/fail
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-near-failure-without-payload
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A failure without payload of an error type without a payload type gives no payload, which is what the error type has.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            rejected:
+              description: The sample was rejected.
+          start: reject
+          steps:
+            reject:
+              kind: end
+              fail:
+                error: rejected
+                message: Rejected.
+  expect:
+    outcome: valid
+
+- id: static-pgv021-failure-missing-payload
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A failure without payload is checked as the closed empty object, which lacks the member reason that the payload type requires.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            rejected:
+              description: The sample was rejected.
+              payload:
+                type: object
+                properties:
+                  reason:
+                    type: string
+                required:
+                - reason
+                additionalProperties: false
+          start: reject
+          steps:
+            reject:
+              kind: end
+              fail:
+                error: rejected
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/reject/fail
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-webhook-payload-untyped
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A webhook without input passes the payload of its context, which without a payload type is any JSON value and so not assignable to a closed empty input type; with no input the diagnostic is at /spec.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/hook.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: intake-hook
+        spec:
+          type: webhook
+          target:
+            process: intake
+            channel: stable
+          signature:
+            scheme: none
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec
+      source: triggers/hook.yaml
+      severity: error
+
+- id: static-pgv021-near-webhook-with-input
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A webhook whose input is the empty object passes a closed empty record, which the closed empty input type of the process admits.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/hook.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: intake-hook
+        spec:
+          type: webhook
+          target:
+            process: intake
+            channel: stable
+          signature:
+            scheme: none
+          input: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv021-trigger-input-above-maximum
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The literal 600 given as grams is above the maximum 500 of the input type of the target process.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0
+                maximum: 500
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/nightly.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: nightly
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: interval
+            interval: 1h
+          input:
+            grams: 600
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/input
+      source: triggers/nightly.yaml
+      severity: error
+
+- id: static-pgv021-timeout-answer-not-form
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The answer of onTimeout with action complete must have the form type, and the string 'no' is not a boolean.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Approve the sample
+              form:
+                type: object
+                properties:
+                  approved:
+                    type: boolean
+                required:
+                - approved
+                additionalProperties: false
+              assignees:
+              - group:lab-technicians
+              timeout: 1d
+              onTimeout:
+                action: complete
+                answer:
+                  approved: 'no'
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/steps/review/onTimeout/answer
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv021-near-timeout-answer-form
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The answer of onTimeout is a record with the boolean approved, which has the form type.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Approve the sample
+              form:
+                type: object
+                properties:
+                  approved:
+                    type: boolean
+                required:
+                - approved
+                additionalProperties: false
+              assignees:
+              - group:lab-technicians
+              timeout: 1d
+              onTimeout:
+                action: complete
+                answer:
+                  approved: false
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv021-composite-result
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The result of the composite skill is the output of ask, whose label is a string, and the output type of the composite skill requires an integer.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties:
+              label:
+                type: integer
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: ask
+              uses: ask@^1.0
+            result: ${ steps.ask.output }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/implementation/result
+      source: skills/pipeline.yaml
+      severity: error
+
+- id: static-pgv021-guardrail-output-not-verdict
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The output of a guardrail must be assignable to the verdict type, which requires pass, and the output of screen has only ok.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+            guardrails:
+            - uses: screen@^1.0
+              check: output
+      skills/screen.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: screen
+          version: 1.0.0
+        spec:
+          description: Runs the code of screen.
+          input: {}
+          output:
+            type: object
+            properties:
+              ok:
+                type: boolean
+            required:
+            - ok
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/policy/guardrails/0/uses
+      source: agents/triage.yaml
+      severity: error
+
+- id: static-pgv021-near-guardrail-verdict
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A guardrail whose output type is the verdict type, and whose input type is unconstrained, is assignable on both of its edges.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+            guardrails:
+            - uses: screen@^1.0
+              check: output
+      skills/screen.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: screen
+          version: 1.0.0
+        spec:
+          description: Runs the code of screen.
+          input: {}
+          output:
+            type: object
+            properties:
+              pass:
+                type: boolean
+              reason:
+                type: string
+            required:
+            - pass
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid
+
+- id: static-pgv021-guardrail-input
+  rule: PGV021
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: An input guardrail receives the input of the agent, the closed empty object, which lacks the sampleId that the guardrail requires.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+            guardrails:
+            - uses: screen@^1.0
+              check: input
+      skills/screen.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: screen
+          version: 1.0.0
+        spec:
+          description: Runs the code of screen.
+          input:
+            type: object
+            properties:
+              sampleId:
+                type: string
+            required:
+            - sampleId
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              pass:
+                type: boolean
+              reason:
+                type: string
+            required:
+            - pass
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV021
+      pointer: /spec/policy/guardrails/0/uses
+      source: agents/triage.yaml
+      severity: error
+
+- id: static-pgv023-map-items-integer
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The items of a map must be a list, and input.count is an integer.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              count:
+                type: integer
+            required:
+            - count
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.count }
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV023
+      pointer: /spec/steps/each/items
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv023-near-map-items-list
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The items of the map are a list of integers.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv023-when-string
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The when of a case must be a bool, and input.name is a string.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              name:
+                type: string
+            required:
+            - name
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.name }
+                next: done
+              default: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV023
+      pointer: /spec/steps/route/cases/0/when
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv023-near-when-comparison
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A comparison of a string with a string literal is a bool.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              name:
+                type: string
+            required:
+            - name
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.name == 'urgent' }
+                next: done
+              default: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv023-timestamp-plain-string
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A wait timestamp must be a timestamp or a string of the format date-time, and input.due is a string without a format.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              due:
+                type: string
+            required:
+            - due
+            additionalProperties: false
+          output: {}
+          start: hold
+          steps:
+            hold:
+              kind: wait
+              until:
+                type: timestamp
+                timestamp: ${ input.due }
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV023
+      pointer: /spec/steps/hold/until/timestamp
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv023-near-timestamp-date-time
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A string of the format date-time is accepted where a wait timestamp is required.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              due:
+                type: string
+                format: date-time
+            required:
+            - due
+            additionalProperties: false
+          output: {}
+          start: hold
+          steps:
+            hold:
+              kind: wait
+              until:
+                type: timestamp
+                timestamp: ${ input.due }
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv023-assignee-integer
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: An assignee written as an expression must be a string, and input.shift is an integer.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              shift:
+                type: integer
+            required:
+            - shift
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Check the sample
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - ${ input.shift }
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV023
+      pointer: /spec/steps/review/assignees/0
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv023-near-assignee-concatenation
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: Concatenating 'user:' with a string is a string, which an assignee written as an expression requires.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              who:
+                type: string
+            required:
+            - who
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Check the sample
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - ${ 'user:' + input.who }
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv023-event-filter-string
+  rule: PGV023
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The filter of a trigger must be a bool, and trigger.topic of an event is a string.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/received.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: received
+        spec:
+          type: event
+          target:
+            process: intake
+            channel: stable
+          topic: lab.samples.received
+          filter: ${ trigger.topic }
+          input: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV023
+      pointer: /spec/filter
+      source: triggers/received.yaml
+      severity: error
+
+- id: static-pgv024-records-without-discriminator
+  rule: PGV024
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The two end steps of the body give records that no required constant tells apart, so their types form no union of the profile and the map step is warned about; the warning does not make the set invalid.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 2
+              body:
+                start: route
+                steps:
+                  route:
+                    kind: branch
+                    cases:
+                    - when: ${ item > 0 }
+                      next: pos
+                    default: neg
+                  pos:
+                    kind: end
+                    output:
+                      positive: 1
+                  neg:
+                    kind: end
+                    output:
+                      negative: 1
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV024
+      pointer: /spec/steps/each
+      source: processes/intake.yaml
+      severity: warning
+
+- id: static-pgv024-two-integer-literals
+  rule: PGV024
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: The end steps give the literals 1 and 2, two distinct types whose type sets are both the integers, so their union is not one of the profile and the map step is warned about.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 2
+              body:
+                start: route
+                steps:
+                  route:
+                    kind: branch
+                    cases:
+                    - when: ${ item > 0 }
+                      next: pos
+                    default: neg
+                  pos:
+                    kind: end
+                    output: 1
+                  neg:
+                    kind: end
+                    output: 2
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV024
+      pointer: /spec/steps/each
+      source: processes/intake.yaml
+      severity: warning
+
+- id: static-pgv024-near-discriminated-records
+  rule: PGV024
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: Each end step gives a record whose required member sign is fixed to a distinct constant, so the types form a discriminated union.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 2
+              body:
+                start: route
+                steps:
+                  route:
+                    kind: branch
+                    cases:
+                    - when: ${ item > 0 }
+                      next: pos
+                    default: neg
+                  pos:
+                    kind: end
+                    output:
+                      sign: pos
+                  neg:
+                    kind: end
+                    output:
+                      sign: neg
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv024-near-disjoint-scalars
+  rule: PGV024
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: A literal integer and a literal string have disjoint type sets, so the two outputs form a union of the profile.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 2
+              body:
+                start: route
+                steps:
+                  route:
+                    kind: branch
+                    cases:
+                    - when: ${ item > 0 }
+                      next: pos
+                    default: neg
+                  pos:
+                    kind: end
+                    output: 1
+                  neg:
+                    kind: end
+                    output: none
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv024-near-same-type
+  rule: PGV024
+  section:
+    file: docs/validation.md
+    heading: Type-check of every edge
+  reason: Two end steps whose values have one and the same type give that type, and no union is formed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 2
+              body:
+                start: route
+                steps:
+                  route:
+                    kind: branch
+                    cases:
+                    - when: ${ item > 0 }
+                      next: pos
+                    default: neg
+                  pos:
+                    kind: end
+                    output:
+                      seen: true
+                  neg:
+                    kind: end
+                    output:
+                      seen: true
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid

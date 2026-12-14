@@ -1,0 +1,1483 @@
+# Worlds and verdicts for the rules of the section "Further rules of processes" of docs/validation.md.
+entries:
+
+- id: static-pgv076-one-branch
+  rule: PGV076
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A parallel step needs at least two branches and has one.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches:
+                only:
+                  start: fin
+                  steps:
+                    fin:
+                      kind: end
+                      output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV076
+      pointer: /spec/steps/fan/branches
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv076-no-branch
+  rule: PGV076
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A parallel step with an empty map of branches has none.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV076
+      pointer: /spec/steps/fan/branches
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv077-neither-output-nor-fail
+  rule: PGV077
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The schema accepts an end step with neither member, and the rule requires exactly one of output and fail.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV077
+      pointer: /spec/steps/done
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv077-both-output-and-fail
+  rule: PGV077
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: An end step that has both output and fail does not have exactly one of them.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            rejected:
+              description: The sample was rejected.
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+              fail:
+                error: rejected
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV077
+      pointer: /spec/steps/done
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv078-state-without-initial
+  rule: PGV078
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A process with a state type must give initialState.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              n:
+                type: integer
+            required:
+            - n
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV078
+      pointer: /spec
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv079-initial-without-state
+  rule: PGV079
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: initialState of a process without a state type has nothing to set.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          initialState:
+            n: 0
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV079
+      pointer: /spec/initialState
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv079-set-without-state
+  rule: PGV079
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A set step in a process without a state type has nothing to set, even when it assigns no field.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: bump
+          steps:
+            bump:
+              kind: set
+              assign: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV079
+      pointer: /spec/steps/bump
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv080-open-state
+  rule: PGV080
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The state type is an open record, not a closed one.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              n:
+                type: integer
+            required:
+            - n
+            additionalProperties: true
+          initialState:
+            n: 0
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV080
+      pointer: /spec/state
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv080-state-is-integer
+  rule: PGV080
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A state type of the kind number is not a record at all.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: integer
+          initialState: 0
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV080
+      pointer: /spec/state
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv080-near-closed-state
+  rule: PGV080
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A closed record with an initialState of its type is a valid state.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              n:
+                type: integer
+            required:
+            - n
+            additionalProperties: false
+          initialState:
+            n: 0
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv081-unknown-field
+  rule: PGV081
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The state has the field n and no field count.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              n:
+                type: integer
+            required:
+            - n
+            additionalProperties: false
+          initialState:
+            n: 0
+          start: bump
+          steps:
+            bump:
+              kind: set
+              assign:
+                count: 1
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV081
+      pointer: /spec/steps/bump/assign/count
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv082-retry-on-undeclared
+  rule: PGV082
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A skill step can fail with core error types only, and sample-rejected is not one.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              retry:
+                maxAttempts: 3
+                retryOn:
+                - sample-rejected
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV082
+      pointer: /spec/steps/weigh/retry/retryOn/0
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv082-near-retry-on-timeout
+  rule: PGV082
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: timeout is a core error type, the failure of a step whose timeout has passed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              retry:
+                maxAttempts: 3
+                retryOn:
+                - timeout
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv082-near-subprocess-declared-error
+  rule: PGV082
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A subprocess step can fail with the error types its process declares, and child declares child-failed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: subprocess
+              uses: child@^1.0
+              retry:
+                maxAttempts: 2
+                retryOn:
+                - child-failed
+              next: done
+            done:
+              kind: end
+              output: {}
+      processes/child.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: child
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            child-failed:
+              description: The child could not finish.
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv082-subprocess-undeclared-error
+  rule: PGV082
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: child declares no error type named child-lost, and it is not a core error type.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: subprocess
+              uses: child@^1.0
+              retry:
+                maxAttempts: 2
+                retryOn:
+                - child-lost
+              next: done
+            done:
+              kind: end
+              output: {}
+      processes/child.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: child
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            child-failed:
+              description: The child could not finish.
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV082
+      pointer: /spec/steps/call/retry/retryOn/0
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv083-end-fails-undeclared
+  rule: PGV083
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The end step fails with rejected, which the process does not declare in errors.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: reject
+          steps:
+            reject:
+              kind: end
+              fail:
+                error: rejected
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV083
+      pointer: /spec/steps/reject/fail/error
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv083-on-error-fails-undeclared
+  rule: PGV083
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: A failure given by onError must name an error type of the process too, and weigh-failed is not declared.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            rejected:
+              description: The sample was rejected.
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError:
+                error: weigh-failed
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV083
+      pointer: /spec/steps/weigh/onError/error
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv083-near-declared
+  rule: PGV083
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The onError fails the run with rejected, which the process declares.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            rejected:
+              description: The sample was rejected.
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError:
+                error: rejected
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv084-declares-timeout
+  rule: PGV084
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: timeout is a core error type and cannot be declared by a process.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            timeout:
+              description: Took too long.
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV084
+      pointer: /spec/errors/timeout
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv084-near-similar-name
+  rule: PGV084
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: timeout-exceeded is not a core error type.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          errors:
+            timeout-exceeded:
+              description: Took too long.
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv085-step-timeout-zero
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The timeout of a step must be greater than zero, and 0s is not.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              timeout: 0s
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV085
+      pointer: /spec/steps/weigh/timeout
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv085-backoff-delay-zero
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The delay of a backoff must be greater than zero; 0h0m0s is zero although it has three components.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              retry:
+                maxAttempts: 3
+                backoff:
+                  delay: 0h0m0s
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV085
+      pointer: /spec/steps/weigh/retry/backoff/delay
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv085-schedule-interval-zero
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The interval of a schedule must be greater than zero.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/often.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: often
+        spec:
+          type: schedule
+          target:
+            process: intake
+            channel: stable
+          schedule:
+            type: interval
+            interval: 0ms
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV085
+      pointer: /spec/schedule/interval
+      source: triggers/often.yaml
+      severity: error
+
+- id: static-pgv085-api-timeout-zero
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The timeout of an api trigger must be greater than zero.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      triggers/api.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: intake-api
+        spec:
+          type: api
+          target:
+            process: intake
+            channel: stable
+          mode: sync
+          timeout: 0s
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV085
+      pointer: /spec/timeout
+      source: triggers/api.yaml
+      severity: error
+
+- id: static-pgv085-near-due-in-zero
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: dueIn is not among the durations that must be greater than zero, so a task due at once is allowed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: human
+              title: Check the sample
+              form:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+                additionalProperties: false
+              assignees:
+              - group:lab-technicians
+              dueIn: 0s
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv085-near-one-millisecond
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: 1ms is greater than zero.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              timeout: 1ms
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv086-max-delay-below-delay
+  rule: PGV086
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: maxDelay 5s is less than the delay 10s beside it.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              retry:
+                maxAttempts: 3
+                backoff:
+                  delay: 10s
+                  maxDelay: 5s
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV086
+      pointer: /spec/steps/weigh/retry/backoff/maxDelay
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv086-units-compared-by-value
+  rule: PGV086
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: 'Durations are compared by value: 59s is less than 1m.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              retry:
+                maxAttempts: 3
+                backoff:
+                  delay: 1m
+                  maxDelay: 59s
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV086
+      pointer: /spec/steps/weigh/retry/backoff/maxDelay
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv086-near-equal-in-other-units
+  rule: PGV086
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: 60s equals 1m, so maxDelay is not less than delay.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              retry:
+                maxAttempts: 3
+                backoff:
+                  delay: 1m
+                  maxDelay: 60s
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv085-drift-window-zero
+  rule: PGV085
+  section:
+    file: docs/validation.md
+    heading: Further rules of processes
+  reason: The window of a drift gate must be greater than zero.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            evaluation:
+              suites:
+              - accuracy
+            drift:
+              suite: accuracy
+              metrics:
+              - match
+              window: 0d
+              maxDrift: 0.1
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV085
+      pointer: /spec/gates/drift/window
+      source: policies/release.yaml
+      severity: error

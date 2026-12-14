@@ -1,0 +1,566 @@
+# Worlds and verdicts for the rules of the section "Reachability" of docs/validation.md.
+entries:
+
+- id: static-pgv029-body-reuses-identifier
+  rule: PGV029
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: Step identifiers are unique across the whole process, sub-graphs included, so done in the body of the map and done of the process are both reported.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 1
+              body:
+                start: done
+                steps:
+                  done:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV029
+      pointer: /spec/steps/done
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV029
+      pointer: /spec/steps/each/body/steps/done
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv029-two-parallel-branches
+  rule: PGV029
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: The two branches of a parallel step both name a step fin, and each occurrence is reported.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches:
+                left:
+                  start: fin
+                  steps:
+                    fin:
+                      kind: end
+                      output: {}
+                right:
+                  start: fin
+                  steps:
+                    fin:
+                      kind: end
+                      output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV029
+      pointer: /spec/steps/fan/branches/left/steps/fin
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV029
+      pointer: /spec/steps/fan/branches/right/steps/fin
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv029-near-distinct-identifiers
+  rule: PGV029
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: Every step of the process and of its branches has its own identifier.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches:
+                left:
+                  start: fin
+                  steps:
+                    fin:
+                      kind: end
+                      output: {}
+                right:
+                  start: finRight
+                  steps:
+                    finRight:
+                      kind: end
+                      output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv030-case-next-misspelt
+  rule: PGV030
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: The next of the case names finsh, and no step of the process has that identifier.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: finsh
+              default: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV030
+      pointer: /spec/steps/route/cases/0/next
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv030-on-error-missing
+  rule: PGV030
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: An onError that is a step identifier must name a step, and recover names none.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError: recover
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV030
+      pointer: /spec/steps/review/onError
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv030-branch-default-missing
+  rule: PGV030
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: The default of the branch names skip, and no step has that identifier.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: done
+              default: skip
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV030
+      pointer: /spec/steps/route/default
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv031-body-routes-to-process-step
+  rule: PGV031
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: A sub-graph is left only through its end steps, and the case in the body of the map routes to done of the process.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 1
+              body:
+                start: route
+                steps:
+                  route:
+                    kind: branch
+                    cases:
+                    - when: ${ item > 0 }
+                      next: done
+                    default: fin
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV031
+      pointer: /spec/steps/each/body/steps/route/cases/0/next
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv031-process-routes-into-body
+  rule: PGV031
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: A sub-graph is entered only through its start, and the case of the process routes to fin inside the body of the map; the map itself is then reached by nothing.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: fin
+              default: done
+            each:
+              kind: map
+              items: ${ [1, 2] }
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV032
+      pointer: /spec/steps/each
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV031
+      pointer: /spec/steps/route/cases/0/next
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv032-orphan-end
+  rule: PGV032
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: No edge leads to orphan from the start of the process.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+            orphan:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV032
+      pointer: /spec/steps/orphan
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv032-orphan-in-body
+  rule: PGV032
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: Every graph is checked from its own start, and no edge of the body leads to spare.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              values:
+                type: array
+                items:
+                  type: integer
+            required:
+            - values
+            additionalProperties: false
+          output: {}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: ${ input.values }
+              concurrency: 1
+              body:
+                start: fin
+                steps:
+                  fin:
+                    kind: end
+                    output: {}
+                  spare:
+                    kind: end
+                    output: {}
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV032
+      pointer: /spec/steps/each/body/steps/spare
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv032-near-reached-by-failure-edge
+  rule: PGV032
+  section:
+    file: docs/validation.md
+    heading: Reachability
+  reason: recover is reached along the failure edge of review, which is an edge of the graph.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: review
+          steps:
+            review:
+              kind: skill
+              uses: ask@^1.0
+              next: done
+              onError: recover
+            recover:
+              kind: end
+              output: {}
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid

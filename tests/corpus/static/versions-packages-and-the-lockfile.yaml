@@ -1,0 +1,2485 @@
+# Worlds and verdicts for the rules of the section "Versions, packages and the lockfile" of docs/validation.md.
+entries:
+
+- id: static-pgv058-integer-above-double
+  rule: PGV058
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 9007199254740993 is not a double, so canonical JSON would write it as 9007199254740992 and the number does not survive the round trip.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              count:
+                type: integer
+                maximum: 9007199254740993
+            required:
+            - count
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV058
+      pointer: /spec/input/properties/count/maximum
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv058-long-decimal
+  rule: PGV058
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 0.10000000000000000001 is nearest to the double written 0.1, a different number, so it does not survive the round trip.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0.10000000000000000001
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV058
+      pointer: /spec/input/properties/grams/minimum
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv058-near-largest-exact-integer
+  rule: PGV058
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 9007199254740992 is exactly a double and canonical JSON writes it unchanged.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              count:
+                type: integer
+                maximum: 9007199254740992
+            required:
+            - count
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv058-near-one-tenth
+  rule: PGV058
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 0.1 is written back as 0.1, whose value is the value of the text, so it survives the round trip.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 0.1
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv059-changed-content-same-version
+  rule: PGV059
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: intake 1.0.0 is in the registry with another content, here differing only in its description, so its digest differs and the version must change.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+          description: Receives samples at the front desk.
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV059
+      pointer: /metadata/version
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv059-near-same-content
+  rule: PGV059
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: Applying a manifest whose digest is that of the version in the registry changes nothing and succeeds.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+  expect:
+    outcome: valid
+
+- id: static-pgv060-build-metadata-only
+  rule: PGV060
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 1.0.0+build.2 differs from 1.0.0+build.1 in the registry only in build metadata; whether the same application is also reported as another digest for the same version is left open, so further diagnostics are allowed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0+build.2
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0+build.1
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV060
+      pointer: /metadata/version
+      source: processes/intake.yaml
+      severity: error
+    additionalDiagnostics: allowed
+
+- id: static-pgv060-near-patch-version
+  rule: PGV060
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 1.0.1 differs from 1.0.0 in its patch number, not only in build metadata.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.1
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+  expect:
+    outcome: valid
+
+- id: static-pgv061-draft-to-released
+  rule: PGV061
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 'The transition from draft to released is not in the table of transitions: a draft is not validated, verified or released in one step.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: draft
+      transition:
+        kind: Process
+        name: intake
+        version: 1.0.0
+        to: released
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV061
+      pointer: /metadata/version
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv061-retired-is-final
+  rule: PGV061
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 'The transition from retired to released is not in the table of transitions: retired is final.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: retired
+      transition:
+        kind: Process
+        name: intake
+        version: 1.0.0
+        to: released
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV061
+      pointer: /metadata/version
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv061-released-to-verified
+  rule: PGV061
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 'The transition from released to verified is not in the table of transitions: a released version never returns to verified.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+      transition:
+        kind: Process
+        name: intake
+        version: 1.0.0
+        to: verified
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV061
+      pointer: /metadata/version
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv061-near-released-to-deprecated
+  rule: PGV061
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The transition from released to deprecated is allowed and has no condition.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+      transition:
+        kind: Process
+        name: intake
+        version: 1.0.0
+        to: deprecated
+  expect:
+    outcome: valid
+
+- id: static-pgv061-near-deprecated-to-released
+  rule: PGV061
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The transition from deprecated to released is allowed and has no condition.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: deprecated
+      transition:
+        kind: Process
+        name: intake
+        version: 1.0.0
+        to: released
+  expect:
+    outcome: valid
+
+- id: static-pgv062-new-required-input
+  rule: PGV062
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: 1.1.0 requires a member that the closed empty input of 1.0.0 does not give, a breaking change, yet it satisfies ^1.0.0; the condition of the transition fails too, so its diagnostic is allowed beside this one.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.1.0
+        spec:
+          input:
+            type: object
+            properties:
+              sampleId:
+                type: string
+            required:
+            - sampleId
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.1.0
+          spec:
+            input:
+              type: object
+              properties:
+                sampleId:
+                  type: string
+              required:
+              - sampleId
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: verified
+      transition:
+        kind: Process
+        name: intake
+        version: 1.1.0
+        to: released
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV062
+      pointer: /metadata/version
+      source: processes/intake.yaml
+      severity: error
+    additionalDiagnostics: allowed
+
+- id: static-pgv062-near-major-version
+  rule: PGV062
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The breaking change is released as 2.0.0, which ^1.0.0 does not admit.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 2.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              sampleId:
+                type: string
+            required:
+            - sampleId
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 2.0.0
+          spec:
+            input:
+              type: object
+              properties:
+                sampleId:
+                  type: string
+              required:
+              - sampleId
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: verified
+      transition:
+        kind: Process
+        name: intake
+        version: 2.0.0
+        to: released
+  expect:
+    outcome: valid
+
+- id: static-pgv063-draft
+  rule: PGV063
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The channel stable points to a draft version, which a channel may not point to.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+    environment:
+      name: prod
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: draft
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV063
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv063-verified-without-allow-unreleased
+  rule: PGV063
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The channel stable points to a verified version, and no policy of the environment allows unreleased versions, which a channel may not point to.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+    environment:
+      name: prod
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: verified
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV063
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv063-retired
+  rule: PGV063
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The channel stable points to a retired version, which a channel may not point to.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+    environment:
+      name: prod
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: retired
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV063
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv063-version-not-in-registry
+  rule: PGV063
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The channel points to 2.0.0, a version of intake that does not exist in the registry.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 2.0.0
+    environment:
+      name: prod
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV063
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv063-near-released
+  rule: PGV063
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A released version satisfies an environment to which no policy applies, and the channel may point to it.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+    environment:
+      name: prod
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: released
+  expect:
+    outcome: valid
+
+- id: static-pgv064-deprecated-pointer
+  rule: PGV064
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A channel may point to a deprecated version, but it is warned about, and the warning leaves the set valid.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+    environment:
+      name: prod
+    registry:
+      versions:
+      - manifest:
+          apiVersion: processgrid/v1alpha1
+          kind: Process
+          metadata:
+            name: intake
+            version: 1.0.0
+          spec:
+            input:
+              type: object
+              properties: {}
+              additionalProperties: false
+            output: {}
+            start: done
+            steps:
+              done:
+                kind: end
+                output: {}
+        state: deprecated
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV064
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: warning
+
+- id: static-pgv065-package-manifest-elsewhere
+  rule: PGV065
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: config/package.yaml holds a Package manifest but is not processgrid.yaml, so it is a misplaced descriptor inside the package lab.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      config/package.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab-extra
+          version: 1.0.0
+        spec: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV065
+      pointer: ''
+      source: config/package.yaml
+      severity: error
+
+- id: static-pgv066-listed-path-missing
+  rule: PGV066
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: manifests lists triggers, and no file of the package lies at or under that path.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          manifests:
+          - processes
+          - triggers
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV066
+      pointer: /spec/manifests/1
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv066-near-listed-file
+  rule: PGV066
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A listed path may be a file that holds one manifest, and processes/intake.yaml is one.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          manifests:
+          - processes/intake.yaml
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: valid
+
+- id: static-pgv067-depends-on-itself
+  rule: PGV067
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The package lab names itself among its dependencies, a cycle closed by that entry.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            lab: ^1.0
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV067
+      pointer: /spec/dependencies/lab
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv068-no-version-satisfies
+  rule: PGV068
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The only version of units is 1.0.0, which ^2.0 does not admit, so the dependencies cannot be resolved.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            units: ^2.0
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec: {}
+    files:
+      lab/README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV068
+      pointer: /spec/dependencies/units
+      source: lab/processgrid.yaml
+      severity: error
+
+- id: static-pgv068-near-satisfied
+  rule: PGV068
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: units 1.0.0 satisfies ^1.0, so the dependencies resolve.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            units: ^1.0
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec: {}
+    files:
+      lab/README.md: |
+        The laboratory package.
+  expect:
+    outcome: valid
+
+- id: static-pgv069-export-missing
+  rule: PGV069
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The package exports the skill weigh, and holds no skill of that name.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - weigh
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV069
+      pointer: /spec/exports/skills/0
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv069-export-other-kind
+  rule: PGV069
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: weigh is exported as a skill, but the package holds only a process of that name.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - weigh
+      processes/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV069
+      pointer: /spec/exports/skills/0
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv069-near-export-present
+  rule: PGV069
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The package holds the process weigh that it exports.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          exports:
+            processes:
+            - weigh
+      processes/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: weigh
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv070-two-dependencies-export-scale
+  rule: PGV070
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: alpha and beta both export a skill named scale and lab depends on both, so each entry of dependencies is reported; their versions differ, so no two manifests share an identity.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            alpha: ^1.0
+            beta: ^1.0
+      lab/processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      alpha/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: alpha
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+      alpha/skills/scale.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Runs the code of scale.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      beta/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: beta
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+      beta/skills/scale.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 2.0.0
+        spec:
+          description: Runs the code of scale.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV070
+      pointer: /spec/dependencies/alpha
+      source: lab/processgrid.yaml
+      severity: error
+    - code: PGV070
+      pointer: /spec/dependencies/beta
+      source: lab/processgrid.yaml
+      severity: error
+
+- id: static-pgv070-near-one-exports
+  rule: PGV070
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: Only alpha exports scale; beta holds a skill of that name privately, which lab cannot see.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            alpha: ^1.0
+            beta: ^1.0
+      lab/processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      alpha/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: alpha
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+      alpha/skills/scale.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Runs the code of scale.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      beta/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: beta
+          version: 1.0.0
+        spec: {}
+      beta/skills/scale.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 2.0.0
+        spec:
+          description: Runs the code of scale.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid
+
+- id: static-pgv071-effect-without-namespace
+  rule: PGV071
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A package may not declare an effect without a namespace; those names belong to the core effects.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          effects:
+            centrifuge.start:
+              description: Start a run of the centrifuge.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV071
+      pointer: /spec/effects/centrifuge.start
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv071-effect-in-other-namespace
+  rule: PGV071
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: lab may not declare an effect in the namespace of the package tools.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          effects:
+            tools/centrifuge.start:
+              description: Start a run of the centrifuge.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV071
+      pointer: /spec/effects/tools~1centrifuge.start
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv071-connection-type-without-namespace
+  rule: PGV071
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A package may not declare a connection type without a namespace, because those names are kept for built-in types.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          connectionTypes:
+            lims:
+              description: Records.
+              configuration:
+                type: object
+                properties:
+                  host:
+                    type: string
+                required:
+                - host
+                additionalProperties: false
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV071
+      pointer: /spec/connectionTypes/lims
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv071-adapter-in-other-namespace
+  rule: PGV071
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The adapter tools/http is in the namespace of tools, not of the declaring package lab.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          adapters:
+            tools/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: false
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV071
+      pointer: /spec/adapters/tools~1http
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv071-trigger-type-in-other-namespace
+  rule: PGV071
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The trigger type chat/mention is in the namespace of chat, not of the declaring package lab.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          triggerTypes:
+            chat/mention:
+              description: A mention in the chat.
+              config:
+                type: object
+                properties:
+                  room:
+                    type: string
+                required:
+                - room
+                additionalProperties: false
+              context:
+                type: object
+                properties:
+                  text:
+                    type: string
+                required:
+                - text
+                additionalProperties: false
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV071
+      pointer: /spec/triggerTypes/chat~1mention
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv071-near-own-namespace
+  rule: PGV071
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: Every name the package lab declares is in its own namespace.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          effects:
+            lab/centrifuge.start:
+              description: Start a run of the centrifuge.
+          adapters:
+            lab/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: false
+  expect:
+    outcome: valid
+
+- id: static-pgv072-link-in-package
+  rule: PGV072
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The files of the package include a symbolic link, which is reported at the root of the descriptor.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+    files:
+      docs/guide.md: |
+        The guide.
+      docs/latest.md:
+        type: link
+        target: guide.md
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV072
+      pointer: ''
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv073-lockfile-names-other-package
+  rule: PGV073
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The lockfile at the root of lab names the package other in package.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+    files:
+      processgrid.lock: |
+        lockfileVersion: 1
+        package: other
+        packages: {}
+        references: []
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV073
+      pointer: /package
+      source: processgrid.lock
+      severity: error
+
+- id: static-pgv073-near-empty-graph
+  rule: PGV073
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A package without dependencies and references has a lockfile that names it and lists nothing.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+    files:
+      processgrid.lock: |
+        lockfileVersion: 1
+        package: lab
+        packages: {}
+        references: []
+  expect:
+    outcome: valid
+
+- id: static-pgv073-package-outside-graph
+  rule: PGV073
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: lab does not depend on units, so a lockfile of lab that lists units lists a package outside its graph, even with the right digest.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+    files:
+      lab/processgrid.lock: |
+        lockfileVersion: 1
+        package: lab
+        packages:
+          units:
+            version: 1.0.0
+            digest: sha256:5b09ecc24281c50f9a11b30e741ebf27a5b45249d7870912fa763501fd3cb491
+        references: []
+      units/skills/scale.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Weighs a sample on the bench balance.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact:
+              digest: sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+              name: lab-units
+              version: 1.0.0
+              module: lab_units.scale
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV073
+      pointer: /packages/units
+      source: lab/processgrid.lock
+      severity: error
+
+- id: static-pgv075-near-digests-match
+  rule: PGV075
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The lockfile records units with the digest of its descriptor and its one file, and the reference to scale with the digest of that skill, so it matches the package.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            units: ^1.0
+      lab/processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: scale@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+    files:
+      units/skills/scale.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Weighs a sample on the bench balance.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact:
+              digest: sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+              name: lab-units
+              version: 1.0.0
+              module: lab_units.scale
+      lab/processgrid.lock: |
+        lockfileVersion: 1
+        package: lab
+        packages:
+          units:
+            version: 1.0.0
+            digest: sha256:5b09ecc24281c50f9a11b30e741ebf27a5b45249d7870912fa763501fd3cb491
+        references:
+          - from: lab
+            kind: Skill
+            reference: scale@^1.0
+            package: units
+            version: 1.0.0
+            digest: sha256:14398d31dd52011a100f907d28bf1510f1604a092ab18e9b8b75b90621c7f802
+  expect:
+    outcome: valid
+
+- id: static-pgv075-reference-digest-wrong
+  rule: PGV075
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The digest recorded for the reference is not the digest of the skill scale 1.0.0.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            units: ^1.0
+      lab/processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: scale@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+    files:
+      units/skills/scale.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Weighs a sample on the bench balance.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact:
+              digest: sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+              name: lab-units
+              version: 1.0.0
+              module: lab_units.scale
+      lab/processgrid.lock: |
+        lockfileVersion: 1
+        package: lab
+        packages:
+          units:
+            version: 1.0.0
+            digest: sha256:5b09ecc24281c50f9a11b30e741ebf27a5b45249d7870912fa763501fd3cb491
+        references:
+          - from: lab
+            kind: Skill
+            reference: scale@^1.0
+            package: units
+            version: 1.0.0
+            digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV075
+      pointer: /references/0/digest
+      source: lab/processgrid.lock
+      severity: error
+
+- id: static-pgv075-package-digest-wrong
+  rule: PGV075
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The digest recorded for units is not the digest of that package.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            units: ^1.0
+      lab/processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: scale@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+    files:
+      units/skills/scale.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Weighs a sample on the bench balance.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact:
+              digest: sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+              name: lab-units
+              version: 1.0.0
+              module: lab_units.scale
+      lab/processgrid.lock: |
+        lockfileVersion: 1
+        package: lab
+        packages:
+          units:
+            version: 1.0.0
+            digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+        references:
+          - from: lab
+            kind: Skill
+            reference: scale@^1.0
+            package: units
+            version: 1.0.0
+            digest: sha256:14398d31dd52011a100f907d28bf1510f1604a092ab18e9b8b75b90621c7f802
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV075
+      pointer: /packages/units/digest
+      source: lab/processgrid.lock
+      severity: error
+
+- id: static-pgv074-reference-recorded-twice
+  rule: PGV074
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The second entry of references has the from, kind and reference of the first; it also records a version and a digest that do not match, whose diagnostics are allowed beside this one.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            units: ^1.0
+      lab/processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: scale@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      units/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: units
+          version: 1.0.0
+        spec:
+          exports:
+            skills:
+            - scale
+    files:
+      units/skills/scale.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: scale
+          version: 1.0.0
+        spec:
+          description: Weighs a sample on the bench balance.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact:
+              digest: sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+              name: lab-units
+              version: 1.0.0
+              module: lab_units.scale
+      lab/processgrid.lock: |
+        lockfileVersion: 1
+        package: lab
+        packages:
+          units:
+            version: 1.0.0
+            digest: sha256:5b09ecc24281c50f9a11b30e741ebf27a5b45249d7870912fa763501fd3cb491
+        references:
+          - from: lab
+            kind: Skill
+            reference: scale@^1.0
+            package: units
+            version: 1.0.0
+            digest: sha256:14398d31dd52011a100f907d28bf1510f1604a092ab18e9b8b75b90621c7f802
+          - from: lab
+            kind: Skill
+            reference: scale@^1.0
+            package: units
+            version: 1.0.1
+            digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV074
+      pointer: /references/1
+      source: lab/processgrid.lock
+      severity: error
+    additionalDiagnostics: allowed
+
+- id: static-pgv121-open-adapter-configuration
+  rule: PGV121
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: The root of the configuration schema of the adapter lab/http is an open record.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          adapters:
+            lab/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: true
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV121
+      pointer: /spec/adapters/lab~1http/configuration
+      source: processgrid.yaml
+      severity: error
+
+- id: static-pgv121-adapter-configuration-string
+  rule: PGV121
+  section:
+    file: docs/validation.md
+    heading: Versions, packages and the lockfile
+  reason: A configuration schema of the kind string is not a record at all.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          adapters:
+            lab/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: string
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV121
+      pointer: /spec/adapters/lab~1http/configuration
+      source: processgrid.yaml
+      severity: error

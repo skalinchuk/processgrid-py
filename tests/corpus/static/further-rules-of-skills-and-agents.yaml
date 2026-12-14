@@ -1,0 +1,901 @@
+# Worlds and verdicts for the rules of the section "Further rules of skills and agents" of docs/validation.md.
+entries:
+
+- id: static-pgv088-inline-placeholder-unbound
+  rule: PGV088
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: The inline template has the placeholder sample, and the skill has no variables.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Classify {{ sample }}.
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV088
+      pointer: /spec/implementation/template
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv088-file-placeholder-unbound
+  rule: PGV088
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: The template file has the placeholder sample, and variables bind only note.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          input:
+            type: object
+            properties:
+              note:
+                type: string
+            required:
+            - note
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template:
+              file: classify.md
+            variables:
+              note: ${ input.note }
+    files:
+      skills/classify.md: |
+        Classify {{sample}} ({{ note }}).
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV088
+      pointer: /spec/implementation/template
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv088-near-not-a-placeholder
+  rule: PGV088
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: '{{ Note }} is not a placeholder, because a variable name begins with a lower-case letter, so it is text copied unchanged.'
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Keep {{ Note }} as written.
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: valid
+
+- id: static-pgv088-near-bound
+  rule: PGV088
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: The placeholder note names a variable of the skill.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          input:
+            type: object
+            properties:
+              note:
+                type: string
+            required:
+            - note
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: 'Classify: {{note}}'
+            variables:
+              note: ${ input.note }
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: valid
+
+- id: static-pgv089-unused-variable
+  rule: PGV089
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: No placeholder of the template names the variable note, which is a warning and leaves the skill valid.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          input:
+            type: object
+            properties:
+              note:
+                type: string
+            required:
+            - note
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Classify the sample.
+            variables:
+              note: ${ input.note }
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV089
+      pointer: /spec/implementation/variables/note
+      source: skills/classify.yaml
+      severity: warning
+
+- id: static-pgv090-python-plus
+  rule: PGV090
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: A python function is names separated by a dot, and + is not allowed.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: Scale+weigh
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV090
+      pointer: /spec/implementation/function
+      source: skills/lookup.yaml
+      severity: error
+
+- id: static-pgv090-java-nested-with-plus
+  rule: PGV090
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: A java function is a binary class name and a method separated by dots, with no +; whether the engine supports java is engine-specific, so further diagnostics are allowed.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: java
+            function: example.Lab+Inner.run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV090
+      pointer: /spec/implementation/function
+      source: skills/lookup.yaml
+      severity: error
+    additionalDiagnostics: allowed
+
+- id: static-pgv090-near-python-static-method
+  rule: PGV090
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: A python function may be a static method of a class, written class.method.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: Converter.convert
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid
+
+- id: static-pgv119-source-and-artifact
+  rule: PGV119
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: The code implementation names its code both as source and as an artifact.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            source:
+              file: lookup.py
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV119
+      pointer: /spec/implementation
+      source: skills/lookup.yaml
+      severity: error
+
+- id: static-pgv119-neither
+  rule: PGV119
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: The code implementation names its code neither as source nor as an artifact.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV119
+      pointer: /spec/implementation
+      source: skills/lookup.yaml
+      severity: error
+
+- id: static-pgv120-python-without-module
+  rule: PGV120
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: A python artifact must have a module, reported at the artifact when it is missing.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV120
+      pointer: /spec/implementation/artifact
+      source: skills/lookup.yaml
+      severity: error
+
+- id: static-pgv120-java-with-module
+  rule: PGV120
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: A java artifact must not have a module, reported at the module; whether the engine supports java is engine-specific, so further diagnostics are allowed.
+  given:
+    manifests:
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: java
+            function: example.lab.Weighing.weigh
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: example.lab
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV120
+      pointer: /spec/implementation/artifact/module
+      source: skills/lookup.yaml
+      severity: error
+    additionalDiagnostics: allowed
+
+- id: static-pgv092-adapter-undeclared
+  rule: PGV092
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: No package of the set declares the adapter lab/http.
+  given:
+    manifests:
+      skills/book.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: book
+          version: 1.0.0
+        spec:
+          description: Calls the remote operation book.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: remote
+            adapter: lab/http
+            endpoint: https://tools.lab.example/api
+            configuration:
+              operation: book-slot
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV092
+      pointer: /spec/implementation/adapter
+      source: skills/book.yaml
+      severity: error
+
+- id: static-pgv092-adapter-of-unrelated-package
+  rule: PGV092
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: tools declares tools/http, but the package lab of the skill does not depend on tools.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      lab/skills/book.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: book
+          version: 1.0.0
+        spec:
+          description: Calls the remote operation book.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: remote
+            adapter: tools/http
+            endpoint: https://tools.lab.example/api
+            configuration:
+              operation: book-slot
+      tools/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: tools
+          version: 1.0.0
+        spec:
+          adapters:
+            tools/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: false
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV092
+      pointer: /spec/implementation/adapter
+      source: lab/skills/book.yaml
+      severity: error
+
+- id: static-pgv093-configuration-wrong-type
+  rule: PGV093
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: operation must be a string under the configuration schema of lab/http, reported at the member.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          adapters:
+            lab/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: false
+      skills/book.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: book
+          version: 1.0.0
+        spec:
+          description: Calls the remote operation book.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: remote
+            adapter: lab/http
+            endpoint: https://tools.lab.example/api
+            configuration:
+              operation: 5
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV093
+      pointer: /spec/implementation/configuration/operation
+      source: skills/book.yaml
+      severity: error
+
+- id: static-pgv093-configuration-left-out
+  rule: PGV093
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: A configuration that is left out is the empty object, which lacks operation, and the diagnostic is then at the implementation.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          adapters:
+            lab/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: false
+      skills/book.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: book
+          version: 1.0.0
+        spec:
+          description: Calls the remote operation book.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: remote
+            adapter: lab/http
+            endpoint: https://tools.lab.example/api
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV093
+      pointer: /spec/implementation
+      source: skills/book.yaml
+      severity: error
+
+- id: static-pgv093-near-valid-configuration
+  rule: PGV093
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: The adapter is declared by the package of the skill and the configuration has the operation it requires.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          adapters:
+            lab/http:
+              description: Calls an HTTP operation.
+              configuration:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                required:
+                - operation
+                additionalProperties: false
+      skills/book.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: book
+          version: 1.0.0
+        spec:
+          description: Calls the remote operation book.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: remote
+            adapter: lab/http
+            endpoint: https://tools.lab.example/api
+            configuration:
+              operation: book-slot
+  expect:
+    outcome: valid
+
+- id: static-pgv094-same-skill-two-ranges
+  rule: PGV094
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: lookup is listed twice, with different ranges, which the rule forbids whatever the ranges; the code skill is assumed to run on an engine that supports the python runtime.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          skills:
+          - lookup@^1.0
+          - lookup@^1.1
+          policy:
+            maxTurns: 3
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.1.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV094
+      pointer: /spec/skills/1
+      source: agents/triage.yaml
+      severity: error
+
+- id: static-pgv094-near-two-skills
+  rule: PGV094
+  section:
+    file: docs/validation.md
+    heading: Further rules of skills and agents
+  reason: Two different skills are each listed once.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          skills:
+          - lookup@^1.0
+          - score@^1.0
+          policy:
+            maxTurns: 3
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid

@@ -1,0 +1,595 @@
+# Worlds and verdicts for the rules of the section "Termination" of docs/validation.md.
+entries:
+
+- id: static-pgv033-loop-without-exit
+  rule: PGV033
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: first and second only route to each other, so no end step is reachable from either, and each is reported.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              again:
+                type: boolean
+            required:
+            - again
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.again }
+                next: first
+              default: done
+            first:
+              kind: skill
+              uses: ask@^1.0
+              next: second
+            second:
+              kind: skill
+              uses: ask@^1.0
+              next: first
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV033
+      pointer: /spec/steps/first
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV033
+      pointer: /spec/steps/second
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv033-near-loop-with-exit
+  rule: PGV033
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The loop of first and second can leave through the default of second, and it passes through a skill step.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              again:
+                type: boolean
+            required:
+            - again
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.again }
+                next: first
+              default: done
+            first:
+              kind: skill
+              uses: ask@^1.0
+              next: second
+            second:
+              kind: branch
+              cases:
+              - when: ${ input.again }
+                next: first
+              default: done
+            done:
+              kind: end
+              output: {}
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv033-graph-without-end
+  rule: PGV033
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: A graph without any end step leaves no end reachable from any of its steps.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: first
+          steps:
+            first:
+              kind: skill
+              uses: ask@^1.0
+              next: second
+            second:
+              kind: skill
+              uses: ask@^1.0
+              next: first
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties:
+              label:
+                type: string
+            required:
+            - label
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV033
+      pointer: /spec/steps/first
+      source: processes/intake.yaml
+      severity: error
+    - code: PGV033
+      pointer: /spec/steps/second
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv034-branch-and-set-loop
+  rule: PGV034
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The cycle of check and bump holds only a branch and a set step, so it could spin within one reaction; it is reported at bump, the identifier that comes first by code point.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              n:
+                type: integer
+            required:
+            - n
+            additionalProperties: false
+          initialState:
+            n: 0
+          start: check
+          steps:
+            check:
+              kind: branch
+              cases:
+              - when: ${ state.n > 3 }
+                next: done
+              default: bump
+            bump:
+              kind: set
+              assign:
+                n: ${ state.n + 1 }
+              next: check
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV034
+      pointer: /spec/steps/bump
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv034-near-loop-with-wait
+  rule: PGV034
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The cycle passes through a wait step, which suspends the run.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          state:
+            type: object
+            properties:
+              n:
+                type: integer
+            required:
+            - n
+            additionalProperties: false
+          initialState:
+            n: 0
+          start: check
+          steps:
+            check:
+              kind: branch
+              cases:
+              - when: ${ state.n > 3 }
+                next: done
+              default: bump
+            bump:
+              kind: set
+              assign:
+                n: ${ state.n + 1 }
+              next: pause
+            done:
+              kind: end
+              output: {}
+            pause:
+              kind: wait
+              until:
+                type: duration
+                duration: 1m
+              next: check
+  expect:
+    outcome: valid
+
+- id: static-pgv034-parallel-and-branch-loop
+  rule: PGV034
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: A parallel step whose branches only end does no work outside the graph, so its cycle with route waits for nothing; again comes first by code point.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              urgent:
+                type: boolean
+            required:
+            - urgent
+            additionalProperties: false
+          output: {}
+          start: again
+          steps:
+            again:
+              kind: parallel
+              branches:
+                left:
+                  start: leftEnd
+                  steps:
+                    leftEnd:
+                      kind: end
+                      output: {}
+                right:
+                  start: rightEnd
+                  steps:
+                    rightEnd:
+                      kind: end
+                      output: {}
+              next: route
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.urgent }
+                next: again
+              default: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV034
+      pointer: /spec/steps/again
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv035-calls-itself-on-every-path
+  rule: PGV035
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: Every path from the start of intake to its end passes through the subprocess step that calls intake again, so the recursion cannot end.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: subprocess
+              uses: intake@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV035
+      pointer: /spec/steps/call/uses
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv035-near-path-around-call
+  rule: PGV035
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The default of route reaches the end step without the subprocess step, so the recursion can end.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              deeper:
+                type: boolean
+            required:
+            - deeper
+            additionalProperties: false
+          output: {}
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+              - when: ${ input.deeper }
+                next: call
+              default: done
+            call:
+              kind: subprocess
+              uses: intake@^1.0
+              with:
+                deeper: false
+              next: done
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv036-composite-calls-itself
+  rule: PGV036
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The only element of the composite skill loop calls loop itself.
+  given:
+    manifests:
+      skills/loop.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: loop
+          version: 1.0.0
+        spec:
+          description: Chains skills as loop.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: composite
+            steps:
+            - id: again
+              uses: loop@^1.0
+            result: ${ steps.again.output }
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV036
+      pointer: /spec/implementation/steps/0/uses
+      source: skills/loop.yaml
+      severity: error
+
+- id: static-pgv036-agent-lists-itself
+  rule: PGV036
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The agent triage lists triage among its skills, so it is reachable from itself.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          skills:
+          - triage@^1.0
+          policy:
+            maxTurns: 3
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV036
+      pointer: /spec/skills/0
+      source: agents/triage.yaml
+      severity: error
+
+- id: static-pgv036-near-composite-calls-other
+  rule: PGV036
+  section:
+    file: docs/validation.md
+    heading: Termination
+  reason: The composite skill calls ask, which calls nothing, so there is no cycle.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: ask
+              uses: ask@^1.0
+            result: ${ steps.ask.output }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid

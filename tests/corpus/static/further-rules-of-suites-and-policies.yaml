@@ -1,0 +1,1941 @@
+# Worlds and verdicts for the rules of the section "Further rules of suites and policies" of docs/validation.md.
+entries:
+
+- id: static-pgv107-empty-dataset
+  rule: PGV107
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: A dataset holds at least one record, and an empty file holds none.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: ''
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV107
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv107-line-not-json
+  rule: PGV107
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: Every line of JSON Lines holds one JSON object, and the line here is not JSON.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        case one
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV107
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv107-empty-line
+  rule: PGV107
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: A line of the dataset must not be empty.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}}
+
+        {"id": "c2", "input": {}}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV107
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv107-near-one-record
+  rule: PGV107
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: One JSON object on one line ended by a line feed is a dataset of one record.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}}
+  expect:
+    outcome: valid
+
+- id: static-pgv108-record-without-id
+  rule: PGV108
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: A record requires id, and the record of the first line has none.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"input": {}}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV108
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv108-record-extra-member
+  rule: PGV108
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The record schema is closed, and output is not one of its members.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}, "output": {}}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV108
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv109-duplicate-record-id
+  rule: PGV109
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The identifier c1 is used on two lines.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}}
+        {"id": "c1", "input": {}}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV109
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv109-near-ids-differ-in-case
+  rule: PGV109
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: c1 and C1 are different identifiers.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}}
+        {"id": "C1", "input": {}}
+  expect:
+    outcome: valid
+
+- id: static-pgv110-input-not-of-target
+  rule: PGV110
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The input of the record lacks sampleId, which the input type of the target requires.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              sampleId:
+                type: string
+            required:
+            - sampleId
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV110
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv110-expected-not-of-target
+  rule: PGV110
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The expected output of the record is a string, and the output type of the target is the closed empty object.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {}, "expected": "accepted"}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV110
+      pointer: /spec/dataset
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv110-near-valid-record
+  rule: PGV110
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The input of the record has the sampleId that the target requires.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              sampleId:
+                type: string
+            required:
+            - sampleId
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+    files:
+      suites/cases.jsonl: |
+        {"id": "c1", "input": {"sampleId": "S-000001"}}
+  expect:
+    outcome: valid
+
+- id: static-pgv111-judge-is-code
+  rule: PGV111
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The skill of a model-judged metric must be a prompt skill, and judge-reasoning is code; the code skill is assumed to run on an engine that supports the python runtime.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/judge.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: judge-reasoning
+          version: 1.0.0
+        spec:
+          description: Runs the code of judge-reasoning.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          judge:
+            connection: judge
+          metrics:
+            sound:
+              class: model-judged
+              uses: judge-reasoning@^1.0
+              threshold: 0.8
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV111
+      pointer: /spec/metrics/sound/uses
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv112-no-judge
+  rule: PGV112
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The suite has a model-judged metric and no judge.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/judge.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: judge-reasoning
+          version: 1.0.0
+        spec:
+          description: Answers the request judge-reasoning.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            sound:
+              class: model-judged
+              uses: judge-reasoning@^1.0
+              threshold: 0.8
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV112
+      pointer: /spec
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv112-near-judge-given
+  rule: PGV112
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The suite with a model-judged prompt metric names its judge connection.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/judge.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: judge-reasoning
+          version: 1.0.0
+        spec:
+          description: Answers the request judge-reasoning.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          judge:
+            connection: judge
+          metrics:
+            sound:
+              class: model-judged
+              uses: judge-reasoning@^1.0
+              threshold: 0.8
+  expect:
+    outcome: valid
+
+- id: static-pgv113-unassigned-currency
+  rule: PGV113
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: ABC has the form of a currency code, but ISO 4217 assigns no such code.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          budgets:
+            costPerCase:
+              amount: 3
+              currency: ABC
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV113
+      pointer: /spec/budgets/costPerCase/currency
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv113-near-currency-without-minor-unit
+  rule: PGV113
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: JPY is assigned by ISO 4217, although it has no minor unit.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          budgets:
+            costPerCase:
+              amount: 300
+              currency: JPY
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+  expect:
+    outcome: valid
+
+- id: static-pgv114-two-policies
+  rule: PGV114
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: Both policies apply to prod, and each is reported at its name of the environment.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      environments/staging.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: staging
+        spec: {}
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            static: {}
+      policies/strict.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: strict
+        spec:
+          environments:
+          - staging
+          - prod
+          gates:
+            static: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV114
+      pointer: /spec/environments/0
+      source: policies/release.yaml
+      severity: error
+    - code: PGV114
+      pointer: /spec/environments/1
+      source: policies/strict.yaml
+      severity: error
+
+- id: static-pgv114-near-separate-environments
+  rule: PGV114
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: Each environment is named by one policy only.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      environments/staging.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: staging
+        spec: {}
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            static: {}
+      policies/strict.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: strict
+        spec:
+          environments:
+          - staging
+          gates:
+            static: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv115-drift-metric-missing
+  rule: PGV115
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The suite accuracy has the metric match and no metric precision.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            evaluation:
+              suites:
+              - accuracy
+            drift:
+              suite: accuracy
+              metrics:
+              - precision
+              window: 1d
+              maxDrift: 0.1
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV115
+      pointer: /spec/gates/drift/metrics/0
+      source: policies/release.yaml
+      severity: error
+
+- id: static-pgv115-near-drift-metric-present
+  rule: PGV115
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The drift gate names match, a metric of its suite, which an evaluation gate lists.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            evaluation:
+              suites:
+              - accuracy
+            drift:
+              suite: accuracy
+              metrics:
+              - match
+              window: 1d
+              maxDrift: 0.1
+  expect:
+    outcome: valid
+
+- id: static-pgv116-performance-without-threshold
+  rule: PGV116
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The performance gate has neither latency nor maxErrorRate.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            performance:
+              suites:
+              - accuracy
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV116
+      pointer: /spec/gates/performance
+      source: policies/release.yaml
+      severity: error
+
+- id: static-pgv116-near-max-error-rate
+  rule: PGV116
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: maxErrorRate alone is a threshold.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            performance:
+              suites:
+              - accuracy
+              maxErrorRate: 0.05
+  expect:
+    outcome: valid
+
+- id: static-pgv117-drift-without-evaluation
+  rule: PGV117
+  section:
+    file: docs/validation.md
+    heading: Further rules of suites and policies
+  reason: The drift gate compares with the score in evaluation, and no evaluation gate lists its suite.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+      policies/release.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Policy
+        metadata:
+          name: release
+        spec:
+          environments:
+          - prod
+          gates:
+            drift:
+              suite: accuracy
+              metrics:
+              - match
+              window: 1d
+              maxDrift: 0.1
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV117
+      pointer: /spec/gates/drift
+      source: policies/release.yaml
+      severity: error

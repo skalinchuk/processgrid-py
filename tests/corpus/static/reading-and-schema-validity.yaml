@@ -1,0 +1,1626 @@
+# Worlds and verdicts for the rules of the section "Reading and schema validity" of docs/validation.md.
+entries:
+
+- id: static-pgv001-unclosed-flow-sequence
+  rule: PGV001
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A flow sequence that is never closed cannot be parsed, so the file is not one YAML document, reported at the root of that file.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: [a, b
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV001
+      pointer: ''
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv001-two-documents
+  rule: PGV001
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A file of manifests holds exactly one document, and a second document after a separator breaks that rule.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+        ---
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: audit
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV001
+      pointer: ''
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv001-near-explicit-document-markers
+  rule: PGV001
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A single document written between an explicit start marker and an end marker is still exactly one document, so nothing is reported.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        ---
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+        ...
+  expect:
+    outcome: valid
+
+- id: static-pgv002-duplicate-metadata-name
+  rule: PGV002
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The metadata mapping holds the key name twice, which is reported at that mapping.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          name: audit
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV002
+      pointer: /metadata
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv002-duplicate-step-key
+  rule: PGV002
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The map of steps holds the key done twice; the duplicate is reported at the mapping of steps, not at either value.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV002
+      pointer: /spec/steps
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv002-near-same-key-in-two-mappings
+  rule: PGV002
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The key name appears in the metadata and again as a property of the input type, which are two different mappings, so no key is duplicated.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              name:
+                type: string
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv003-infinite-maximum
+  rule: PGV003
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The value .inf is not JSON data, reported at the value itself.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                maximum: .inf
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV003
+      pointer: /spec/input/properties/grams/maximum
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv003-local-tag
+  rule: PGV003
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A local tag is not a tag of the core schema, so the tagged value is not JSON data, reported at that value.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+          description: !note Receives samples.
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV003
+      pointer: /metadata/description
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv003-int-tag-on-word
+  rule: PGV003
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A scalar tagged as an integer of the core schema must have the form of an integer, and the word twelve does not, reported at that value.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              code:
+                type: string
+                maxLength: !!int "twelve"
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV003
+      pointer: /spec/input/properties/code/maxLength
+      source: processes/review.yaml
+      severity: error
+
+- id: static-pgv003-near-int-tag-on-digits
+  rule: PGV003
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A scalar tagged as an integer of the core schema whose text has the form of an integer is the integer 12 and is JSON data.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              code:
+                type: string
+                maxLength: !!int "12"
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv003-near-alias-not-recursive
+  rule: PGV003
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: An alias that repeats the input type as the output type does not make the data recursive, so the manifest is JSON data.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      processes/review.yaml: |
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: review
+          version: 1.0.0
+        spec:
+          input: &closed
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: *closed
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv004-reversed-range-in-property-names
+  rule: PGV004
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The class range 9-0 has its ends in the wrong order, and the rule covers the pattern of propertyNames too.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            additionalProperties:
+              type: string
+            propertyNames:
+              type: string
+              pattern: ^[9-0]+$
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV004
+      pointer: /spec/input/propertyNames/pattern
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv004-non-ascii-range
+  rule: PGV004
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A range of a class must have ASCII characters at both ends, and the range from à to é does not.
+  given:
+    manifests:
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          input:
+            type: object
+            properties:
+              code:
+                type: string
+                pattern: ^[à-é]+$
+            required:
+            - code
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV004
+      pointer: /spec/input/properties/code/pattern
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv004-quantifier-after-quantifier
+  rule: PGV004
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A quantifier must not follow another quantifier, and the plus follows the star.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              code:
+                type: string
+                pattern: ^a*+$
+            required:
+            - code
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV004
+      pointer: /spec/output/properties/code/pattern
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv004-near-hyphens-in-class
+  rule: PGV004
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: An unescaped hyphen first in a class and an escaped hyphen are both allowed beside an ordered ASCII range, so the pattern parses.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              code:
+                type: string
+                pattern: ^[-a-z0-9\-]+$
+            required:
+            - code
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv005-string-and-string-literal
+  rule: PGV005
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A string literal has the type set of strings, which the string branch has too, so the branches are not of disjoint types.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              code:
+                anyOf:
+                - type: string
+                - const: none
+            required:
+            - code
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV005
+      pointer: /spec/input/properties/code/anyOf
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv005-same-discriminator-value
+  rule: PGV005
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: Both object branches fix kind to the same value a, so the objects are not discriminated by distinct constants.
+  given:
+    manifests:
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            anyOf:
+            - type: object
+              properties:
+                kind:
+                  const: a
+                grams:
+                  type: number
+              required:
+              - kind
+              - grams
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  const: a
+                count:
+                  type: integer
+              required:
+              - kind
+              - count
+              additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV005
+      pointer: /spec/output/anyOf
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv005-near-discriminated-with-string
+  rule: PGV005
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: Two object branches discriminated by distinct constants of kind beside a string branch have disjoint type sets, so the union is valid.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            oneOf:
+            - type: object
+              properties:
+                kind:
+                  const: mass
+                grams:
+                  type: number
+              required:
+              - kind
+              - grams
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  const: count
+                items:
+                  type: integer
+              required:
+              - kind
+              - items
+              additionalProperties: false
+            - type: string
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv006-missing-definition
+  rule: PGV006
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The reference names a definition that the $defs of the same root does not have.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            $defs:
+              Sample:
+                type: object
+                properties:
+                  id:
+                    type: string
+                required:
+                - id
+                additionalProperties: false
+            $ref: '#/$defs/Sampel'
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV006
+      pointer: /spec/input/$ref
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv006-missing-schema-file
+  rule: PGV006
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The reference names a schema file that is not among the files of the package, so it does not resolve.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            $ref: ../types/sample.schema.json
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV006
+      pointer: /spec/input/$ref
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv006-file-lacks-definition
+  rule: PGV006
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The schema file exists but has no definition of the name the reference gives after the fragment.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            $ref: ../types/sample.schema.json#/$defs/Sample
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+      types/sample.schema.json: |
+        {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV006
+      pointer: /spec/input/$ref
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv006-near-file-root
+  rule: PGV006
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A reference to the root of a schema file that exists, is JSON and is a profile schema resolves, the path being relative to the manifest.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            $ref: ../types/sample.schema.json
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+      types/sample.schema.json: |
+        {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+  expect:
+    outcome: valid
+
+- id: static-pgv007-definition-refers-to-itself
+  rule: PGV007
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A definition that is only a reference to itself is a cycle through no properties, items or map values, closed by its own reference.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            $defs:
+              Node:
+                $ref: '#/$defs/Node'
+            $ref: '#/$defs/Node'
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV007
+      pointer: /spec/input/$defs/Node/$ref
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv007-near-recursion-through-properties
+  rule: PGV007
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The cycle of the definition passes through properties, so the recursion is guarded.
+  given:
+    manifests:
+      processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            $defs:
+              Node:
+                type: object
+                properties:
+                  next:
+                    $ref: '#/$defs/Node'
+                additionalProperties: false
+            $ref: '#/$defs/Node'
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+    files:
+      README.md: |
+        The laboratory package.
+  expect:
+    outcome: valid
+
+- id: static-pgv008-required-in-open-record
+  rule: PGV008
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: Even in an open record every name in required must be declared in properties, and unit is not, reported at its item of required.
+  given:
+    manifests:
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+            required:
+            - grams
+            - unit
+            additionalProperties: true
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV008
+      pointer: /spec/input/required/1
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv008-near-all-declared
+  rule: PGV008
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: Every name in required is declared in properties, so nothing is reported.
+  given:
+    manifests:
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+              unit:
+                type: string
+            required:
+            - grams
+            - unit
+            additionalProperties: false
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv009-const-outside-enum
+  rule: PGV009
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A const beside an enum must be one of its values, and mg is not, reported at the const.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              unit:
+                type: string
+                const: mg
+                enum:
+                - g
+                - kg
+            required:
+            - unit
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV009
+      pointer: /spec/output/properties/unit/const
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv009-fraction-in-integer-enum
+  rule: PGV009
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: The value 2.5 of the enum is not an integer, reported at that value of the enum.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              vials:
+                type: integer
+                enum:
+                - 1
+                - 2
+                - 2.5
+            required:
+            - vials
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV009
+      pointer: /spec/input/properties/vials/enum/2
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv009-fraction-for-integer
+  rule: PGV009
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A non-integer number is a value only of a number schema, so 2.5 does not have the declared type integer.
+  given:
+    manifests:
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties:
+              count:
+                type: integer
+                const: 2.5
+            required:
+            - count
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV009
+      pointer: /spec/output/properties/count/const
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv009-near-null-with-nullable-type
+  rule: PGV009
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: null is a value of a schema whose type is nullable, so the const has a declared type.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              note:
+                type:
+                - string
+                - 'null'
+                const: null
+            required:
+            - note
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv009-near-integral-number
+  rule: PGV009
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: A number whose fractional part is zero is an integer however it is written, so 2.0 has the declared type integer.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              grams:
+                type: integer
+                const: 2.0
+            required:
+            - grams
+            additionalProperties: false
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv010-equal-open-bounds
+  rule: PGV010
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: No number is both greater than 5 and less than 5, reported at the schema that holds the bounds.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                exclusiveMinimum: 5
+                exclusiveMaximum: 5
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV010
+      pointer: /spec/input/properties/grams
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv010-item-count
+  rule: PGV010
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: No array has at least 3 and at most 1 item.
+  given:
+    manifests:
+      skills/classify.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: classify
+          version: 1.0.0
+        spec:
+          description: Answers the request classify.
+          output:
+            type: object
+            properties:
+              tags:
+                type: array
+                items:
+                  type: string
+                minItems: 3
+                maxItems: 1
+            required:
+            - tags
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV010
+      pointer: /spec/output/properties/tags
+      source: skills/classify.yaml
+      severity: error
+
+- id: static-pgv010-near-single-value
+  rule: PGV010
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: Closed bounds that are equal admit exactly one number, which is enough.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              grams:
+                type: number
+                minimum: 5
+                maximum: 5
+            required:
+            - grams
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid
+
+- id: static-pgv011-items-false-with-max-items
+  rule: PGV011
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: 'items: false without prefixItems is not allowed even where maxItems already admits only the empty array.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              tags:
+                type: array
+                items: false
+                maxItems: 0
+            required:
+            - tags
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV011
+      pointer: /spec/input/properties/tags/items
+      source: processes/intake.yaml
+      severity: error
+
+- id: static-pgv011-near-tuple
+  rule: PGV011
+  section:
+    file: docs/validation.md
+    heading: Reading and schema validity
+  reason: 'items: false beside prefixItems closes a tuple and is allowed.'
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties:
+              pair:
+                type: array
+                prefixItems:
+                - type: string
+                - type: number
+                items: false
+                minItems: 2
+            required:
+            - pair
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+  expect:
+    outcome: valid

@@ -1,0 +1,1433 @@
+# Worlds and verdicts for the rules of the section "Effects" of docs/validation.md.
+entries:
+
+- id: static-pgv050-misspelt-core-effect
+  rule: PGV050
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: network.raed has the form of an effect but is neither a core effect nor declared by a package.
+  given:
+    manifests:
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          - network.raed
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV050
+      pointer: /spec/effects/1
+      source: skills/ask.yaml
+      severity: error
+
+- id: static-pgv050-deny-undeclared
+  rule: PGV050
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: An effect named in the deny of an environment must be declared too, and no package declares lab/centrifuge.start.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          effects:
+            deny:
+            - lab/centrifuge.start
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV050
+      pointer: /spec/effects/deny/0
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv050-package-not-a-dependency
+  rule: PGV050
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: tools declares tools/oven.start, but lab does not depend on tools, so the effect is not available to a skill of lab.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec: {}
+      lab/skills/bake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: bake
+          version: 1.0.0
+        spec:
+          description: Runs the code of bake.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - tools/oven.start
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      tools/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: tools
+          version: 1.0.0
+        spec:
+          effects:
+            tools/oven.start:
+              description: Start the drying oven.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV050
+      pointer: /spec/effects/0
+      source: lab/skills/bake.yaml
+      severity: error
+
+- id: static-pgv050-near-effect-of-dependency
+  rule: PGV050
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: lab depends on tools, which declares tools/oven.start, so a skill of lab may declare it.
+  given:
+    manifests:
+      lab/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: lab
+          version: 1.0.0
+        spec:
+          dependencies:
+            tools: ^1.0
+      lab/skills/bake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: bake
+          version: 1.0.0
+        spec:
+          description: Runs the code of bake.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - tools/oven.start
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      tools/processgrid.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Package
+        metadata:
+          name: tools
+          version: 1.0.0
+        spec:
+          effects:
+            tools/oven.start:
+              description: Start the drying oven.
+  expect:
+    outcome: valid
+
+- id: static-pgv050-approval-undeclared
+  rule: PGV050
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The approval names lab/centrifuge.start, which no package declares; the agent has no skill, so the approval is also warned about as never applying.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+            approvals:
+            - effect: lab/centrifuge.start
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV050
+      pointer: /spec/policy/approvals/0/effect
+      source: agents/triage.yaml
+      severity: error
+    - code: PGV055
+      pointer: /spec/policy/approvals/0/effect
+      source: agents/triage.yaml
+      severity: warning
+
+- id: static-pgv051-prompt-without-effects
+  rule: PGV051
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: A prompt skill calls a model, so its empty effects must hold model.invoke.
+  given:
+    manifests:
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV051
+      pointer: /spec/effects
+      source: skills/ask.yaml
+      severity: error
+
+- id: static-pgv051-prompt-with-other-effect
+  rule: PGV051
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: 'network.read does not stand in for model.invoke: effects do not imply each other.'
+  given:
+    manifests:
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.read
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV051
+      pointer: /spec/effects
+      source: skills/ask.yaml
+      severity: error
+
+- id: static-pgv051-near-prompt-with-more
+  rule: PGV051
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: A prompt skill that declares model.invoke may declare further effects.
+  given:
+    manifests:
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          - network.read
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv052-composite-omits-model-invoke
+  rule: PGV052
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The element ask declares model.invoke, which the composite skill does not declare.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects: []
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: ask
+              uses: ask@^1.0
+            result: ${ steps.ask.output }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV052
+      pointer: /spec/effects
+      source: skills/pipeline.yaml
+      severity: error
+
+- id: static-pgv052-agent-element-effects
+  rule: PGV052
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: An agent called as an element has model.invoke and the effects of its skills, and database.read of lookup is not declared by the composite skill; the code skill is assumed to run on an engine that supports the python runtime.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: decide
+              uses: decide@^1.0
+            result: ${ steps.decide.output }
+      agents/decide.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: decide
+          version: 1.0.0
+        spec:
+          description: Decides as decide.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          skills:
+          - lookup@^1.0
+          policy:
+            maxTurns: 3
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - database.read
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV052
+      pointer: /spec/effects
+      source: skills/pipeline.yaml
+      severity: error
+
+- id: static-pgv052-near-superset
+  rule: PGV052
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: A composite skill may declare more effects than its elements have.
+  given:
+    manifests:
+      skills/pipeline.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: pipeline
+          version: 1.0.0
+        spec:
+          description: Chains skills as pipeline.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          - network.read
+          connections:
+            model: model-provider
+          implementation:
+            kind: composite
+            steps:
+            - id: ask
+              uses: ask@^1.0
+            result: ${ steps.ask.output }
+      skills/ask.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: ask
+          version: 1.0.0
+        spec:
+          description: Answers the request ask.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - model.invoke
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+  expect:
+    outcome: valid
+
+- id: static-pgv053-allowed-and-denied
+  rule: PGV053
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: network.write is both in allow and in deny, reported at its entry in deny.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          effects:
+            allow:
+            - model.invoke
+            - network.write
+            deny:
+            - network.write
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV053
+      pointer: /spec/effects/deny/0
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv053-near-disjoint-lists
+  rule: PGV053
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: No effect is in both lists.
+  given:
+    manifests:
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          effects:
+            allow:
+            - network.read
+            deny:
+            - network.write
+  expect:
+    outcome: valid
+
+- id: static-pgv054-denied-effect-on-channel
+  rule: PGV054
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The process on the channel stable calls send, whose effect network.write the environment denies; reported at the channel pointer, and the code skill is assumed to run on an engine that supports the python runtime.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: send@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/send.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: send
+          version: 1.0.0
+        spec:
+          description: Runs the code of send.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          effects:
+            deny:
+            - network.write
+    environment:
+      name: prod
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV054
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv054-not-in-allow
+  rule: PGV054
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: With allow, every effect it does not list is denied, and network.write is not listed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: send@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/send.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: send
+          version: 1.0.0
+        spec:
+          description: Runs the code of send.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          effects:
+            allow:
+            - network.read
+    environment:
+      name: prod
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV054
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv054-through-subprocess
+  rule: PGV054
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The process on the channel starts child, which calls send, and a skill reachable through a process is checked as well.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: subprocess
+              uses: child@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      processes/child.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: child
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: send@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/send.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: send
+          version: 1.0.0
+        spec:
+          description: Runs the code of send.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          effects:
+            deny:
+            - network.write
+    environment:
+      name: prod
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV054
+      pointer: /spec/channels/processes/intake/stable
+      source: environments/prod.yaml
+      severity: error
+
+- id: static-pgv054-near-other-effect-denied
+  rule: PGV054
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The environment denies money.move, which send does not have.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: call
+          steps:
+            call:
+              kind: skill
+              uses: send@^1.0
+              next: done
+            done:
+              kind: end
+              output: {}
+      skills/send.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: send
+          version: 1.0.0
+        spec:
+          description: Runs the code of send.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - network.write
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      environments/prod.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Environment
+        metadata:
+          name: prod
+        spec:
+          channels:
+            processes:
+              intake:
+                stable: 1.0.0
+          effects:
+            deny:
+            - money.move
+    environment:
+      name: prod
+  expect:
+    outcome: valid
+
+- id: static-pgv055-approval-no-skill-has
+  rule: PGV055
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The only skill of the agent has database.read, so an approval of money.move never applies; it is a warning, so the set stays valid.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          skills:
+          - lookup@^1.0
+          policy:
+            maxTurns: 3
+            approvals:
+            - effect: money.move
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - database.read
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid
+    diagnostics:
+    - code: PGV055
+      pointer: /spec/policy/approvals/0/effect
+      source: agents/triage.yaml
+      severity: warning
+
+- id: static-pgv055-near-approval-of-skill-effect
+  rule: PGV055
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: lookup, a skill of the agent, has database.read, so its approval applies.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          skills:
+          - lookup@^1.0
+          policy:
+            maxTurns: 3
+            approvals:
+            - effect: database.read
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          effects:
+          - database.read
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid
+
+- id: static-pgv055-near-approval-of-guardrail-effect
+  rule: PGV055
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The approval names network.read, an effect of the guardrail screen, and guardrails count for this rule as skills do.
+  given:
+    manifests:
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata:
+          name: triage
+          version: 1.0.0
+        spec:
+          description: Decides as triage.
+          model:
+            connection: model
+          instructions: Decide what the sample needs.
+          output:
+            type: object
+            properties: {}
+            additionalProperties: false
+          policy:
+            maxTurns: 3
+            approvals:
+            - effect: network.read
+            guardrails:
+            - uses: screen@^1.0
+              check: output
+      skills/screen.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: screen
+          version: 1.0.0
+        spec:
+          description: Runs the code of screen.
+          input: {}
+          output:
+            type: object
+            properties:
+              pass:
+                type: boolean
+              reason:
+                type: string
+            required:
+            - pass
+            additionalProperties: false
+          effects:
+          - network.read
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+  expect:
+    outcome: valid
+
+- id: static-pgv056-condition-source-writes
+  rule: PGV056
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The source of a condition trigger may not change anything outside the engine, and network.write may; the code skill is assumed to run on an engine that supports the python runtime.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties:
+              ready:
+                type: boolean
+            required:
+            - ready
+            additionalProperties: false
+          effects:
+          - network.read
+          - network.write
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      triggers/ready.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: sample-ready
+        spec:
+          type: condition
+          target:
+            process: intake
+            channel: stable
+          source:
+            uses: lookup@^1.0
+          interval: 5m
+          condition: ${ trigger.value.ready }
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV056
+      pointer: /spec/source/uses
+      source: triggers/ready.yaml
+      severity: error
+
+- id: static-pgv056-near-read-only-source
+  rule: PGV056
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: network.read and database.read are read-only effects, which a source may have.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/lookup.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: lookup
+          version: 1.0.0
+        spec:
+          description: Runs the code of lookup.
+          output:
+            type: object
+            properties:
+              ready:
+                type: boolean
+            required:
+            - ready
+            additionalProperties: false
+          effects:
+          - network.read
+          - database.read
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      triggers/ready.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Trigger
+        metadata:
+          name: sample-ready
+        spec:
+          type: condition
+          target:
+            process: intake
+            channel: stable
+          source:
+            uses: lookup@^1.0
+          interval: 5m
+          condition: ${ trigger.value.ready }
+  expect:
+    outcome: valid
+
+- id: static-pgv056-judge-sends-message
+  rule: PGV056
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The skill of a model-judged metric may not change anything outside the engine, and message.send does.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/judge.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: judge-reasoning
+          version: 1.0.0
+        spec:
+          description: Answers the request judge-reasoning.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects:
+          - model.invoke
+          - message.send
+          connections:
+            model: model-provider
+          implementation:
+            kind: prompt
+            model:
+              connection: model
+            template: Answer the request.
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          judge:
+            connection: judge
+          metrics:
+            sound:
+              class: model-judged
+              uses: judge-reasoning@^1.0
+              threshold: 0.8
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV056
+      pointer: /spec/metrics/sound/uses
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv057-deterministic-reads-database
+  rule: PGV057
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The skill of a deterministic metric declares no effect at all, not even a read-only one such as database.read; the code skill is assumed to run on an engine that supports the python runtime.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects:
+          - database.read
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+  expect:
+    outcome: invalid
+    diagnostics:
+    - code: PGV057
+      pointer: /spec/metrics/match/uses
+      source: suites/accuracy.yaml
+      severity: error
+
+- id: static-pgv057-near-pure-metric
+  rule: PGV057
+  section:
+    file: docs/validation.md
+    heading: Effects
+  reason: The skill of the deterministic metric only computes.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata:
+          name: intake
+          version: 1.0.0
+        spec:
+          input:
+            type: object
+            properties: {}
+            additionalProperties: false
+          output: {}
+          start: done
+          steps:
+            done:
+              kind: end
+              output: {}
+      skills/score.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata:
+          name: score
+          version: 1.0.0
+        spec:
+          description: Runs the code of score.
+          input: {}
+          output:
+            type: object
+            properties:
+              score:
+                type: number
+                minimum: 0
+                maximum: 1
+            required:
+            - score
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: run
+            artifact:
+              digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+              name: lab-skills
+              version: 1.0.0
+              module: lab_skills.run
+      suites/accuracy.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: EvalSuite
+        metadata:
+          name: accuracy
+        spec:
+          target:
+            kind: process
+            uses: intake@^1.0
+          dataset:
+            file: cases.jsonl
+          metrics:
+            match:
+              class: deterministic
+              uses: score@^1.0
+              threshold: 0.9
+  expect:
+    outcome: valid
