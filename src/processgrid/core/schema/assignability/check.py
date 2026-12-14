@@ -96,6 +96,19 @@ def _witnesses(value: JsonValue, source: Node, target: Node) -> bool:
         return False
 
 
+def _admits(source: Node, value: JsonValue) -> bool:
+    """Tell whether a value of a finite part of the source may be one of its instances.
+
+    A value that the source rejects, such as the empty string under ``format: date``, is not one,
+    and is not checked against the target. A value that cannot be validated is kept, so that the
+    target still has to accept it.
+    """
+    try:
+        return valid(value, source)
+    except (UndecidedError, TooLargeNumberError):
+        return True
+
+
 def _written(node: Node) -> Node:
     """Return the position of the schema the document holds at the pointer of ``node``."""
     return node.at(Type(node.document, node.pointer).schema, node.pointer)
@@ -264,7 +277,7 @@ class _Comparison:
         name, target = selected
         finite = self._finite(source, name)
         if finite is not None:
-            return self._values(source, target, finite)
+            return self._values(source, target, [v for v in finite if _admits(source, v)])
         numeric = name in ("integer", "number")
         if literal_values(target.schema) is not None:
             # Integers that a target's values could cover are enumerated by step 3 already.

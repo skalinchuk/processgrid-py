@@ -1502,6 +1502,8 @@ def test_an_expression_of_an_unknown_form_is_refused() -> None:
 
 
 DATE_OF_NO_LENGTH: JsonObject = {"type": "string", "format": "date", "maxLength": 0}
+# A repetition counted above 200 is not decided, so this pattern is not assignable to itself.
+UNDECIDED_PATTERN: JsonObject = {"type": "string", "pattern": "^a{300}$"}
 
 
 @pytest.mark.parametrize(
@@ -1519,7 +1521,9 @@ DATE_OF_NO_LENGTH: JsonObject = {"type": "string", "format": "date", "maxLength"
         # Outside the profile, and each assignable to the other if ``not`` were ignored.
         ({"type": "integer", "not": {"const": 5}}, {"type": "integer"}, False),
         # In the profile and equal as JSON, but the profile does not find it assignable to itself.
-        (DATE_OF_NO_LENGTH, DATE_OF_NO_LENGTH, False),
+        (UNDECIDED_PATTERN, UNDECIDED_PATTERN, False),
+        # A finite part of the source holds only the values the source admits: no empty date.
+        (DATE_OF_NO_LENGTH, DATE_OF_NO_LENGTH, True),
     ],
 )
 def test_types_are_equivalent_when_each_is_assignable_to_the_other(
@@ -1578,7 +1582,7 @@ def test_a_reported_type_the_code_rules_of_the_profile_reject_fails_the_case(spe
 
 def test_a_type_equal_to_the_expected_one_passes_only_when_equivalent(spec: Path) -> None:
     given: JsonObject = {"language": "cel", "expression": "${input.day}", "form": "member"}
-    expect: JsonObject = {"outcome": "absent", "type": DATE_OF_NO_LENGTH}
+    expect: JsonObject = {"outcome": "absent", "type": UNDECIDED_PATTERN}
     entry = reported_entry(spec, given, expect, expect)
     assert entry.outcome == "fail"
     message = str(entry.detail["message"])

@@ -416,16 +416,20 @@ def test_a_finite_part_of_the_source_is_enumerated() -> None:
     yes({"type": "integer", "minimum": 2, "maximum": 1}, {"const": "x"})
 
 
-def test_the_empty_string_stands_for_a_source_of_length_0_even_against_its_format() -> None:
+def test_a_finite_part_of_the_source_holds_only_the_values_the_source_admits() -> None:
     empty_date: JsonObject = {"type": "string", "maxLength": 0, "format": "date"}
-    verdict = decided_no(empty_date, empty_date)
-    # The empty string is not a date: the source does not accept it, so it is no counterexample.
-    assert verdict.counterexample is ABSENT
-    assert verdict.reason == (
-        "the target rejects the value '', which stands for the source's values of its type "
-        "although the source does not accept it"
-    )
+    # The empty string is not a date: the source admits no value, and is assignable to itself.
+    yes(empty_date, empty_date)
+    yes(empty_date, {"type": "string", "format": "date"})
     yes(empty_date, {"type": "string", "maxLength": 0})
+    yes(empty_date, {"const": "x"})
+    yes({"type": "string", "maxLength": 0, "pattern": "^a"}, {"type": "string", "minLength": 1})
+    # Without the format, the empty string is an instance, and the date rejects it.
+    assert decided_no({"type": "string", "maxLength": 0}, {"type": "string", "format": "date"}) == (
+        NotAssignable("", "", "the target rejects the value ''", "")
+    )
+    # Null and booleans are always instances of a source of their type.
+    assert decided_no({"type": "boolean"}, {"const": True}).counterexample is False
 
 
 def test_a_finite_target_for_other_types() -> None:

@@ -283,14 +283,12 @@ entries:
       outcome: absent
       type:
         type: string
-        format: date
-        maxLength: 0
+        pattern: "^a{300}$"
     actual:
       outcome: absent
       type:
         type: string
-        format: date
-        maxLength: 0
+        pattern: "^a{300}$"
     verdict: fail
     section: "`expression`"
-    reason: Equivalence is assignability in both directions under the type profile, not equality as JSON; the profile's algorithm enumerates the empty string as the only string of a source with `maxLength` 0 and finds it invalid against the target's format, so this schema is not assignable to itself.
+    reason: Equivalence is assignability in both directions under the type profile, not equality as JSON; the profile does not decide a repetition counted above 200, and answers "not assignable", so this schema is not assignable to itself. The entry first used a string of format `date` with `maxLength` 0, which the text then enumerated as the empty string without checking it against the source's own format; the profile now enumerates only the values the source admits, so that schema is assignable to itself, and the entry uses a pattern the profile does not decide instead.
