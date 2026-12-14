@@ -4,8 +4,8 @@ from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skil
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, Fix, Replacement, Span
-from processgrid.core.validator.rules.expressions import item_problem
 from processgrid.core.validator.checked import record
+from processgrid.core.validator.rules.expressions import item_problem
 
 ASK = skill("ask", None, REG)
 DONE: JsonObject = {"kind": "end", "output": {}}

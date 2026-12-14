@@ -18,6 +18,7 @@ from processgrid.core.diagnostics import child
 from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import NotAssignable, OverLimit, Verdict
+from processgrid.core.validator.checked import ANYTHING, Variables, record, value_type
 from processgrid.core.validator.composition import spec_type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.graphs import Step, as_list
@@ -35,7 +36,6 @@ from processgrid.core.validator.scope import (
     trigger_context,
     trigger_variables,
 )
-from processgrid.core.validator.checked import ANYTHING, Variables, record, value_type
 
 VERDICT: JsonObject = record({"pass": {"type": "boolean"}, "reason": {"type": "string"}}, ["pass"])
 """The type of the verdict of a guardrail."""

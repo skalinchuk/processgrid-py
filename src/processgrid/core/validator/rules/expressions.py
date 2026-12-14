@@ -17,11 +17,6 @@ from processgrid.core.cel import Checked, Rejected
 from processgrid.core.cel.ast import Expr, Ident, Index, Select, parts
 from processgrid.core.cel.lexer import KEYWORDS, RESERVED
 from processgrid.core.diagnostics import Diagnostic, Fix, Replacement, Span, child
-from processgrid.core.validator.context import Context
-from processgrid.core.validator.graphs import Step, as_list, as_object
-from processgrid.core.validator.registry import Finding, rule
-from processgrid.core.validator.resolve import Manifest
-from processgrid.core.validator.scope import ITEM, Place, places, process_scope
 from processgrid.core.validator.checked import (
     STEPS,
     Variables,
@@ -30,6 +25,11 @@ from processgrid.core.validator.checked import (
     literal,
     strings,
 )
+from processgrid.core.validator.context import Context
+from processgrid.core.validator.graphs import Step, as_list, as_object
+from processgrid.core.validator.registry import Finding, rule
+from processgrid.core.validator.resolve import Manifest
+from processgrid.core.validator.scope import ITEM, Place, places, process_scope
 
 UNKNOWN_FIELD = "PGX202"
 """The code of the profile that ``PGV025`` and ``PGV026`` are reported instead of."""

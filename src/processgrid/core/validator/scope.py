@@ -25,6 +25,15 @@ from processgrid.core.diagnostics import child
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import TYPE_REFERENCE
+from processgrid.core.validator.checked import (
+    ANYTHING,
+    PLAIN,
+    STEPS,
+    Variables,
+    check_string,
+    record,
+    value_type,
+)
 from processgrid.core.validator.composition import Composer, compose, local, spec_type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.graphs import (
@@ -38,15 +47,6 @@ from processgrid.core.validator.graphs import (
     as_object,
 )
 from processgrid.core.validator.resolve import Manifest
-from processgrid.core.validator.checked import (
-    ANYTHING,
-    PLAIN,
-    STEPS,
-    Variables,
-    check_string,
-    record,
-    value_type,
-)
 
 CLOSED_EMPTY: JsonObject = {"type": "object", "additionalProperties": False}
 """The closed, empty object: the input type of a skill or agent without ``input``."""

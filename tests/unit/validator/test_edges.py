@@ -10,8 +10,8 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import OverLimit
-from processgrid.core.validator.rules import edges
 from processgrid.core.validator.checked import record
+from processgrid.core.validator.rules import edges
 
 ASK = skill("ask", record({"vialId": TEXT}), REG)
 NUMBER: JsonObject = {"type": "number"}

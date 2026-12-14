@@ -8,6 +8,7 @@ from processgrid.core.diagnostics import Diagnostic
 from processgrid.core.documents import Parsed
 from processgrid.core.schema.types import Type
 from processgrid.core.validator import Document, World, validate
+from processgrid.core.validator.checked import ANYTHING, record
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.engine import accept
 from processgrid.core.validator.graphs import as_object
@@ -22,7 +23,6 @@ from processgrid.core.validator.scope import (
     trigger_context,
     trigger_variables,
 )
-from processgrid.core.validator.checked import ANYTHING, record
 
 SCHEMAS = _spec.schema_set()
 API = "processgrid/v1alpha1"
