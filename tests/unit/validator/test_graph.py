@@ -761,3 +761,22 @@ def test_the_components_of_a_long_chain_and_of_loops_of_one() -> None:
     assert components(nodes[:-1], lambda node: [following[node]]) == []
     loops: dict[str, list[str]] = {"a": ["a"], "b": ["c"], "c": [], "d": ["b", "d"]}
     assert components(list(loops), lambda node: loops[node]) == [["a"], ["d"]]
+
+
+def test_the_graphs_of_each_process_are_its_own() -> None:
+    loop: JsonObject = {"first": {**WAIT, "next": "first"}, "done": DONE}
+    fine: JsonObject = {"first": {**WAIT, "next": "done"}, "done": DONE}
+
+    def spec(steps: JsonObject) -> JsonObject:
+        return {"input": {}, "output": {}, "start": "first", "steps": steps}
+
+    for names in (("a", "b"), ("b", "a")):
+        manifests = {
+            f"{names[0]}.yaml": process(spec(loop), name="looping"),
+            f"{names[1]}.yaml": process(spec(fine), name="ending"),
+        }
+        diagnostics = check(manifests, "PGV032", "PGV033")
+        assert [(d.code, d.source) for d in diagnostics] == [
+            ("PGV032", f"{names[0]}.yaml"),
+            ("PGV033", f"{names[0]}.yaml"),
+        ]

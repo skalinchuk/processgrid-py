@@ -133,21 +133,22 @@ def step_unreachable(context: Context) -> Iterator[Finding]:
                     )
 
 
-def reach[T: Hashable](starts: Iterable[T], follow: Callable[[T], Iterable[T]]) -> list[T]:
+def reach[T: Hashable](
+    starts: Iterable[T], follow: Callable[[T], Iterable[T]], bound: int
+) -> list[T]:
     """Return ``starts`` and every node reached from them along ``follow``, each once, in order.
 
-    A walk over a growing list with a set of the nodes seen: each node is followed once, so the
-    cost is that of the nodes and edges reached.
+    The walk goes out one layer of edges at a time, keeping only the nodes not found before, so
+    each node is followed once. With ``bound`` the number of nodes, every node reachable at all
+    is found: each layer but the last holds a node not found before. The bound also ends a walk
+    whose test of what was found has gone wrong.
     """
-    found = list(dict.fromkeys(starts))
-    seen = set(found)
-    # The list grows while it is walked: each node is followed once, in the order found.
-    for node in found:
-        for target in follow(node):
-            if target not in seen:
-                seen.add(target)
-                found.append(target)
-    return found
+    found = dict.fromkeys(starts)
+    layer = list(found)
+    for _ in range(bound):
+        layer = list(dict.fromkeys(t for node in layer for t in follow(node) if t not in found))
+        found.update(dict.fromkeys(layer))
+    return list(found)
 
 
 def _may_end(graph: Graph) -> set[Step]:
@@ -162,7 +163,7 @@ def _may_end(graph: Graph) -> set[Step]:
     for step in steps:
         for target, _ in graph.edges(step):
             before[target].append(step)
-    return set(reach(ending, before.__getitem__))
+    return set(reach(ending, before.__getitem__, len(steps)))
 
 
 @rule("PGV033")
@@ -219,12 +220,19 @@ def _strongly_connected(adjacent: list[list[int]]) -> Iterator[list[int]]:
         held.append(node)
         holding.add(node)
 
+    # Each turn follows an edge or leaves a node, so a walk takes at most one turn for each node
+    # and edge; the count also ends a walk that has gone wrong.
+    turns = len(adjacent) + sum(len(targets) for targets in adjacent)
     for root in range(len(adjacent)):
         if root in order:
             continue
         enter(root)
         visiting = [(root, 0)]
-        while visiting:
+        taken = 0
+        # A correct walk never uses up its turns: one more turn, or a count that never reaches
+        # them, is the same walk; only a walk gone wrong is ended by the count.
+        while visiting and taken < turns:  # pragma: no mutate - see above
+            taken += 1  # pragma: no mutate - see above
             node, edge = visiting[-1]
             if edge < len(adjacent[node]):
                 visiting[-1] = (node, edge + 1)
@@ -240,10 +248,10 @@ def _strongly_connected(adjacent: list[list[int]]) -> Iterator[list[int]]:
                 parent = visiting[-1][0]
                 low[parent] = min(low[parent], low[node])
             if low[node] == order[node]:
-                members: list[int] = []
-                while not members or members[-1] != node:
-                    members.append(held.pop())
-                    holding.discard(members[-1])
+                at = held.index(node)
+                members = held[at:]
+                del held[at:]
+                holding.difference_update(members)
                 yield sorted(members)
 
 
@@ -357,7 +365,7 @@ def _finishes(graph: Graph, calling: set[str]) -> bool:
         return [target for target, _ in graph.edges(step) if passing[target]]
 
     start = graph.steps.get(graph.start)
-    found = reach([start] if start is not None and passing[start] else [], after)
+    found = reach([start] if start is not None and passing[start] else [], after, len(passing))
     return any(step.kind == "end" for step in found)
 
 
