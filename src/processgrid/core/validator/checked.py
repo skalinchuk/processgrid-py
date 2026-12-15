@@ -165,6 +165,7 @@ def value_type(
             if not item:
                 return {"type": "array", "maxItems": 0}, False
             items = [
+                # Only the forms member and expression read differently from a manifest string.
                 walk(composer, element, child(at, index), PLAIN)[0]  # pragma: no mutate
                 for index, element in enumerate(item)
             ]
@@ -190,6 +191,7 @@ def value_type(
         return {"const": checked.shape.value}, False
 
     try:
+        # Only the forms member and expression read differently from a manifest string.
         return compose(lambda c: walk(c, value, pointer, PLAIN)[0])  # pragma: no mutate
     except _Untyped:
         return None

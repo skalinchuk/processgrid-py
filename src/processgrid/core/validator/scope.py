@@ -102,7 +102,7 @@ def error_type(context: Context) -> Type:
     key = (error_type,)  # pragma: no mutate
     return context.memo(
         key, lambda: spec_type(context.schemas, RUN, TYPED_ERROR)
-    )  # pragma: no mutate
+    )  # pragma: no mutate - computed alike whatever the key
 
 
 def _steps_type(entries: Mapping[str, tuple[str, Type | None]]) -> tuple[Type, frozenset[str]]:
@@ -213,6 +213,7 @@ class ProcessScope:
         # The pointer and the form only key the memo of the check, which the place at "items"
         # shares; only the forms member and expression read differently from a manifest string.
         at = child(step.pointer, "items")  # pragma: no mutate
+        # The same holds for the form given to the check.
         checked = check_string(context, manifest, at, items, PLAIN, variables)  # pragma: no mutate
         if not (isinstance(checked, Checked) and is_list(checked.result.type)):
             return None
