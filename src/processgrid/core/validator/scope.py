@@ -17,9 +17,12 @@ expression that reads it is checked ("How the rules are applied").
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 
 from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.cel import Checked
+from processgrid.core.cel.ast import ListLit
+from processgrid.core.cel.templates import Whole
 from processgrid.core.cel.types import is_list
 from processgrid.core.diagnostics import child
 from processgrid.core.schema.profile import check_profile
@@ -204,10 +207,11 @@ class ProcessScope:
             self._items[step] = self._item(step)
         return self._items[step]
 
-    def _item(self, step: Step) -> Type | None:
+    def _list(self, step: Step) -> Checked | None:
+        """Return the checked ``items`` of the ``map`` step ``step``; ``None`` if not a list."""
         variables = self.variables(step)
-        # Only a step inside the body of a reachable map asks for its item.
-        assert variables is not None  # noqa: S101 - the map is reachable
+        if variables is None:
+            return None
         items = str(step.value.get("items"))
         context, manifest = self.context, self.manifest
         # The pointer and the form only key the memo of the check, which the place at "items"
@@ -215,7 +219,27 @@ class ProcessScope:
         at = child(step.pointer, "items")  # pragma: no mutate
         # The same holds for the form given to the check.
         checked = check_string(context, manifest, at, items, PLAIN, variables)  # pragma: no mutate
-        if not (isinstance(checked, Checked) and is_list(checked.result.type)):
+        return checked if isinstance(checked, Checked) and is_list(checked.result.type) else None
+
+    def never_empty(self, step: Step) -> bool:
+        """Return whether the ``items`` of the ``map`` step ``step`` always hold an item.
+
+        That is known of a list literal with an element, and of a list whose schema has a
+        ``minItems`` of at least one. Of any other list, and of a step that is not reachable, it is
+        not known.
+        """
+        checked = self._list(step)
+        if checked is None:
+            return False
+        if isinstance(checked.shape, Whole) and isinstance(checked.shape.expr, ListLit):
+            return bool(checked.shape.expr.elements)
+        schema = Type(checked.schema()).follow().schema
+        least = schema.get("minItems") if isinstance(schema, dict) else None
+        return isinstance(least, int | Decimal) and least >= 1
+
+    def _item(self, step: Step) -> Type | None:
+        checked = self._list(step)
+        if checked is None:
             return None
         schema = checked.schema()
         if isinstance(schema, dict) and isinstance(schema.get("items"), dict):

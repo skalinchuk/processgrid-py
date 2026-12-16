@@ -12,8 +12,9 @@ agent. A reference that does not resolve is no call. A cycle of calls is found b
 search in the order of the manifests and of their references; the reference that closes the cycle
 is the one the search follows back to a manifest it is still inside. A path of PGV035 passes
 through a ``parallel`` step only as its branches let it: with ``join: all`` every branch must
-finish without calling the cycle, with ``join: first`` one branch; the ``body`` of a ``map`` never
-stands in the way, since a ``map`` of an empty list does not run it.
+finish without calling the cycle, with ``join: first`` one branch. The ``body`` of a ``map`` stands
+in the way only when the list always holds an item, by its literal or its ``minItems``: a ``map`` of
+an empty list does not run it.
 
 Every walk of a graph follows each step and edge a bounded number of times, so that the rules stay
 linear in the size of a process.
@@ -28,6 +29,7 @@ from processgrid.core.validator.context import Context
 from processgrid.core.validator.graphs import WAITS, Graph, Process, Route, Step, as_object
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest
+from processgrid.core.validator.scope import process_scope
 
 
 def _process(context: Context, manifest: Manifest) -> Process:
@@ -339,23 +341,26 @@ def _subprocess_calls(context: Context, manifest: Manifest) -> list[Call]:
     return [call for call in calls(context, manifest) if call.pointer in pointers]
 
 
-def _finishes(graph: Graph, calling: set[str]) -> bool:
+def _finishes(graph: Graph, calling: set[str], never_empty: Callable[[Step], bool]) -> bool:
     """Return whether a run of ``graph`` can reach an end step without a call of ``calling``.
 
     ``calling`` holds the pointers of the ``uses`` of the ``subprocess`` steps that call a process
     of the cycle. A path passes through such a step only by making the call. It passes through a
     ``parallel`` step with ``join: all`` only when every branch can finish without such a call,
     since every branch runs to its end; with ``join: first`` when one branch can, since the step
-    completes with the first branch and cancels the others. The ``body`` of a ``map`` is no
-    obstacle: a ``map`` of an empty list completes without running it.
+    completes with the first branch and cancels the others. It passes through a ``map`` whose body
+    cannot finish so only when the list may be empty, as ``never_empty`` says of the step: a ``map``
+    of an empty list completes without running its body, and any other runs it to its end.
     """
 
     def passes(step: Step) -> bool:
         if step.kind == "subprocess":
             return child(step.pointer, "uses") not in calling
         if step.kind == "parallel":
-            done = [_finishes(branch, calling) for branch in step.graphs]
+            done = [_finishes(branch, calling, never_empty) for branch in step.graphs]
             return any(done) if step.value.get("join") == "first" else all(done)
+        if step.kind == "map":
+            return _finishes(step.graphs[0], calling, never_empty) or not never_empty(step)
         return True
 
     # Each step is judged once, so that a parallel step reached by many edges is walked once.
@@ -375,7 +380,14 @@ def _can_end(context: Context, manifest: Manifest, cycle: list[Manifest]) -> boo
     calling = {
         call.pointer for call in _subprocess_calls(context, manifest) if id(call.callee) in on_cycle
     }
-    return _finishes(_process(context, manifest).graphs[0], calling)
+
+    def never_empty(step: Step) -> bool:
+        # The scope is costly, and asked for only when the body of a map calls the cycle. Its
+        # steps are its own: a step is the same in both by its pointer.
+        scope = process_scope(context, manifest)
+        return any(s.pointer == step.pointer and scope.never_empty(s) for s in scope.process.steps)
+
+    return _finishes(_process(context, manifest).graphs[0], calling, never_empty)
 
 
 @rule("PGV035")

@@ -190,15 +190,54 @@ def test_a_recursion_of_processes_without_an_end_is_reported() -> None:
     assert found(unresolved, "PGV035") == []
 
 
-def test_a_recursion_inside_a_sub_graph_is_a_call_but_no_obstacle() -> None:
+def recursive_map(items: str, schema: JsonObject | None = None) -> list[str]:
+    """Return where PGV035 reports a process whose ``map`` over ``items`` calls the process."""
     call: JsonObject = {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": "fin"}
+    each = {**mapped(body(call=call, fin=DONE)), "items": items}
+    spec: JsonObject = {
+        "input": record({"vials": schema}) if schema else {},
+        "output": {},
+        "start": "each",
+        "steps": {"each": each, "done": DONE},
+    }
+    return [pointer for _, pointer in found(check({"p.yaml": process(spec)}), "PGV035")]
+
+
+CALL = "/spec/steps/each/body/steps/call/uses"
+VIALS: JsonObject = {"type": "array", "items": {"type": "string"}}
+
+
+def test_a_recursion_in_a_map_that_always_has_an_item_is_reported() -> None:
+    assert recursive_map("${ [1] }") == [CALL]
+    assert recursive_map("${ input.vials }", {**VIALS, "minItems": 1}) == [CALL]
+    assert recursive_map("${ input.vials }", {**VIALS, "minItems": 2}) == [CALL]
+
+
+def test_a_recursion_in_a_map_that_may_have_no_item_can_end() -> None:
+    assert recursive_map("${ [] }") == []
+    assert recursive_map("${ input.vials }", VIALS) == []
+    assert recursive_map("${ input.vials }", {**VIALS, "minItems": 0}) == []
+    # A filtered list has the items of its source, not its bounds.
+    least: JsonObject = {**VIALS, "minItems": 1}
+    assert recursive_map("${ input.vials.filter(v, v != '') }", least) == []
+
+
+def test_a_map_whose_body_can_end_without_the_call_is_no_obstacle() -> None:
+    call: JsonObject = {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": "fin"}
+    choose = branch("call", "fin", "${ 1 < 2 }")
     spec: JsonObject = {
         "input": {},
         "output": {},
         "start": "each",
-        "steps": {"each": mapped(body(call=call, fin=DONE)), "done": DONE},
+        "steps": {"each": mapped(body(choose=choose, call=call, fin=DONE)), "done": DONE},
     }
     assert found(check({"p.yaml": process(spec)}), "PGV035") == []
+
+
+def test_a_map_over_what_is_not_known_to_be_a_list_is_no_obstacle() -> None:
+    # The expression has its own diagnostic, and nothing is known of the items.
+    assert recursive_map("${ 1 }") == []
+    assert recursive_map("${ input.nothing }") == []
 
 
 def composite(name: str, *calls: str) -> JsonObject:
@@ -688,9 +727,12 @@ def test_a_parallel_step_inside_a_branch_is_followed() -> None:
     assert recursion(split("all", a=escaping, b=QUICK)) == []
 
 
-def test_a_call_inside_a_map_is_no_obstacle_even_in_a_branch() -> None:
-    each = body(each=mapped(body(again=calling(), fin=DONE), "fin"), fin=DONE)
-    assert recursion(split("all", a=each, b=QUICK)) == []
+def test_a_call_inside_a_map_of_a_branch_stands_in_the_way_only_when_the_map_has_an_item() -> None:
+    always = mapped(body(again=calling(), fin=DONE), "fin")
+    perhaps = {**always, "items": "${ [] }"}
+    at = "/spec/steps/split/branches/a/steps/each/body/steps/again/uses"
+    assert recursion(split("all", a=body(each=always, fin=DONE), b=QUICK)) == [("PGV035", at)]
+    assert recursion(split("all", a=body(each=perhaps, fin=DONE), b=QUICK)) == []
 
 
 def test_a_parallel_step_before_the_recursion_is_passed_through() -> None:
