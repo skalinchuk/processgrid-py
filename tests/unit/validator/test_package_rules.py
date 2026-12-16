@@ -196,6 +196,22 @@ def test_a_dependency_whose_descriptor_was_not_accepted_is_not_known(
     assert [d for d in found if d.code.startswith("PGV")] == []
 
 
+def test_a_rejected_descriptor_of_a_version_out_of_range_hides_no_missing_dependency() -> None:
+    def dependency(version: str, text: str) -> list[tuple[str, str | None, str]]:
+        rejected = package("vendor", version)
+        rejected["spec"] = {"bogus": True}
+        manifests: dict[str, JsonValue] = {
+            "lab/processgrid.yaml": package(dependencies={"vendor": text}),
+            "vendor/processgrid.yaml": rejected,
+        }
+        found = check(PACKAGES, manifests, files={})
+        return [place for place in where(found) if place[0].startswith("PGV")]
+
+    missing = [("PGV068", "lab/processgrid.yaml", "/spec/dependencies/vendor")]
+    assert dependency("1.0.0", "^2") == missing
+    assert dependency("2.1.0", "^2") == []
+
+
 def test_a_dependency_whose_descriptor_is_another_package_s_is_reported() -> None:
     rejected = package("tools")
     rejected["spec"] = {"bogus": True}

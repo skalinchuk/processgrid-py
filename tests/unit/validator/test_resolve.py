@@ -598,6 +598,11 @@ def test_a_recorded_version_that_an_unaccepted_descriptor_may_be_is_not_known() 
     assert graph("1.0.0", []).unknown == {"units"}
     tools = Rejected("old/processgrid.yaml", "Package", "tools", "old")
     assert graph("1.0.0", [tools]).selected["units"].root == "new"
+    # A rejected descriptor of another version is not the one that supplies it.
+    later = Rejected("old/processgrid.yaml", "Package", "units", "old", version_of("1.2.0"))
+    assert graph("1.0.0", [later]).selected["units"].root == "new"
+    same = Rejected("old/processgrid.yaml", "Package", "units", "old", version_of("1.0.0"))
+    assert graph("1.0.0", [same]).unknown == {"units"}
     # A recorded version that is supplied, or that the range does not admit, leaves no doubt.
     assert graph("1.1.0", [units]).selected["units"].root == "new"
     assert graph("2.0.0", [units]).selected["units"].root == "new"

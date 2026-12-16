@@ -33,7 +33,7 @@ file, from the directory of its manifest, inside the package and through its sym
 ``Found``, ``Outside`` the package, or ``Missing``.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, field
 
@@ -207,6 +207,12 @@ def _ranges(packages: Iterable[Package], own: str) -> dict[str, tuple[str, ...]]
     return {name: tuple(sorted(set(texts))) for name, texts in sorted(ranges.items())}
 
 
+def _admitting(texts: Sequence[str]) -> Callable[[Version], bool]:
+    """Return whether a version satisfies every range of ``texts``, as a function of the version."""
+    parsed = [parse_range(text) for text in texts]
+    return lambda version: all(r is not None and r.admits(version) for r in parsed)
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Graph:
     """The dependency graph of a package, with one version selected for each package of it.
@@ -295,7 +301,7 @@ class Resolver:
     views: tuple[View, ...] = field(init=False)
     home: Mapping[str, Graph] = field(init=False)
     _versions: dict[str, tuple[Manifest, Version]] = field(init=False)
-    _unaccepted: set[str | None] = field(init=False)
+    _unaccepted: list[Rejected | None] = field(init=False)
 
     def __post_init__(self) -> None:
         """Build the packages from their roots and select the versions of each graph."""
@@ -311,11 +317,11 @@ class Resolver:
             if package.descriptor is not None and package.descriptor.version is not None
         }
         described = {root: descriptor for root, (descriptor, _) in self._versions.items()}
-        # The name a descriptor that was not accepted may give its package; ``None``: any name.
-        self._unaccepted = {
+        # The descriptors that were not accepted; ``None`` for one that could not be read.
+        self._unaccepted = [
             next(
                 (
-                    other.name
+                    other
                     for other in self.rejected
                     if is_descriptor_name(other.source) and root_of(other.source) == root
                 ),
@@ -323,7 +329,7 @@ class Resolver:
             )
             for root, package in self.packages.items()
             if not package.complete
-        }
+        ]
         depended = {
             name
             for root, descriptor in described.items()
@@ -365,9 +371,16 @@ class Resolver:
         """Return the resolver of the same world that sees the packages of ``graph`` in it."""
         return self.through(View({p.root: graph for p in graph.selected.values()}))
 
-    def _undescribed(self, name: str) -> bool:
-        """Whether a descriptor that was not accepted may be one of the package ``name``."""
-        return None in self._unaccepted or name in self._unaccepted
+    def _undescribed(self, name: str, fits: Callable[[Version], bool]) -> bool:
+        """Whether a descriptor that was not accepted may be a version of ``name`` that ``fits``.
+
+        One that could not be read, or that writes no name or no version, may be any.
+        """
+        return any(
+            other is None
+            or (other.name in (None, name) and (other.version is None or fits(other.version)))
+            for other in self._unaccepted
+        )
 
     def _best(self, name: str, texts: Sequence[str], recorded: Version | None) -> Package | None:
         """Return the version of the package ``name`` to select among those every range admits.
@@ -376,11 +389,7 @@ class Resolver:
         highest. A recorded version that no package supplies is passed over, unless a descriptor
         that was not accepted may be the one that does: then which is selected is not known.
         """
-        parsed = [parse_range(text) for text in texts]
-
-        def admitted(version: Version) -> bool:
-            return all(r is not None and r.admits(version) for r in parsed)
-
+        admitted = _admitting(texts)
         candidates = [
             (descriptor, version)
             for descriptor, version in self._versions.values()
@@ -388,7 +397,7 @@ class Resolver:
         ]
         if recorded is not None and admitted(recorded):
             kept = [found for found in candidates if found[1].key() == recorded.key()]
-            if kept or self._undescribed(name):
+            if kept or self._undescribed(name, lambda version: version.key() == recorded.key()):
                 candidates = kept
         if not candidates:
             return None
@@ -418,7 +427,9 @@ class Resolver:
         # The root is always selected, so whether its own name is left out changes nothing here.
         ranges = _ranges(selected.values(), own)  # pragma: no mutate
         missing = {name: texts for name, texts in ranges.items() if name not in selected}
-        unknown = frozenset(name for name in missing if self._undescribed(name))
+        unknown = frozenset(
+            name for name, texts in missing.items() if self._undescribed(name, _admitting(texts))
+        )
         unresolved = {name: texts for name, texts in missing.items() if name not in unknown}
         # What a top's graph cannot resolve is reported, and what another's cannot is not known.
         hidden = unknown if root.root in self.tops else frozenset(missing)
