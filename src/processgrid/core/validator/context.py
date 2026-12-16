@@ -8,6 +8,7 @@ applied"). The context offers exactly that, so that no rule checks a preconditio
   among them; ``unreadable`` keeps the reading diagnostics of the former, for the rules of reading.
 - ``files``, ``environment``, ``registry``, ``now``, ``engine``: the contexts of the world. A rule
   that declares a context among its needs is run only when the world gives it, and may rely on it.
+- ``lockfiles``: the lockfile of each package that has one, by the root of the package.
 - ``references``, ``resolve`` and ``target``: every reference and name of a manifest, and what it
   resolves to (``processgrid.core.validator.resolve``). A rule that needs what a reference names
   asks ``target`` and checks nothing for a reference that does not resolve.
@@ -27,6 +28,7 @@ from typing import cast
 
 from processgrid.core.diagnostics import Diagnostic
 from processgrid.core.schema.validation import SchemaSet, check_types
+from processgrid.core.validator.lockfiles import read_lockfiles
 from processgrid.core.validator.positions import (
     FileReference,
     Reference,
@@ -74,7 +76,13 @@ class Context:
             sorted(accepted.manifests, key=lambda m: m.source)
         )
         self.unreadable: Mapping[str, tuple[Diagnostic, ...]] = accepted.unreadable
-        self.resolver = Resolver(self.manifests, tuple(accepted.rejected), accepted.roots)
+        self.lockfiles = read_lockfiles(world.files, accepted.roots, schemas)
+        self.resolver = Resolver(
+            self.manifests,
+            tuple(accepted.rejected),
+            accepted.roots,
+            {root: lockfile.versions() for root, lockfile in self.lockfiles.items()},
+        )
         self._memo: dict[Hashable, object] = {}
 
     @property

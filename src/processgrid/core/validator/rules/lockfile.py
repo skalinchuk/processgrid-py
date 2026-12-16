@@ -22,21 +22,16 @@ The ``dependencies`` of an entry of ``packages`` are not compared with the graph
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from functools import partial
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics import Diagnostic, child
-from processgrid.core.digests import LOCKFILE
-from processgrid.core.documents import Parsed, read_yaml
+from processgrid.core.diagnostics import child
 from processgrid.core.validator.content import digest_of, package_digest_of
 from processgrid.core.validator.context import Context
+from processgrid.core.validator.lockfiles import ReadLockfile, lockfile_of
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest, Package, Resolved
 from processgrid.core.validator.rules.packages import described
 from processgrid.core.validator.versions import Version, parse_range
-
-SCHEMA = "schemas/lockfile.schema.json"
-"""The schema of the lockfile."""
 
 FIX = "Write the lockfile again."
 
@@ -63,53 +58,12 @@ def _list(value: JsonValue) -> list[JsonValue]:
     return value if isinstance(value, list) else []  # pragma: no mutate - see above
 
 
-@dataclass(frozen=True, slots=True)
-class _Read:
-    """A lockfile as reading and its schema leave it.
-
-    ``reading`` holds the diagnostics of reading and ``schema`` those of the schema; ``value`` is
-    the data when there are none of either, and ``references`` the entries of ``references`` as
-    they are written, also when the schema rejects one.
-    """
-
-    reading: tuple[Diagnostic, ...]
-    schema: tuple[Diagnostic, ...] = ()
-    value: JsonObject | None = None
-    references: tuple[JsonValue, ...] = ()
-
-
-def _read(context: Context, content: bytes) -> _Read:
-    # The findings name the lockfile; the diagnostics are read without a source of their own.
-    reading = read_yaml(content)
-    if not isinstance(reading, Parsed):
-        return _Read(reading.diagnostics)
-    # An entry recorded twice is the subject of PGV074, which reports it at the second: that the
-    # entries are not unique, which the schema finds too, is not said again.
-    unique = context.schemas.table.code_for("uniqueItems")
-    problems = tuple(d for d in context.schemas.validate(reading.value, SCHEMA) if d.code != unique)
-    references = reading.value.get("references") if isinstance(reading.value, dict) else None
-    return _Read(
-        (),
-        problems,
-        None if problems else _object(reading.value),
-        tuple(references) if isinstance(references, list) else (),
-    )
-
-
-def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, _Read]]:
-    """Yield the lockfile of every package that has one, read once for every rule that asks."""
-    files = context.files or {}
+def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, ReadLockfile]]:
+    """Yield the lockfile of every package that has one, with what reading it found."""
     for package, descriptor in described(context):
-        source = f"{package.root}/{LOCKFILE}" if package.root else LOCKFILE
-        content = files.get(source)
-        if not isinstance(content, bytes):
-            continue
-        yield (
-            source,
-            package,
-            descriptor,
-            context.memo((_read, source), partial(_read, context, content)),
-        )
+        read = context.lockfiles.get(package.root)
+        if read is not None:
+            yield lockfile_of(package.root), package, descriptor, read
 
 
 def lockfiles(context: Context) -> Iterator[Lockfile]:

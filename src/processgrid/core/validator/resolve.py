@@ -8,10 +8,11 @@ and so do the manifests of a world with descriptors that lie under no root.
 
 **Visibility.** A manifest of a package sees every manifest of its own package and the exported
 manifests of the packages its package depends on directly ("Exports and resolution of
-references"). The dependency graph of a package holds one version of each package of it: the
-highest version among the packages of the world that satisfies every range on that name in the
-descriptors of the versions selected for the graph (``Graph``). A dependency that no version
-satisfies is not seen; when a descriptor that was not accepted may describe it, it is not known.
+references"). The dependency graph of a package holds one version of each package of it
+(``Graph``): among the packages of the world, the version that the lockfile of the package records
+while it satisfies every range on that name in the descriptors of the versions selected for the
+graph, and otherwise the highest that does. A dependency that no version satisfies is not seen;
+when a descriptor that was not accepted may describe it, it is not known.
 
 **Resolution** of a reference ``name@range`` or a name, from a manifest, among the manifests it
 sees (``Resolver.resolve``) gives a value:
@@ -226,6 +227,7 @@ class Graph:
 class Resolver:
     """The packages of a world and the resolution of references among its accepted manifests.
 
+    ``recorded`` gives the versions that the lockfile of a package records, by root and name.
     Every package with an accepted descriptor has its own dependency graph (``graphs``, by root).
     A package that no package of another name depends on is a **top**, and its graph is the one
     the world is checked in. The manifests of a package see through the graph they are checked in
@@ -238,6 +240,9 @@ class Resolver:
     manifests: Sequence[Manifest]
     rejected: Sequence[Rejected]
     roots: frozenset[str]
+    recorded: Mapping[str, Mapping[str, Version]] = field(
+        default_factory=dict[str, Mapping[str, Version]]
+    )
     packages: dict[str, Package] = field(init=False)
     graphs: dict[str, Graph] = field(init=False)
     tops: frozenset[str] = field(init=False)
@@ -294,32 +299,51 @@ class Resolver:
                 self.graphs[root],
             )
 
-    def _best(self, name: str, texts: Sequence[str]) -> Package | None:
-        """Return the highest version of the package ``name`` that every range admits."""
+    def _undescribed(self, name: str) -> bool:
+        """Whether a descriptor that was not accepted may be one of the package ``name``."""
+        return None in self._unaccepted or name in self._unaccepted
+
+    def _best(self, name: str, texts: Sequence[str], recorded: Version | None) -> Package | None:
+        """Return the version of the package ``name`` to select among those every range admits.
+
+        That is the version the lockfile recorded, while every range admits it, and otherwise the
+        highest. A recorded version that no package supplies is passed over, unless a descriptor
+        that was not accepted may be the one that does: then which is selected is not known.
+        """
         parsed = [parse_range(text) for text in texts]
+
+        def admitted(version: Version) -> bool:
+            return all(r is not None and r.admits(version) for r in parsed)
+
         candidates = [
-            descriptor
+            (descriptor, version)
             for descriptor, version in self._versions.values()
-            if descriptor.name == name and all(r is not None and r.admits(version) for r in parsed)
+            if descriptor.name == name and admitted(version)
         ]
+        if recorded is not None and admitted(recorded):
+            kept = [found for found in candidates if found[1].key() == recorded.key()]
+            if kept or self._undescribed(name):
+                candidates = kept
         if not candidates:
             return None
-        return self.packages[str(_highest(candidates)[-1].root)]
+        return self.packages[str(_highest(descriptor for descriptor, _ in candidates)[-1].root)]
 
     def _select(self, root: Package) -> Graph:
         """Select one version of each package of the graph of ``root``.
 
-        The selection is the highest version of each package that satisfies the ranges on it in
-        the descriptors of the versions selected for the others. It is found by selecting again
+        The selection is the version of each package that the lockfile of ``root`` records, or else
+        the highest, that satisfies the ranges on it in the descriptors of the versions selected
+        for the others (``_best``). It is found by selecting again
         from the ranges of the last selection until nothing changes: as many rounds as there are
         packages reach that point on a graph without a cycle, and bound it on one with a cycle.
         """
         own = self._versions[root.root][0].name
+        recorded = self.recorded.get(root.root, {})
         selected: dict[str, Package] = {own: root}
         for _ in range(len(self.packages)):
             chosen = {own: root}
             for name, texts in _ranges(selected.values(), own).items():
-                best = self._best(name, texts)
+                best = self._best(name, texts, recorded.get(name))
                 if best is not None:
                     chosen[name] = best
             if chosen == selected:
@@ -328,9 +352,7 @@ class Resolver:
         # The root is always selected, so whether its own name is left out changes nothing here.
         ranges = _ranges(selected.values(), own)  # pragma: no mutate
         missing = {name: texts for name, texts in ranges.items() if name not in selected}
-        unknown = frozenset(
-            name for name in missing if None in self._unaccepted or name in self._unaccepted
-        )
+        unknown = frozenset(name for name in missing if self._undescribed(name))
         unresolved = {name: texts for name, texts in missing.items() if name not in unknown}
         return Graph(root, selected, unresolved, unknown)
 

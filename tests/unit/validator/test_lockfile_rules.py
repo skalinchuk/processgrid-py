@@ -406,3 +406,50 @@ def test_an_entry_without_an_identity_repeats_none() -> None:
         found = check([*READING, *LOCKFILE], manifests, files=files)
         assert {d.pointer.split("/")[2] for d in found} == {"0", "1"}
         assert {d.code for d in found} & {"PGV074", "PGS011"} == set()
+
+
+def versions(recorded: str, *supplied: str) -> tuple[dict[str, JsonValue], dict[str, bytes | Link]]:
+    """Return lab, whose lockfile records a version of units, and the versions supplied."""
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"units": "^1"}),
+        "lab/processes/intake.yaml": process("scale@^1.0"),
+    }
+    digests: dict[str, str] = {}
+    files: dict[str, bytes | Link] = {}
+    for version in supplied:
+        units = package("units", version, exports={"skills": ["scale"]})
+        scale = skill("scale", version)
+        content = json.dumps(scale).encode()
+        manifests[f"units-{version}/processgrid.yaml"] = units
+        files[f"units-{version}/skills/scale.yaml"] = content
+        digests[f"units {version}"] = str(package_digest(units, {"skills/scale.yaml": content}))
+        digests[f"scale {version}"] = str(manifest_digest(scale))
+    entry: JsonObject = {"version": recorded, "digest": digests.get(f"units {recorded}", WRONG)}
+    reference: JsonObject = {
+        **REFERENCE,
+        "version": recorded,
+        "digest": digests.get(f"scale {recorded}", WRONG),
+    }
+    files["lab/processgrid.lock"] = lockfile(packages={"units": entry}, references=[reference])
+    return manifests, files
+
+
+def test_a_lockfile_that_records_an_older_version_in_the_range_matches() -> None:
+    for recorded in ("1.0.0", "1.2.0"):
+        manifests, files = versions(recorded, "1.0.0", "1.2.0")
+        assert check([*LOCKFILE, "PGV015"], manifests, files=files) == []
+
+
+def test_only_a_valid_lockfile_decides_what_is_selected() -> None:
+    manifests, files = versions("1.0.0", "1.0.0", "1.2.0")
+    # scale 1.2.0 is the only one that satisfies this reference: the older version hides it.
+    manifests["lab/processes/intake.yaml"] = process("scale@^1.2")
+    missing = [("PGV015", "lab/processes/intake.yaml", "/spec/steps/measure/uses")]
+    assert where(check(["PGV015"], manifests, files=files)) == missing
+    lock = files["lab/processgrid.lock"]
+    assert isinstance(lock, bytes)
+    for other in (lock.replace(b'"lockfileVersion": 1', b'"lockfileVersion": 2'), b"a: ["):
+        files["lab/processgrid.lock"] = other
+        assert check(["PGV015"], manifests, files=files) == []
+    del files["lab/processgrid.lock"]
+    assert check(["PGV015"], manifests, files=files) == []
