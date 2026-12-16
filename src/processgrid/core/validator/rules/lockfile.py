@@ -12,12 +12,17 @@ that its schema rejects only by ``PGV074``: an entry recorded twice is reported 
 beside what the schema finds in the entries and never as their not being unique.
 
 The dependency graph of a package is the package and the packages selected for its dependencies,
-and theirs, as the resolver selects one version of each for the graph. When a dependency of the
-graph cannot be selected (``PGV068``) the graph is not known, and what the lockfile lists is not
-compared with it. The references the lockfile must record are the references ``name@range`` of the
-manifests of every package of the graph that resolve to a manifest of another package.
+and theirs, as the resolver selects one version of each for the graph: the version the lockfile
+records, while it is available and satisfies the ranges, so that a lockfile that records an older
+version than the highest matches. When a dependency of the graph cannot be selected (``PGV068``)
+the graph is not known, and what the lockfile lists is not compared with it.
 
-The ``dependencies`` of an entry of ``packages`` are not compared with the graph.
+Of each package of the graph the lockfile must record the selected version and, in the
+``dependencies`` of its entry, the selected version of each of its direct dependencies and of no
+other package; those of an entry of another version are not compared, because what that version
+depends on is not known. The references the lockfile must record are the references
+``name@range`` of the manifests of every package of the graph that resolve to a manifest of
+another package.
 """
 
 from collections.abc import Iterator
@@ -126,6 +131,11 @@ def _name(package: Package) -> str:
     return descriptor.name if descriptor is not None else ""  # pragma: no mutate - see above
 
 
+def _version(package: Package) -> Version | None:
+    descriptor = package.descriptor
+    return descriptor.version if descriptor is not None else None  # pragma: no mutate - see above
+
+
 @dataclass(frozen=True, slots=True)
 class Expected:
     """A reference the lockfile must record: the manifest it resolves to, and its package."""
@@ -184,32 +194,63 @@ def _finding(lockfile: Lockfile, pointer: str, reason: str) -> Finding:
     )
 
 
+def _dependencies(
+    lockfile: Lockfile, entry: JsonObject, package: Package, selected: dict[str, Package]
+) -> Iterator[Finding]:
+    """Compare the ``dependencies`` of the entry of ``package`` with those of its descriptor."""
+    name = _name(package)
+    direct = {dependency for dependency, _ in package.dependencies}
+    recorded = _object(entry.get("dependencies", {}))
+    holder = child("/packages", name)
+    at = child(holder, "dependencies")
+    for dependency in sorted(direct - set(recorded)):
+        yield _finding(
+            lockfile,
+            # The member may be left out: then the entry is what lacks the dependency.
+            at if "dependencies" in entry else holder,
+            f"it does not record the dependency of '{name}' on '{dependency}'",
+        )
+    for dependency, text in recorded.items():
+        if dependency not in direct:
+            reason = f"'{name}' does not depend on '{dependency}' directly"
+        elif not _same(text, _version(selected[dependency])):
+            reason = f"the version of '{dependency}' selected is {_version(selected[dependency])}"
+        else:
+            continue
+        yield _finding(lockfile, child(at, dependency), reason)
+
+
 def _packages(lockfile: Lockfile, packages: list[Package]) -> Iterator[Finding]:
     listed = _object(lockfile.data["packages"])
+    selected = {_name(package): package for package in packages}
     names = {_name(package) for package in packages[1:]}
     ranges = [(name, text) for package in packages for name, text in package.dependencies]
     for name in sorted(names - set(listed)):
         yield _finding(lockfile, "/packages", f"it does not list the package '{name}'")
-    for name, entry in listed.items():
+    for name, data in listed.items():
         at = child("/packages", name)
         if name not in names:
             yield _finding(lockfile, at, f"'{name}' is not in the dependency graph")
             continue
-        version = Version.parse(str(_object(entry).get("version")))
-        admitted = [
-            text
+        entry = _object(data)
+        # A recorded version that is available and satisfies the ranges is the one selected.
+        if _same(entry.get("version"), _version(selected[name])):
+            yield from _dependencies(lockfile, entry, selected[name], selected)
+            continue
+        version = Version.parse(str(entry.get("version")))
+        admitted = all(
+            version is not None
+            and (interval := parse_range(text)) is not None
+            and interval.admits(version)
             for other, text in ranges
             if other == name
-            and (interval := parse_range(text)) is not None
-            and version is not None
-            and interval.admits(version)
-        ]
-        if len(admitted) < len([text for other, text in ranges if other == name]):
-            yield _finding(
-                lockfile,
-                child(at, "version"),
-                f"the version of '{name}' does not satisfy every range on it",
-            )
+        )
+        reason = (
+            f"no version {version} of '{name}' is available"
+            if admitted
+            else f"the version of '{name}' does not satisfy every range on it"
+        )
+        yield _finding(lockfile, child(at, "version"), reason)
 
 
 def _references(context: Context, lockfile: Lockfile, packages: list[Package]) -> Iterator[Finding]:
