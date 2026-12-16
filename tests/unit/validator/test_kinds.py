@@ -7,6 +7,7 @@ from fractions import Fraction
 import pytest
 from tests.unit.validator.kinds_worlds import (
     OUTPUT,
+    SCHEMAS,
     agent,
     check,
     code,
@@ -27,12 +28,13 @@ from tests.unit.validator.kinds_worlds import (
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Fix, Replacement, Span
-from processgrid.core.validator import Environment
+from processgrid.core.validator import Environment, World, validate
+from processgrid.core.validator.instants import instant
+from processgrid.core.validator.registry import rules_of
 from processgrid.core.validator.rules import agents, environments, skills, triggers
 from processgrid.core.validator.rules.skills import function_problem
 from processgrid.core.validator.rules.triggers import (
     cron_problems,
-    instant,
     item_problem,
     step_kinds,
 )
@@ -569,6 +571,27 @@ def test_a_single_firing_is_compared_at_any_year_and_offset() -> None:
     assert [(d.code, d.source) for d in naive] == [("PGV099", "a.yaml"), ("PGV099", "c.yaml")]
     early = check(triggers, manifests, now=datetime(2025, 12, 31, 23, 59, 59, 999999, tzinfo=UTC))
     assert [(d.code, d.source) for d in early] == [("PGV099", "a.yaml")]
+
+
+@pytest.mark.parametrize(
+    ("now", "at", "passed"),
+    [
+        ("2026-01-01T00:00:00.000000900Z", "2026-01-01T00:00:00.000000100Z", True),
+        ("2026-01-01T00:00:00.000000100Z", "2026-01-01T00:00:00.000000100Z", True),
+        ("2026-01-01T00:00:00.000000100Z", "2026-01-01T00:00:00.000000101Z", False),
+        ("2026-06-30T23:59:60Z", "2026-06-30T23:59:59.9Z", True),
+        ("2026-06-30T23:59:60Z", "2026-06-30T23:59:60Z", True),
+        ("2026-06-30T23:59:60Z", "2026-06-30T23:59:60.1Z", False),
+        ("0000-01-01T00:00:00Z", "0000-01-01T00:00:00Z", True),
+        ("0000-01-01T00:00:00Z", "0000-01-01T00:00:01Z", False),
+    ],
+)
+def test_the_time_of_the_check_of_a_case_is_compared_exactly(
+    now: str, at: str, passed: bool
+) -> None:
+    world = World.from_case({"manifests": {"a.yaml": once("a", at)}, "now": now})
+    found = [d.code for d in validate(world, SCHEMAS, rules_of(triggers))]
+    assert ("PGV099" in found) is passed
 
 
 def human(*assignees: str, **more: JsonValue) -> JsonObject:

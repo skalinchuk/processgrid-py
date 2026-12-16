@@ -11,7 +11,8 @@ the time of the check. A ``World`` holds them:
   when **P** is not given. Given, it is the whole of **P**: a file that is neither in it nor a
   document does not exist.
 - ``environment``, ``registry``, ``now``: the contexts **E**, **R** and the time, each ``None`` when
-  it is not given. A rule that needs a context that is not given is not checked.
+  it is not given. A rule that needs a context that is not given is not checked. The time is given
+  as a ``datetime`` in ``now`` or exactly in ``instant``; ``World.checked_at`` is either.
 - ``engine``: the context **N**, what the engine that embeds the core supports (``Engine``);
   ``None`` when it is not given. The core states no support of its own: which runtimes of code run,
   which providers of models are reached and which currencies cost is accounted in are decided by
@@ -40,9 +41,11 @@ import binascii
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from fractions import Fraction
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.documents import Parsed, Reading, read_document, read_json, read_yaml
+from processgrid.core.validator.instants import instant, instant_of
 
 DESCRIPTOR = "processgrid.yaml"
 """The name of the descriptor of a package, at its root."""
@@ -281,15 +284,24 @@ class World:
     engine: Engine | None = None
     outside: frozenset[str] = frozenset()
     """The names of the documents that lie in no package, whatever their names say."""
+    instant: Fraction | None = None
+    """The time of the check in seconds since 1970 UTC, given in place of ``now``."""
     names: frozenset[str] = field(init=False, repr=False, compare=False)
     """The names of the documents."""
 
     def __post_init__(self) -> None:
-        """Refuse two documents of one name."""
+        """Refuse two documents of one name, and a time of the check given twice."""
+        if self.now is not None and self.instant is not None:
+            raise ValueError("the time of the check is given both as now and as instant")
         names = [document.name for document in self.documents]
         if len(set(names)) != len(names):
             raise ValueError("two documents have the same name")
         object.__setattr__(self, "names", frozenset(names))
+
+    @property
+    def checked_at(self) -> Fraction | None:
+        """The time of the check in seconds since 1970 UTC; ``None`` when it is not given."""
+        return self.instant if self.now is None else instant_of(self.now)
 
     def package_roots(self, descriptors: Iterable[str]) -> frozenset[str]:
         """Return the roots of the packages, from the names of the documents that describe one.
@@ -348,7 +360,7 @@ class World:
             files,
             _environment(given["environment"]) if "environment" in given else None,
             _registry(given["registry"]) if "registry" in given else None,
-            datetime.fromisoformat(str(given["now"])) if "now" in given else None,
+            instant=instant(str(given["now"])) if "now" in given else None,
         )
 
     @classmethod

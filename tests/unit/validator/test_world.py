@@ -1,11 +1,13 @@
 """The world of static validation: documents, files and contexts, from a case or from packages."""
 
 from datetime import UTC, datetime
+from fractions import Fraction
 
 import pytest
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.documents import Parsed, Unreadable
+from processgrid.core.validator.instants import instant_of
 from processgrid.core.validator.world import (
     Document,
     Engine,
@@ -214,7 +216,8 @@ def test_the_contexts_of_a_case() -> None:
     assert world.registry == Registry(
         (RegisteredVersion(ENVIRONMENT, "released"),), Transition("Skill", "a", "1.0.0", "retired")
     )
-    assert world.now == datetime(2026, 3, 1, 10, tzinfo=UTC)
+    assert world.now is None
+    assert world.checked_at == instant_of(datetime(2026, 3, 1, 10, tzinfo=UTC))
 
 
 def test_the_lists_a_context_leaves_out_are_empty() -> None:
@@ -412,3 +415,12 @@ def test_a_document_outside_every_package_belongs_to_none() -> None:
     assert world.package_of("lab/a.yaml", roots) == "lab"
     assert world.package_of("a.yaml", roots) == ""
     assert world.package_of("../a.yaml", roots) is None
+
+
+def test_the_time_of_the_check_is_given_once() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    assert World(()).checked_at is None
+    assert World((), now=now).checked_at == instant_of(now)
+    assert World((), instant=Fraction(1, 3)).checked_at == Fraction(1, 3)
+    with pytest.raises(ValueError, match=r"^the time of the check is given both as now and as"):
+        World((), now=now, instant=Fraction(1))

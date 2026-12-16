@@ -49,7 +49,7 @@ def given(world: World) -> frozenset[Need]:
         "files": world.files,
         "environment": world.environment,
         "registry": world.registry,
-        "now": world.now,
+        "now": world.checked_at,
         "engine": world.engine,
     }
     return frozenset(need for need, value in present.items() if value is not None)

@@ -113,7 +113,7 @@ def _copied(world: World, order: list[int] | None = None) -> World:
             ),
             world.registry.transition,
         )
-    return World(documents, files, world.environment, registry, world.now, world.engine)
+    return replace(world, documents=documents, files=files, registry=registry)
 
 
 @given(json_worlds())
