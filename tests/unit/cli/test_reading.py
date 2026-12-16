@@ -43,7 +43,8 @@ def test_a_directory_is_read_whole_links_not_followed(tmp_path: Path) -> None:
     (tmp_path / "b" / "link").symlink_to("./c/d.txt")
     (tmp_path / "loop").symlink_to(".")
     (tmp_path / "empty").mkdir()
-    files = read_directory(tmp_path)
+    files, directories = read_directory(tmp_path)
+    assert directories == {"b", "b/c", "empty"}
     assert files == {
         "a.yaml": b"a",
         "b/c/d.txt": b"d",
@@ -55,7 +56,7 @@ def test_a_directory_is_read_whole_links_not_followed(tmp_path: Path) -> None:
 def test_an_entry_that_is_not_a_file_is_left_out(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "pipe")
     (tmp_path / "a.yaml").write_bytes(b"a")
-    assert read_directory(tmp_path) == {"a.yaml": b"a"}
+    assert read_directory(tmp_path) == ({"a.yaml": b"a"}, frozenset())
 
 
 def test_an_unreadable_directory_is_refused(tmp_path: Path) -> None:
@@ -186,7 +187,7 @@ def test_hidden_entries_are_not_read(tmp_path: Path) -> None:
     (tmp_path / ".git" / "config").write_bytes(b"c")
     (tmp_path / ".git" / "config").chmod(0)
     (tmp_path / "b" / "a.yaml").write_bytes(b"a")
-    assert read_directory(tmp_path) == {"b/a.yaml": b"a"}
+    assert read_directory(tmp_path) == ({"b/a.yaml": b"a"}, frozenset({"b"}))
 
 
 def test_a_descriptor_that_is_a_link_inside_the_package_is_read(tmp_path: Path) -> None:

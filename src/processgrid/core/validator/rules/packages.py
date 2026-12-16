@@ -71,7 +71,7 @@ def package_outside(context: Context) -> Iterator[Finding]:
 @rule("PGV066", needs=["files"])
 def manifests_path_missing(context: Context) -> Iterator[Finding]:
     """Report a path in ``manifests`` that does not exist in the package."""
-    names = set(context.files or {}) | context.world.names
+    names = set(context.files or {}) | context.world.names | context.world.directories
     for package, descriptor in described(context):
         listed = _spec(descriptor).get("manifests")
         for index, path in enumerate(listed if isinstance(listed, list) else []):

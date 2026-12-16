@@ -11,6 +11,8 @@ the time of the check. A ``World`` holds them:
   when **P** is not given. Given, it is the whole of **P**: a file that is neither in it nor a
   document does not exist. It says nothing of a document ``outside`` every package, whose files are
   never given (``World.files_for``).
+- ``directories``: the directories of the packages by name, those without a file included. They are
+  no files of a package, so no digest covers them; they only tell that a path exists.
 - ``environment``, ``registry``, ``now``: the contexts **E**, **R** and the time, each ``None`` when
   it is not given. A rule that needs a context that is not given is not checked. The time is given
   as a ``datetime`` in ``now`` or exactly in ``instant``; ``World.checked_at`` is either.
@@ -299,6 +301,8 @@ class World:
     """The names of the documents that lie in no package, whatever their names say."""
     roots: frozenset[str] | None = None
     """The roots of the packages; ``None`` when the names of the descriptors say them."""
+    directories: frozenset[str] = frozenset()
+    """The names of the directories of the packages."""
     instant: Fraction | None = None
     """The time of the check in seconds since 1970 UTC, given in place of ``now``."""
     names: frozenset[str] = field(init=False, repr=False, compare=False)
@@ -388,7 +392,7 @@ class World:
         )
 
     @classmethod
-    def from_packages(  # noqa: PLR0913 - the packages, the contexts and the loose documents
+    def from_packages(  # noqa: PLR0913 - the packages, the contexts and what lies beside files
         cls,
         packages: Mapping[str, Mapping[str, File]],
         *,
@@ -397,13 +401,15 @@ class World:
         now: datetime | None = None,
         engine: Engine | None = None,
         outside: Iterable[Document] = (),
+        directories: Mapping[str, Iterable[str]] | None = None,
     ) -> "World":
         """Return the world of package directories, by the name of each root and its files.
 
         Each package maps the path of every file under its root, relative to the root, to its
         content. The files are the whole of **P**; the documents are the descriptor and every file
         of manifests that the descriptor's ``manifests`` makes one, then the documents ``outside``
-        every package, which belong to none whatever their names.
+        every package, which belong to none whatever their names. ``directories`` maps the root of a
+        package to the paths of the directories under it, an empty one included.
 
         The descriptor is read from the regular file ``processgrid.yaml`` at the root, or from the
         regular file of the package a symbolic link there leads to (``followed``); the link stays a
@@ -447,4 +453,9 @@ class World:
             engine,
             frozenset(document.name for document in loose),
             frozenset(packages),
+            frozenset(
+                f"{root}/{relative}" if root else relative
+                for root, found in (directories or {}).items()
+                for relative in found
+            ),
         )

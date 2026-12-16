@@ -443,6 +443,32 @@ def test_a_descriptor_without_a_known_kind_is_reported_with_its_package(
     assert [f for f in found if f[1] != "lab/processgrid.yaml"] == [("PGV015", "p.yaml")]
 
 
+@pytest.mark.parametrize(
+    ("files", "codes"),
+    [
+        ((), []),
+        (("schemas/.keep",), []),
+        (("schemas/a.json",), []),
+        (None, [("PGV066", "lab/processgrid.yaml")]),
+    ],
+)
+def test_a_listed_directory_exists_whatever_it_holds(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    files: tuple[str, ...] | None,
+    codes: list[tuple[str, str]],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "lab" / "processgrid.yaml", package(manifests=["schemas"]))
+    if files is not None:
+        (tmp_path / "lab" / "schemas").mkdir()
+        for name in files:
+            (tmp_path / "lab" / name).write_bytes(b"{}")
+    code, out, _ = _run(capsys, "validate", "--json", "lab")
+    assert (code, _codes(out)) == (int(bool(codes)), codes)
+
+
 def test_a_loose_package_manifest_is_reported_alone_and_beside_a_package(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -47,12 +47,14 @@ def name_of(path: str) -> str:
     return "" if name == "." else name
 
 
-def read_directory(directory: Path) -> dict[str, File]:
-    """Return every file under ``directory``, by its path from it with ``/`` between segments.
+def read_directory(directory: Path) -> tuple[dict[str, File], frozenset[str]]:
+    """Return every file under ``directory`` by its path from it, and the paths of its directories.
 
+    A path has ``/`` between its segments. A directory is returned whether or not it holds a file.
     A hidden entry, whose name begins with ``.``, is left out with everything under it.
     """
     files: dict[str, File] = {}
+    directories: set[str] = set()
     pending = [(directory, "")]
     while pending:
         folder, prefix = pending.pop()
@@ -69,10 +71,11 @@ def read_directory(directory: Path) -> dict[str, File]:
                 # Path.readlink would drop a leading ./ of the target, which is kept as written.
                 files[relative] = Link(os.readlink(path))  # noqa: PTH115
             elif stat.S_ISDIR(mode):
+                directories.add(relative)
                 pending.append((path, relative + "/"))
             elif stat.S_ISREG(mode):
                 files[relative] = read_file(path)
-    return files
+    return files, frozenset(directories)
 
 
 def read_file(path: Path) -> bytes:
@@ -96,16 +99,18 @@ def read_world(paths: Iterable[str]) -> World:
     packages: dict[str, Mapping[str, File]] = {}
     documents: list[Document] = []
     names: list[str] = []
+    directories: dict[str, frozenset[str]] = {}
     for text in paths:
         path = Path(text)
         name = name_of(text)
         if path.is_dir():
-            contents = read_directory(path)
+            contents, below = read_directory(path)
             if DESCRIPTOR not in contents:
                 raise PathError(f"the directory {text} is not a package: it has no {DESCRIPTOR}")
             # A package named twice names its descriptor twice, which _check_unique refuses.
             packages[name] = contents
             names += [f"{name}/{relative}" if name else relative for relative in contents]
+            directories[name] = below
         elif path.is_file():
             documents.append(Document(name, read_file(path)))
             names.append(name)
@@ -117,6 +122,6 @@ def read_world(paths: Iterable[str]) -> World:
     if not packages:
         return World(tuple(documents), outside=frozenset(names))
     try:
-        return World.from_packages(packages, outside=documents)
+        return World.from_packages(packages, outside=documents, directories=directories)
     except ValueError as error:
         raise PathError(str(error)) from error

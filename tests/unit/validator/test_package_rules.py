@@ -1,12 +1,16 @@
 """The rules of packages: PGV065 to PGV072 and PGV121."""
 
+import json
+
 import pytest
 from tests.unit.validator.manifests import package, process, skill
-from tests.unit.validator.worlds import check, closed, told, where
+from tests.unit.validator.worlds import SCHEMAS, check, closed, told, where
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Fix, Replacement
-from processgrid.core.validator import Link
+from processgrid.core.validator import Link, World, validate
+from processgrid.core.validator.content import package_digest_of
+from processgrid.core.validator.engine import accept
 from processgrid.core.validator.rules.packages import closed_record
 
 PACKAGES = ["PGV065", "PGV066", "PGV067", "PGV068", "PGV069", "PGV070", "PGV071", "PGV072"]
@@ -433,3 +437,29 @@ def test_what_a_closed_record_is() -> None:
     assert not closed_record({"type": "object", "additionalProperties": 0})
     assert not closed_record({"type": "array", "additionalProperties": False})
     assert not closed_record(True)
+
+
+def test_a_directory_listed_among_the_manifests_exists_without_a_file() -> None:
+    listed = json.dumps(package(manifests=["schemas", "gone", "sche"])).encode()
+    world = World.from_packages(
+        {"lab": {"processgrid.yaml": listed}}, directories={"lab": ["schemas"]}
+    )
+    assert where(validate(world, SCHEMAS)) == [
+        ("PGV066", "lab/processgrid.yaml", "/spec/manifests/1"),
+        ("PGV066", "lab/processgrid.yaml", "/spec/manifests/2"),
+    ]
+    nested = World.from_packages(
+        {"lab": {"processgrid.yaml": listed}}, directories={"lab": ["schemas/a", "sche"]}
+    )
+    assert where(validate(nested, SCHEMAS)) == [
+        ("PGV066", "lab/processgrid.yaml", "/spec/manifests/1")
+    ]
+
+
+def test_an_empty_directory_changes_no_digest_of_a_package() -> None:
+    contents = {"lab": {"processgrid.yaml": json.dumps(package()).encode(), "a.md": b"a"}}
+    plain = accept(World.from_packages(contents), SCHEMAS)[0]
+    more = accept(World.from_packages(contents, directories={"lab": ["empty"]}), SCHEMAS)[0]
+    digest = package_digest_of(plain, plain.resolver.packages["lab"])
+    assert digest is not None
+    assert package_digest_of(more, more.resolver.packages["lab"]) == digest

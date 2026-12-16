@@ -460,6 +460,19 @@ def test_a_directory_given_as_a_package_is_one_inside_another_too() -> None:
     assert world.package_roots(["lab/sub/processgrid.yaml"]) == world.roots
 
 
+def test_the_directories_of_packages_are_named_apart_from_their_files() -> None:
+    descriptor = {"processgrid.yaml": b"kind: Package\n"}
+    world = World.from_packages(
+        {"lab": descriptor, "": descriptor}, directories={"lab": ["a", "a/b"], "": ["c"]}
+    )
+    assert world.directories == frozenset({"lab/a", "lab/a/b", "c"})
+    assert world.files == {
+        "lab/processgrid.yaml": b"kind: Package\n",
+        "processgrid.yaml": b"kind: Package\n",
+    }
+    assert World.from_packages({"lab": descriptor}).directories == frozenset()
+
+
 def test_the_time_of_the_check_is_given_once() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     assert World(()).checked_at is None
