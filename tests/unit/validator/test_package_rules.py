@@ -433,3 +433,47 @@ def test_what_a_closed_record_is() -> None:
     assert not closed_record({"type": "object", "additionalProperties": 0})
     assert not closed_record({"type": "array", "additionalProperties": False})
     assert not closed_record(True)
+
+
+def test_a_cycle_of_names_that_no_graph_has_is_not_reported() -> None:
+    manifests: dict[str, JsonValue] = {
+        "alpha/processgrid.yaml": package("alpha", "1.0.0", dependencies={"beta": "1.0.0"}),
+        "alpha2/processgrid.yaml": package("alpha", "2.0.0"),
+        "beta/processgrid.yaml": package("beta", "1.0.0"),
+        "beta2/processgrid.yaml": package("beta", "2.0.0", dependencies={"alpha": "2.0.0"}),
+    }
+    assert check(PACKAGES, manifests, files={}) == []
+    # The selected beta 1.0.0 refers back: a package of one name is in a graph once.
+    manifests["beta/processgrid.yaml"] = package("beta", "1.0.0", dependencies={"alpha": "1.0.0"})
+    found = check(PACKAGES, manifests, files={})
+    assert where(found) == [
+        ("PGV067", "alpha/processgrid.yaml", "/spec/dependencies/beta"),
+        ("PGV067", "beta/processgrid.yaml", "/spec/dependencies/alpha"),
+    ]
+
+
+def test_a_cycle_below_a_package_that_is_not_in_it_is_reported() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"a": "^1", "tools": "^1"}),
+        "a/processgrid.yaml": package("a", dependencies={"b": "^1", "tools": "^1"}),
+        "b/processgrid.yaml": package("b", dependencies={"a": "^1", "gone": "^1"}),
+        "tools/processgrid.yaml": package("tools"),
+    }
+    assert where(check(["PGV067"], manifests)) == [
+        ("PGV067", "a/processgrid.yaml", "/spec/dependencies/b"),
+        ("PGV067", "b/processgrid.yaml", "/spec/dependencies/a"),
+    ]
+
+
+def test_a_dependency_unresolved_in_two_graphs_is_reported_with_the_ranges_of_each() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"tools": "^1", "units": "^3"}),
+        "bench/processgrid.yaml": package("bench", dependencies={"tools": "^1", "units": "^4"}),
+        "hall/processgrid.yaml": package("hall", dependencies={"tools": "^1", "units": "^4"}),
+        "tools/processgrid.yaml": package("tools", dependencies={"units": "^2"}),
+    }
+    found = check(["PGV068"], manifests, files={})
+    assert [(d.source, d.message) for d in found if d.source == "tools/processgrid.yaml"] == [
+        ("tools/processgrid.yaml", "No version of 'units' satisfies ^2 and ^3."),
+        ("tools/processgrid.yaml", "No version of 'units' satisfies ^2 and ^4."),
+    ]
