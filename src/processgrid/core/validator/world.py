@@ -26,7 +26,8 @@ it lies inside another package: "a package does not contain another", so it is a
 package around it, a ``Package`` manifest that is not the descriptor (``PGV065``), and the files
 beside it belong to that package too (``World.package_roots``). ``outside`` names the documents
 that a caller gives apart from every package: they belong to none, whatever their names say
-(``World.package_of``).
+(``World.package_of``). ``roots`` names the roots of the packages when a caller says which
+directories are packages: each is one whatever its descriptor holds, and no other directory is.
 
 Two constructors build a world from what a caller has: ``World.from_case`` from the ``given`` of a
 validation case of the conformance suite, and ``World.from_packages`` from the contents of package
@@ -50,6 +51,11 @@ from processgrid.core.validator.instants import instant, instant_of
 
 DESCRIPTOR = "processgrid.yaml"
 """The name of the descriptor of a package, at its root."""
+
+CONTAINED_KINDS = frozenset(
+    {"Skill", "Agent", "Process", "Trigger", "Connection", "Environment", "EvalSuite", "Policy"}
+)
+"""The kinds of the manifests of a package: every kind but that of its descriptor."""
 
 MANIFEST_SUFFIXES = (".yaml", ".yml")
 """The suffixes of the files found as manifests when a directory is searched."""
@@ -164,6 +170,12 @@ def listed_paths(descriptor: JsonValue) -> tuple[str, ...] | None:
     if not isinstance(listed, list):
         return None
     return tuple(path for path in listed if isinstance(path, str))
+
+
+def _other_kind(descriptor: JsonValue) -> str | None:
+    """Return the kind of a descriptor's data when it is the kind of another manifest."""
+    kind = descriptor.get("kind") if isinstance(descriptor, dict) else None
+    return kind if isinstance(kind, str) and kind in CONTAINED_KINDS else None
 
 
 def is_manifest_file(relative: str, listed: tuple[str, ...] | None) -> bool:
@@ -285,6 +297,8 @@ class World:
     engine: Engine | None = None
     outside: frozenset[str] = frozenset()
     """The names of the documents that lie in no package, whatever their names say."""
+    roots: frozenset[str] | None = None
+    """The roots of the packages; ``None`` when the names of the descriptors say them."""
     instant: Fraction | None = None
     """The time of the check in seconds since 1970 UTC, given in place of ``now``."""
     names: frozenset[str] = field(init=False, repr=False, compare=False)
@@ -312,13 +326,15 @@ class World:
         return None if name in self.outside else self.files
 
     def package_roots(self, descriptors: Iterable[str]) -> frozenset[str]:
-        """Return the roots of the packages, from the names of the documents that describe one.
+        """Return ``roots`` when given, else the roots that the names of the descriptors say.
 
         ``descriptors`` are the names of the documents that are ``Package`` manifests or cannot be
         read; those named as a descriptor describe a package at their directory. A document outside
         every package describes none. A descriptor inside another package is a file of that
         package, not the root of one: a package does not contain another.
         """
+        if self.roots is not None:
+            return self.roots
         names = [
             name for name in descriptors if is_descriptor_name(name) and name not in self.outside
         ]
@@ -392,7 +408,9 @@ class World:
         The descriptor is read from the regular file ``processgrid.yaml`` at the root, or from the
         regular file of the package a symbolic link there leads to (``followed``); the link stays a
         file of the package, which ``PGV072`` reports. A package without a descriptor that can be
-        read so cannot be validated as one: ``ValueError``.
+        read so, or whose descriptor is a manifest of another kind, cannot be validated as one:
+        ``ValueError``. A descriptor of no kind, or of none of the specification's, is the rejected
+        descriptor of its package, whose other manifests stay manifests of that package.
         """
         documents: list[Document] = []
         files: dict[str, File] = {}
@@ -406,7 +424,13 @@ class World:
                 )
             documents.append(Document(named, descriptor))
             reading = read_document(descriptor)
-            paths = listed_paths(reading.value) if isinstance(reading, Parsed) else None
+            value = reading.value if isinstance(reading, Parsed) else None
+            other = _other_kind(value)
+            if other is not None:
+                raise ValueError(
+                    f"the descriptor {named} is a manifest of the kind {other}, not a Package"
+                )
+            paths = listed_paths(value)
             for relative, content in contents.items():
                 name = f"{root}/{relative}" if root else relative
                 files[name] = content
@@ -422,4 +446,5 @@ class World:
             now,
             engine,
             frozenset(document.name for document in loose),
+            frozenset(packages),
         )

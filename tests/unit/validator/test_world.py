@@ -1,14 +1,19 @@
 """The world of static validation: documents, files and contexts, from a case or from packages."""
 
+import json
 from datetime import UTC, datetime
 from fractions import Fraction
 
 import pytest
 
+from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.documents import Parsed, Unreadable
+from processgrid.core.validator import validate
+from processgrid.core.validator.engine import accept
 from processgrid.core.validator.instants import instant_of
 from processgrid.core.validator.world import (
+    CONTAINED_KINDS,
     Document,
     Engine,
     Environment,
@@ -415,6 +420,44 @@ def test_a_document_outside_every_package_belongs_to_none() -> None:
     assert world.package_of("lab/a.yaml", roots) == "lab"
     assert world.package_of("a.yaml", roots) == ""
     assert world.package_of("../a.yaml", roots) is None
+
+
+@pytest.mark.parametrize("kind", sorted(CONTAINED_KINDS))
+def test_a_package_described_by_a_manifest_of_another_kind_is_refused(kind: str) -> None:
+    message = (
+        f"^the descriptor lab/processgrid\\.yaml is a manifest of the kind {kind}, not a Package$"
+    )
+    with pytest.raises(ValueError, match=message):
+        World.from_packages({"lab": {"processgrid.yaml": f"kind: {kind}\n".encode()}})
+
+
+def test_the_kinds_a_package_contains_are_those_of_the_specification() -> None:
+    assert frozenset(_spec.schema_set().kinds) == CONTAINED_KINDS | {"Package"}
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [b"a: 1\n", b"kind: Pakcage\n", b"kind: [Skill]\n", b"- 1\n", b"[", b"kind: Package\n"],
+)
+def test_a_rejected_descriptor_keeps_its_package(descriptor: bytes) -> None:
+    contents = {"processgrid.yaml": descriptor, "e.yaml": json.dumps(ENVIRONMENT).encode()}
+    world = World.from_packages({"lab": contents})
+    context, _ = accept(world, _spec.schema_set())
+    assert [(m.source, m.root) for m in context.manifests] == [("lab/e.yaml", "lab")]
+    found = validate(world, _spec.schema_set())
+    assert found
+    assert {d.source for d in found} == {"lab/processgrid.yaml"}
+
+
+def test_a_directory_given_as_a_package_is_one_inside_another_too() -> None:
+    world = World.from_packages(
+        {
+            "lab": {"processgrid.yaml": b"kind: Package\n"},
+            "lab/.units": {"processgrid.yaml": b"kind: Package\n"},
+        }
+    )
+    assert world.roots == frozenset({"lab", "lab/.units"})
+    assert world.package_roots(["lab/sub/processgrid.yaml"]) == world.roots
 
 
 def test_the_time_of_the_check_is_given_once() -> None:

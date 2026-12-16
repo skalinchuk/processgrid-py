@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from tests.unit.cli.disk import entry, schema_errors, write
-from tests.unit.validator.manifests import package, process, skill
+from tests.unit.validator.manifests import environment, package, process, skill
 
 from processgrid import _spec
 from processgrid.cli import main as command
@@ -411,6 +411,36 @@ def test_a_package_inside_another_is_a_misplaced_descriptor(
         1,
         [("PGV021", "lab/sub/p.yaml"), ("PGV065", "lab/sub/processgrid.yaml")],
     )
+
+
+def test_an_environment_in_place_of_the_descriptor_exits_with_two(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "lab" / "processgrid.yaml", environment())
+    assert _run(capsys, "validate", "lab") == (
+        2,
+        "",
+        "pg validate: the descriptor lab/processgrid.yaml is a manifest of the kind Environment,"
+        " not a Package\n",
+    )
+    # The same manifest given as a file is an environment like any other.
+    assert _run(capsys, "validate", "--json", "lab/processgrid.yaml") == (0, "[]\n", "")
+
+
+def test_a_descriptor_without_a_known_kind_is_reported_with_its_package(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "lab" / "processgrid.yaml", {**package(), "kind": "Pakcage"})
+    _manifest(tmp_path / "lab" / "s.yaml", skill())
+    _manifest(tmp_path / "p.yaml", process())
+    code, out, _ = _run(capsys, "validate", "--json", "lab", "p.yaml")
+    found = _codes(out)
+    assert code == 1
+    assert {str(c)[:3] for c, source in found if source == "lab/processgrid.yaml"} == {"PGS"}
+    # The skill stays in the package, so the process outside it does not see the skill.
+    assert [f for f in found if f[1] != "lab/processgrid.yaml"] == [("PGV015", "p.yaml")]
 
 
 def test_a_loose_package_manifest_is_reported_alone_and_beside_a_package(
