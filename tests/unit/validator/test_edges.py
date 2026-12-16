@@ -251,11 +251,11 @@ def test_a_channel_trigger_passes_the_payload_of_its_context() -> None:
     spec: JsonObject = {"type": "channel", "channel": "lab-chat/mention", "config": {}}
     with_payload = package(record({"payload": record({"vialId": TEXT})}))
     # The trigger stands outside the package that declares its type: only the edge counts here.
-    assert edge_only(triggered(spec, **{"lab.yaml": with_payload})) == []
-    assert edge_only(triggered(spec, **{"lab.yaml": package(record({"payload": REG}))})) == [
-        ("PGV021", "/spec", "t.yaml")
-    ]
-    assert edge_only(triggered(spec, **{"lab.yaml": package(record({}))})) == [
+    assert edge_only(triggered(spec, **{"processgrid.yaml": with_payload})) == []
+    assert edge_only(
+        triggered(spec, **{"processgrid.yaml": package(record({"payload": REG}))})
+    ) == [("PGV021", "/spec", "t.yaml")]
+    assert edge_only(triggered(spec, **{"processgrid.yaml": package(record({}))})) == [
         ("PGV021", "/spec", "t.yaml")
     ]
     assert edge_only(triggered(spec)) == []

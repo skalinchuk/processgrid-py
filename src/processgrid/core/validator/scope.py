@@ -39,6 +39,7 @@ from processgrid.core.validator.checked import (
 )
 from processgrid.core.validator.composition import Composer, compose, local, spec_type
 from processgrid.core.validator.context import Context
+from processgrid.core.validator.extensions import available
 from processgrid.core.validator.graphs import (
     ERROR,
     OUTPUT,
@@ -398,15 +399,6 @@ _STEP_EVENTS = frozenset(
 )
 
 
-def _declaration(context: Context, name: str) -> tuple[Manifest, str] | None:
-    """Return the package and the pointer of the declaration of the trigger type ``name``."""
-    for package in context.manifests:
-        types = as_object(_spec(package).get("triggerTypes"))
-        if package.kind == "Package" and name in types:
-            return package, child("/spec/triggerTypes", name)
-    return None
-
-
 def trigger_context(context: Context, manifest: Manifest) -> Type | None:
     """Return the context type of a trigger, the type of ``trigger``; ``None`` when it has none.
 
@@ -467,8 +459,11 @@ def _trigger_context(context: Context, manifest: Manifest) -> Type | None:  # no
     if kind == "state":
         return _state_context(context, manifest)
     if kind == "channel":
-        found = _declaration(context, str(spec.get("channel")))
-        return None if found is None else declared(context, found[0], found[1] + "/context")
+        # Only a declaration the trigger sees: another version of a package may declare the same.
+        found = (available(context, manifest, "triggerTypes") or {}).get(str(spec.get("channel")))
+        return (
+            None if found is None else declared(context, found.holder, found.pointer + "/context")
+        )
     return None
 
 

@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 
+import pytest
+
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic
@@ -675,10 +677,43 @@ def test_the_context_of_a_channel_trigger_is_declared_by_a_package() -> None:
         "context": record({"payload": REG}),
     }
     spec: JsonObject = {"type": "channel", "channel": "lab-chat/mention", "config": {}}
-    found = _context_of(spec, **{"lab.yaml": _package({"lab-chat/mention": declaration})})
+    found = _context_of(spec, **{"processgrid.yaml": _package({"lab-chat/mention": declaration})})
     assert found == record({"payload": REG})
     assert _context_of(spec) is None
-    assert _context_of(spec, **{"lab.yaml": _package({"lab-chat/other": declaration})}) is None
+    other = _package({"lab-chat/other": declaration})
+    assert _context_of(spec, **{"processgrid.yaml": other}) is None
+    # A package the trigger does not see declares nothing for it.
+    unseen = _package({"lab-chat/mention": declaration})
+    assert _context_of(spec, **{"elsewhere/processgrid.yaml": unseen}) is None
+
+
+@pytest.mark.parametrize("old", ["a", "z"])
+def test_the_context_of_a_channel_trigger_is_of_the_version_selected(old: str) -> None:
+    def declaring(version: str, payload: JsonObject) -> JsonObject:
+        declaration: JsonObject = {
+            "description": "A mention.",
+            "config": record({}),
+            "context": record({"payload": payload}),
+        }
+        found = _package({"lab-chat/mention": declaration})
+        return {**found, "metadata": {"name": "lab-chat", "version": version}}
+
+    lab: JsonObject = {
+        **_package({}),
+        "metadata": {"name": "lab", "version": "1.0.0"},
+        "spec": {"dependencies": {"lab-chat": "^1"}},
+    }
+    trigger = _trigger({"type": "channel", "channel": "lab-chat/mention", "config": {}})
+    context = world(
+        {
+            "lab/processgrid.yaml": lab,
+            "lab/t.yaml": trigger,
+            f"{old}/processgrid.yaml": declaring("1.0.0", REG),
+            "m/processgrid.yaml": declaring("1.1.0", WEIGHED),
+        }
+    )
+    found = trigger_variables(context, manifest(context, "lab/t.yaml"))
+    assert found.schemas() == {"trigger": record({"payload": WEIGHED})}
 
 
 def test_a_trigger_reads_only_trigger() -> None:
