@@ -233,8 +233,7 @@ class ProcessScope:
             return False
         if isinstance(checked.shape, Whole) and isinstance(checked.shape.expr, ListLit):
             return bool(checked.shape.expr.elements)
-        schema = Type(checked.schema()).follow().schema
-        least = schema.get("minItems") if isinstance(schema, dict) else None
+        least = as_object(Type(checked.schema()).follow().schema).get("minItems")
         return isinstance(least, int | Decimal) and least >= 1
 
     def _item(self, step: Step) -> Type | None:

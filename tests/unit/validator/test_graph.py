@@ -234,6 +234,23 @@ def test_a_map_whose_body_can_end_without_the_call_is_no_obstacle() -> None:
     assert found(check({"p.yaml": process(spec)}), "PGV035") == []
 
 
+def test_a_recursion_in_a_map_inside_a_map_needs_an_item_in_both() -> None:
+    call: JsonObject = {"kind": "subprocess", "uses": "intake@^1", "with": {}, "next": "fin"}
+    at = "/spec/steps/outer/body/steps/inner/body/steps/call/uses"
+    for outer, inner, reported in (
+        ("${ [1] }", "${ [1] }", [("PGV035", at)]),
+        ("${ [] }", "${ [1] }", []),
+        ("${ [1] }", "${ [] }", []),
+    ):
+        nested = {**mapped(body(call=call, fin=DONE), "out"), "items": inner}
+        steps: JsonObject = {
+            "outer": {**mapped(body(inner=nested, out=DONE)), "items": outer},
+            "done": DONE,
+        }
+        spec: JsonObject = {"input": {}, "output": {}, "start": "outer", "steps": steps}
+        assert found(check({"p.yaml": process(spec)}), "PGV035") == reported
+
+
 def test_a_map_over_what_is_not_known_to_be_a_list_is_no_obstacle() -> None:
     # The expression has its own diagnostic, and nothing is known of the items.
     assert recursive_map("${ 1 }") == []
