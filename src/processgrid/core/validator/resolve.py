@@ -34,6 +34,7 @@ file, from the directory of its manifest, inside the package and through its sym
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass, field
 
 from processgrid.core._json import JsonObject
@@ -214,13 +215,52 @@ class Graph:
     ``unresolved`` holds, for each package that no version satisfies, the ranges on it written in
     the descriptors of the selected versions; ``unknown`` the packages that no accepted version
     satisfies but that a descriptor that was not accepted may describe: whether they resolve is
-    not known.
+    not known. ``hidden`` holds the packages that may hold, unseen, what a reference names: the
+    unknown ones, and in a graph that is not a top's the unresolved ones too, which nothing reports.
     """
 
     root: Package
     selected: Mapping[str, Package]
     unresolved: Mapping[str, tuple[str, ...]]
     unknown: frozenset[str]
+    hidden: frozenset[str]
+
+    def below(self, package: Package) -> dict[str, tuple[str | None, bool]]:
+        """Return what the graph selects for each package that ``package`` leads to, by name.
+
+        That is the root of the version selected, ``None`` without one, and whether it is hidden:
+        all that the graph decides of what the manifests of ``package``, and those they lead to,
+        see.
+        """
+        found: dict[str, tuple[str | None, bool]] = {}
+        pending = [package]
+        for each in pending:
+            for name, _ in each.dependencies:
+                if name not in found:
+                    selected = self.selected.get(name)
+                    found[name] = (selected.root if selected else None, name in self.hidden)
+                    pending += [selected] if selected else []
+        return found
+
+
+def _agree(graphs: Mapping[str, Graph], graph: Graph) -> bool:
+    """Whether the packages of ``graph`` see in it what they see in ``graphs``, those it holds."""
+    return all(
+        package.root not in graphs or graphs[package.root].below(package) == graph.below(package)
+        for package in graph.selected.values()
+    )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class View:
+    """One way to see the manifests of a world: the graph that each package is seen in.
+
+    ``graphs`` holds the graph by the root of the package; a package it does not hold is seen in
+    its own graph. ``checked`` are the roots of the packages that are checked in this view.
+    """
+
+    graphs: dict[str, Graph]
+    checked: set[str]
 
 
 @dataclass(eq=False)
@@ -229,12 +269,17 @@ class Resolver:
 
     ``recorded`` gives the versions that the lockfile of a package records, by root and name.
     Every package with an accepted descriptor has its own dependency graph (``graphs``, by root).
-    A package that no package of another name depends on is a **top**, and its graph is the one
-    the world is checked in. The manifests of a package see through the graph they are checked in
-    (``home``): their own package's when it is a top, otherwise that of the first top, by root,
-    that selects it. A package that no top selects, such as a version of a dependency that is not
-    the one selected, is checked in its own graph, but that graph is not reported on: where it
-    cannot be resolved, what its manifests see is not known.
+    A package that no package of another name depends on is a **top**. A package is checked in the
+    graph of every top that selects it, because what its manifests see may differ from one to the
+    next. A package that no top selects, such as a version of a dependency that is not the one
+    selected, is checked in its own graph, but that graph is not reported on: where it cannot be
+    resolved, what its manifests see is not known.
+
+    The resolver resolves in one **view** (``View``), which sees each package in one graph
+    (``home``); ``views`` are as many as it takes to check every package in each of its graphs.
+    Graphs that share no package, or that select the same below those they share, are in one view,
+    so most worlds have one, and it is the one of a new resolver. ``within`` and ``through`` give
+    the resolver of a graph and of another view.
     """
 
     manifests: Sequence[Manifest]
@@ -246,7 +291,8 @@ class Resolver:
     packages: dict[str, Package] = field(init=False)
     graphs: dict[str, Graph] = field(init=False)
     tops: frozenset[str] = field(init=False)
-    home: dict[str, Graph] = field(init=False)
+    views: tuple[View, ...] = field(init=False)
+    home: Mapping[str, Graph] = field(init=False)
     _versions: dict[str, tuple[Manifest, Version]] = field(init=False)
     _unaccepted: set[str | None] = field(init=False)
 
@@ -277,7 +323,6 @@ class Resolver:
             for root, package in self.packages.items()
             if not package.complete
         }
-        self.graphs = {root: self._select(self.packages[root]) for root in described}
         depended = {
             name
             for root, descriptor in described.items()
@@ -287,17 +332,38 @@ class Resolver:
         self.tops = frozenset(
             root for root, descriptor in described.items() if descriptor.name not in depended
         )
-        self.home = {}
-        for root, descriptor in described.items():
-            package = self.packages[root]
-            self.home[root] = next(
-                (
-                    self.graphs[top]
-                    for top in sorted(self.tops)
-                    if self.graphs[top].selected.get(descriptor.name) is package
-                ),
-                self.graphs[root],
-            )
+        self.graphs = {root: self._select(self.packages[root]) for root in described}
+        self.views = self._views()
+        self.home = {**self.graphs, **self.views[0].graphs}
+
+    def _views(self) -> tuple[View, ...]:
+        """Return the views that check every package in each graph it is to be checked in."""
+        checks = [
+            (self.graphs[top], [p.root for p in self.graphs[top].selected.values()])
+            for top in sorted(self.tops)
+        ]
+        reached = {root for _, roots in checks for root in roots}
+        checks += [(graph, [root]) for root, graph in self.graphs.items() if root not in reached]
+        views: list[View] = []
+        for graph, roots in checks:
+            view = next((view for view in views if _agree(view.graphs, graph)), None)
+            if view is None:
+                view = View({}, set())
+                views.append(view)
+            view.graphs.update((package.root, graph) for package in graph.selected.values())
+            view.checked.update(roots)
+        return tuple(views) or (View({}, set()),)
+
+    def through(self, view: View) -> "Resolver":
+        """Return the resolver of the same world that resolves in ``view``."""
+        other = copy(self)
+        other.home = {**self.graphs, **view.graphs}
+        return other
+
+    def within(self, graph: Graph) -> "Resolver":
+        """Return the resolver of the same world that sees the packages of ``graph`` in it."""
+        roots = {package.root for package in graph.selected.values()}
+        return self.through(View(dict.fromkeys(roots, graph), roots))
 
     def _undescribed(self, name: str) -> bool:
         """Whether a descriptor that was not accepted may be one of the package ``name``."""
@@ -354,26 +420,19 @@ class Resolver:
         missing = {name: texts for name, texts in ranges.items() if name not in selected}
         unknown = frozenset(name for name in missing if self._undescribed(name))
         unresolved = {name: texts for name, texts in missing.items() if name not in unknown}
-        return Graph(root, selected, unresolved, unknown)
+        # What a top's graph cannot resolve is reported, and what another's cannot is not known.
+        hidden = unknown if root.root in self.tops else frozenset(missing)
+        return Graph(root, selected, unresolved, unknown, hidden)
 
     def dependency(self, package: Package, name: str) -> Package | None:
-        """Return the version of ``name`` that the graph ``package`` is checked in selects."""
+        """Return the version of ``name`` that the graph ``package`` is seen in selects."""
         graph = self.home.get(package.root)
         return None if graph is None else graph.selected.get(name)
 
     def _hidden(self, own: Package) -> bool:
-        """Whether a dependency of ``own`` may hold what its manifests refer to, unseen.
-
-        That is so when the dependency is not selected and either a descriptor that was not
-        accepted may describe it, or the graph is not a top's, so that nothing reports it.
-        """
+        """Whether a dependency of ``own`` may hold what its manifests refer to, unseen."""
         graph = self.home.get(own.root)
-        if graph is None:
-            return False
-        hidden = set(graph.unknown)
-        if graph.root.root not in self.tops:
-            hidden.update(graph.unresolved)
-        return any(name in hidden for name, _ in own.dependencies)
+        return graph is not None and any(name in graph.hidden for name, _ in own.dependencies)
 
     def package_of(self, manifest: Manifest | Rejected) -> Package | None:
         """Return the package of ``manifest``; ``None`` when it belongs to none."""

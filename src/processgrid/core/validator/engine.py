@@ -8,7 +8,10 @@
    diagnostics are reported here. A manifest the schema rejects takes part in no other rule, and a
    reference to it is neither resolved nor reported.
 3. The manifests that remain are handed to every registered rule whose contexts the world gives,
-   in one ``Context``, which resolves references once for all of them.
+   in one ``Context``, which resolves references once for all of them. A package that several
+   packages depend on is checked in the dependency graph of each of them: where those graphs
+   select other versions for it, the rules run once more in another view (``Context.views``), and
+   what they find in either is reported once.
 
 The diagnostics are returned in a deterministic order: by source, pointer and code.
 """
@@ -92,6 +95,18 @@ def accept(world: World, schemas: SchemaSet) -> tuple[Context, list[Diagnostic]]
     return context, found
 
 
+def _order(diagnostic: Diagnostic) -> tuple[str, str, str, str, str]:
+    # Two views may find the same and suggest another correction.
+    fix = diagnostic.fix.description if diagnostic.fix is not None else ""
+    return (
+        str(diagnostic.source),
+        diagnostic.pointer,
+        diagnostic.code,
+        diagnostic.message,
+        fix,
+    )
+
+
 def validate(
     world: World, schemas: SchemaSet, rules: Iterable[Rule] | None = None
 ) -> list[Diagnostic]:
@@ -102,8 +117,16 @@ def validate(
     """
     context, found = accept(world, schemas)
     present = given(world)
-    for registered in discover() if rules is None else rules:
-        if registered.needs <= present:
-            found += [registered.diagnostic(finding) for finding in registered.check(context)]
+    chosen = [r for r in (discover() if rules is None else rules) if r.needs <= present]
+    for view in context.views():
+        # A package seen alike in two views is found wrong alike: that is reported once.
+        earlier = list(found)
+        for registered in chosen:
+            found += [
+                diagnostic
+                for finding in registered.check(view)
+                if view.checks(finding.source)
+                and (diagnostic := registered.diagnostic(finding)) not in earlier
+            ]
     # Every diagnostic of a document has the document's name as its source.
-    return sorted(found, key=lambda d: (str(d.source), d.pointer, d.code, d.message))
+    return sorted(found, key=_order)

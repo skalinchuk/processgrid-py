@@ -145,18 +145,22 @@ class Expected:
 
 
 def expected(context: Context, packages: list[Package]) -> dict[tuple[str, str, str], Expected]:
-    """Return the references of ``packages`` that resolve into another package.
+    """Return the references of ``packages``, a graph, that resolve into another package.
+
+    They are resolved in the graph of the first, whose lockfile records them, also where the
+    context sees one of the others in another graph.
 
     Each is keyed by the identity of an entry of ``references``: ``from``, ``kind`` and
     ``reference``.
     """
     found: dict[tuple[str, str, str], Expected] = {}
+    resolver = context.resolver.within(context.resolver.graphs[packages[0].root])
     for package in packages:
         for manifest in context.manifests:
             if manifest.root != package.root:
                 continue
             for reference in context.references(manifest):
-                resolution = context.resolve(manifest, reference)
+                resolution = resolver.resolve(manifest, reference)
                 if not reference.ranged or not isinstance(resolution, Resolved):
                     continue
                 target = resolution.manifest
