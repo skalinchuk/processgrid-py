@@ -32,7 +32,7 @@ from typing import cast
 
 from processgrid.core.diagnostics import Diagnostic
 from processgrid.core.schema.validation import SchemaSet, check_types
-from processgrid.core.validator.lockfiles import lockfile_of, read_lockfiles
+from processgrid.core.validator.lockfiles import read_lockfiles
 from processgrid.core.validator.positions import (
     FileReference,
     Reference,
@@ -90,7 +90,6 @@ class Context:
         self.checked = self.resolver.views[0].checked
         graphs = self.resolver.graphs
         self._owners = {m.source: m.root for m in self.manifests if m.root in graphs}
-        self._owners.update((lockfile_of(root), root) for root in self.lockfiles if root in graphs)
         self._memo: dict[Hashable, object] = {}
 
     def views(self) -> "tuple[Context, ...]":
@@ -109,10 +108,11 @@ class Context:
         return (self, *others)
 
     def checks(self, source: str) -> bool:
-        """Whether what a rule finds in the document or lockfile ``source`` is of this view.
+        """Whether what a rule finds in the document ``source`` is of this view.
 
-        It is not when it belongs to a package that is checked in other views only. What belongs to
-        no package with a graph is the same in every view.
+        It is not for a manifest of a package that is checked in other views only. What is found in
+        any other document is the same in every view: in a manifest of no package, or of one whose
+        graph is not known, and in a lockfile, which is compared with the graph of its own package.
         """
         root = self._owners.get(source)
         return root is None or root in self.checked

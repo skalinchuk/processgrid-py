@@ -189,3 +189,18 @@ def test_a_memo_is_of_one_view() -> None:
     assert first.memo(("key",), lambda: 1) == 1
     assert second.memo(("key",), lambda: 2) == 2
     assert first.memo(("key",), lambda: 3) == 1
+
+
+def test_a_graph_that_is_not_reported_on_hides_nothing_in_one_that_is() -> None:
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"worker": "^1", "vendor": "^2"}),
+        "vendor/processgrid.yaml": package("vendor", "2.0.0"),
+        "worker/processgrid.yaml": package("worker", dependencies={"lib": "^1"}),
+        "worker/work.yaml": process("mix@^1", name="work"),
+        # No package selects vendor 1.0.0: what its graph lacks is not reported.
+        "vendor-old/processgrid.yaml": package("vendor", dependencies={"worker": "^1"}),
+    }
+    assert where(check(["PGV015", "PGV068"], manifests, files={})) == [
+        ("PGV068", "worker/processgrid.yaml", "/spec/dependencies/lib"),
+        ("PGV015", "worker/work.yaml", USES),
+    ]

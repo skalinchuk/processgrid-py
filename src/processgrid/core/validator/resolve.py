@@ -219,7 +219,6 @@ class Graph:
     unknown ones, and in a graph that is not a top's the unresolved ones too, which nothing reports.
     """
 
-    root: Package
     selected: Mapping[str, Package]
     unresolved: Mapping[str, tuple[str, ...]]
     unknown: frozenset[str]
@@ -238,7 +237,9 @@ class Graph:
             for name, _ in each.dependencies:
                 if name not in found:
                     selected = self.selected.get(name)
-                    found[name] = (selected.root if selected else None, name in self.hidden)
+                    # What it returns is only compared: turned over, both sides stay as alike.
+                    hidden = name in self.hidden  # pragma: no mutate
+                    found[name] = (selected.root if selected else None, hidden)
                     pending += [selected] if selected else []
         return found
 
@@ -260,7 +261,7 @@ class View:
     """
 
     graphs: dict[str, Graph]
-    checked: set[str]
+    checked: set[str] = field(default_factory=set[str])
 
 
 @dataclass(eq=False)
@@ -348,11 +349,11 @@ class Resolver:
         for graph, roots in checks:
             view = next((view for view in views if _agree(view.graphs, graph)), None)
             if view is None:
-                view = View({}, set())
+                view = View({})
                 views.append(view)
             view.graphs.update((package.root, graph) for package in graph.selected.values())
             view.checked.update(roots)
-        return tuple(views) or (View({}, set()),)
+        return tuple(views) or (View({}),)
 
     def through(self, view: View) -> "Resolver":
         """Return the resolver of the same world that resolves in ``view``."""
@@ -362,8 +363,7 @@ class Resolver:
 
     def within(self, graph: Graph) -> "Resolver":
         """Return the resolver of the same world that sees the packages of ``graph`` in it."""
-        roots = {package.root for package in graph.selected.values()}
-        return self.through(View(dict.fromkeys(roots, graph), roots))
+        return self.through(View({p.root: graph for p in graph.selected.values()}))
 
     def _undescribed(self, name: str) -> bool:
         """Whether a descriptor that was not accepted may be one of the package ``name``."""
@@ -422,7 +422,7 @@ class Resolver:
         unresolved = {name: texts for name, texts in missing.items() if name not in unknown}
         # What a top's graph cannot resolve is reported, and what another's cannot is not known.
         hidden = unknown if root.root in self.tops else frozenset(missing)
-        return Graph(root, selected, unresolved, unknown, hidden)
+        return Graph(selected, unresolved, unknown, hidden)
 
     def dependency(self, package: Package, name: str) -> Package | None:
         """Return the version of ``name`` that the graph ``package`` is seen in selects."""

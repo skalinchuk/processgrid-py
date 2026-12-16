@@ -176,12 +176,10 @@ def _identity(entry: JsonValue) -> tuple[str, str, str] | None:
     """Return what identifies an entry of ``references``; ``None`` when it does not write it."""
     if not isinstance(entry, dict):
         return None
-    written = (entry.get("from"), entry.get("kind"), entry.get("reference"))
-    match written:
-        case (str(package), str(kind), str(reference)):
-            return (package, kind, reference)
-        case _:
-            return None
+    package, kind, reference = entry.get("from"), entry.get("kind"), entry.get("reference")
+    if isinstance(package, str) and isinstance(kind, str) and isinstance(reference, str):
+        return (package, kind, reference)
+    return None
 
 
 def _same(text: JsonValue, version: Version | None) -> bool:
@@ -204,7 +202,7 @@ def _dependencies(
     """Compare the ``dependencies`` of the entry of ``package`` with those of its descriptor."""
     name = _name(package)
     direct = {dependency for dependency, _ in package.dependencies}
-    recorded = _object(entry.get("dependencies", {}))
+    recorded = _object(entry.get("dependencies") or {})
     holder = child("/packages", name)
     at = child(holder, "dependencies")
     for dependency in sorted(direct - set(recorded)):

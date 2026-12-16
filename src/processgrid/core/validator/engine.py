@@ -97,14 +97,8 @@ def accept(world: World, schemas: SchemaSet) -> tuple[Context, list[Diagnostic]]
 
 def _order(diagnostic: Diagnostic) -> tuple[str, str, str, str, str]:
     # Two views may find the same and suggest another correction.
-    fix = diagnostic.fix.description if diagnostic.fix is not None else ""
-    return (
-        str(diagnostic.source),
-        diagnostic.pointer,
-        diagnostic.code,
-        diagnostic.message,
-        fix,
-    )
+    found = diagnostic
+    return (str(found.source), found.pointer, found.code, found.message, str(found.fix))
 
 
 def validate(

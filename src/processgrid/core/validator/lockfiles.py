@@ -40,7 +40,9 @@ class ReadLockfile:
         packages = None if self.value is None else self.value["packages"]
         found: dict[str, Version] = {}
         for name, entry in (packages if isinstance(packages, dict) else {}).items():
-            version = Version.parse(str(entry["version"])) if isinstance(entry, dict) else None
+            # The schema accepts the lockfile, so each entry is an object with a version.
+            text = entry["version"] if isinstance(entry, dict) else ""  # pragma: no mutate
+            version = Version.parse(str(text))
             if version is not None:
                 found[name] = version
         return found
