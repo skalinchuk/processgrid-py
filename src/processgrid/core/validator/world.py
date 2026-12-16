@@ -9,7 +9,8 @@ the time of the check. A ``World`` holds them:
   already read (``Parsed``), such as a manifest embedded in a conformance case.
 - ``files``: the files of the packages by name, the bytes of a regular file or a ``Link``; ``None``
   when **P** is not given. Given, it is the whole of **P**: a file that is neither in it nor a
-  document does not exist.
+  document does not exist. It says nothing of a document ``outside`` every package, whose files are
+  never given (``World.files_for``).
 - ``environment``, ``registry``, ``now``: the contexts **E**, **R** and the time, each ``None`` when
   it is not given. A rule that needs a context that is not given is not checked. The time is given
   as a ``datetime`` in ``now`` or exactly in ``instant``; ``World.checked_at`` is either.
@@ -302,6 +303,13 @@ class World:
     def checked_at(self) -> Fraction | None:
         """The time of the check in seconds since 1970 UTC; ``None`` when it is not given."""
         return self.instant if self.now is None else instant_of(self.now)
+
+    def files_for(self, name: str) -> Mapping[str, File] | None:
+        """Return the files the document ``name`` may refer to; ``None`` when they are not given.
+
+        The files are those of packages, so they are not given for a document outside every one.
+        """
+        return None if name in self.outside else self.files
 
     def package_roots(self, descriptors: Iterable[str]) -> frozenset[str]:
         """Return the roots of the packages, from the names of the documents that describe one.

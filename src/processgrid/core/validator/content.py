@@ -73,6 +73,13 @@ def _written(context: Context, manifest: Manifest) -> list[tuple[str, bool]]:
     return paths
 
 
+def with_files(context: Context) -> Iterator[Manifest]:
+    """Yield every manifest whose files are given: none that lies outside every package."""
+    for manifest in context.manifests:
+        if context.world.files_for(manifest.source) is not None:
+            yield manifest
+
+
 def referred_paths(context: Context, manifest: Manifest) -> tuple[str, ...]:
     """Return the paths that ``manifest`` itself writes: its file references and schema files."""
     return tuple(path for path, _ in _written(context, manifest))
@@ -87,7 +94,7 @@ def referred_files(context: Context, manifest: Manifest) -> Mapping[str, bytes] 
     """
     found: dict[str, bytes] = {}
     pending = [(normalise(path), schema) for path, schema in _written(context, manifest)]
-    files = context.files
+    files = context.world.files_for(manifest.source)
     if files is None:
         return None if pending else found
     while pending:

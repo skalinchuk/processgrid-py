@@ -38,22 +38,34 @@ def described(context: Context) -> Iterator[tuple[Package, Manifest]]:
             yield package, package.descriptor
 
 
+def _misplaced(manifest: Manifest) -> Finding:
+    return Finding(
+        source=manifest.source,
+        pointer="",
+        message="A Package manifest is only the file processgrid.yaml at the root of the package.",
+        fix="Move the descriptor to processgrid.yaml at the root.",
+    )
+
+
 @rule("PGV065", needs=["files"])
 def descriptor_misplaced(context: Context) -> Iterator[Finding]:
     """Report a ``Package`` manifest that is not the file ``processgrid.yaml`` at a root."""
     for manifest in context.manifests:
-        # A descriptor inside another package, or outside every package, describes none.
+        # A descriptor inside another package describes none.
         described = is_descriptor_name(manifest.source) and manifest.root == root_of(
             manifest.source
         )
-        if manifest.kind == "Package" and not described:
-            yield Finding(
-                source=manifest.source,
-                pointer="",
-                message="A Package manifest is only the file processgrid.yaml at the root of the"
-                " package.",
-                fix="Move the descriptor to processgrid.yaml at the root.",
-            )
+        loose = manifest.source in context.world.outside
+        if manifest.kind == "Package" and not described and not loose:
+            yield _misplaced(manifest)
+
+
+@rule("PGV065")
+def package_outside(context: Context) -> Iterator[Finding]:
+    """Report a ``Package`` manifest given outside every package, which needs no files to tell."""
+    for manifest in context.manifests:
+        if manifest.kind == "Package" and manifest.source in context.world.outside:
+            yield _misplaced(manifest)
 
 
 @rule("PGV066", needs=["files"])

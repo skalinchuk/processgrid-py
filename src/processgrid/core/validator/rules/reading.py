@@ -15,6 +15,7 @@ from processgrid.core.documents import Parsed, read_json
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import NoSchemaError, Type
 from processgrid.core.schema.validation import TYPE_REFERENCE
+from processgrid.core.validator.content import with_files
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Found, Manifest, Outside
@@ -148,7 +149,7 @@ def _file_problem(  # noqa: PLR0911 - one return for each reason, and one for no
 @rule("PGV006", needs=["files"])
 def file_reference_unresolved(context: Context) -> Iterator[Finding]:
     """Report that a reference of a type to a schema file of the package does not resolve."""
-    for manifest in context.manifests:
+    for manifest in with_files(context):
         for position in context.type_positions(manifest):
             schema = Type(manifest.value, position).schema
             for pointer, reference in _references(schema, position):

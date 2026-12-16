@@ -69,7 +69,12 @@ def element_identifier_repeated(context: Context) -> Iterator[Finding]:
 
 
 def _template(context: Context, manifest: Manifest, implementation: JsonObject) -> str | None:
-    """Return the text of the template of a prompt; ``None`` when its file cannot be read."""
+    """Return the text of the template of a prompt; ``None`` when its file cannot be read.
+
+    A prompt outside every package has none to check: the rules of templates need its files.
+    """
+    if context.world.files_for(manifest.source) is None:
+        return None
     template = implementation.get("template")
     if isinstance(template, str):
         return template

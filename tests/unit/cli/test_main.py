@@ -411,3 +411,14 @@ def test_a_package_inside_another_is_a_misplaced_descriptor(
         1,
         [("PGV021", "lab/sub/p.yaml"), ("PGV065", "lab/sub/processgrid.yaml")],
     )
+
+
+def test_a_loose_package_manifest_is_reported_alone_and_beside_a_package(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "loose.yaml", package("loose"))
+    _manifest(tmp_path / "lab" / "processgrid.yaml", package())
+    for paths in (["loose.yaml"], ["loose.yaml", "lab"]):
+        code, out, _ = _run(capsys, "validate", "--json", *paths)
+        assert (code, _codes(out)) == (1, [("PGV065", "loose.yaml")])

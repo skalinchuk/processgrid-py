@@ -11,6 +11,7 @@ their manifest, inside its package, and need the files of the packages.
 from collections.abc import Iterator
 
 from processgrid.core.diagnostics import Span
+from processgrid.core.validator.content import with_files
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.positions import Reference
 from processgrid.core.validator.registry import Finding, rule
@@ -158,7 +159,7 @@ def ambiguous(context: Context) -> Iterator[Finding]:
 @rule("PGV018", needs=["files"])
 def file_outside(context: Context) -> Iterator[Finding]:
     """Report that the path of a file reference leads outside the package."""
-    for manifest in context.manifests:
+    for manifest in with_files(context):
         for reference in context.file_references(manifest):
             if isinstance(context.resolve_file(manifest, reference.path), Outside):
                 yield Finding(
@@ -172,7 +173,7 @@ def file_outside(context: Context) -> Iterator[Finding]:
 @rule("PGV019", needs=["files"])
 def file_missing(context: Context) -> Iterator[Finding]:
     """Report that the file of a file reference does not exist, or is not a regular file."""
-    for manifest in context.manifests:
+    for manifest in with_files(context):
         for reference in context.file_references(manifest):
             found = context.resolve_file(manifest, reference.path)
             if not isinstance(found, Found | Outside):
@@ -187,7 +188,7 @@ def file_missing(context: Context) -> Iterator[Finding]:
 @rule("PGV020", needs=["files"])
 def file_not_text(context: Context) -> Iterator[Finding]:
     """Report that a file that its member requires to be text is not UTF-8 text."""
-    for manifest in context.manifests:
+    for manifest in with_files(context):
         for reference in context.file_references(manifest):
             found = context.resolve_file(manifest, reference.path)
             if not (reference.text and isinstance(found, Found) and found.content is not None):

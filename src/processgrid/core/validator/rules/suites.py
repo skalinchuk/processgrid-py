@@ -94,6 +94,8 @@ def _lines(content: bytes) -> Dataset:
 
 def dataset(context: Context, manifest: Manifest) -> Dataset | None:
     """Return the dataset of the suite ``manifest``; ``None`` when its file is not found."""
+    if context.world.files_for(manifest.source) is None:
+        return None
     path = str(_object(_spec(manifest).get("dataset")).get("file"))
     found = context.resolve_file(manifest, path)
     if not isinstance(found, Found) or found.content is None:

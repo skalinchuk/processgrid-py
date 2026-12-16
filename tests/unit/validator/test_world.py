@@ -424,3 +424,10 @@ def test_the_time_of_the_check_is_given_once() -> None:
     assert World((), instant=Fraction(1, 3)).checked_at == Fraction(1, 3)
     with pytest.raises(ValueError, match=r"^the time of the check is given both as now and as"):
         World((), now=now, instant=Fraction(1))
+
+
+def test_the_files_of_packages_are_not_given_for_a_document_outside_them() -> None:
+    world = World((), {"lab/a.md": b"a"}, outside=frozenset({"lab/loose.yaml"}))
+    assert world.files_for("lab/a.yaml") == {"lab/a.md": b"a"}
+    assert world.files_for("lab/loose.yaml") is None
+    assert World(()).files_for("a.yaml") is None
