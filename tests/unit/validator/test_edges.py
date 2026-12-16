@@ -210,10 +210,12 @@ def _trigger(spec: JsonObject) -> JsonObject:
     }
 
 
-def triggered(spec: JsonObject, **others: JsonValue) -> list[tuple[str, str, str | None]]:
+def triggered(
+    spec: JsonObject, taken: JsonObject | None = None, **others: JsonValue
+) -> list[tuple[str, str, str | None]]:
     target = process(
         {
-            "input": record({"vialId": TEXT}),
+            "input": record({"vialId": TEXT}) if taken is None else taken,
             "output": {},
             "start": "d",
             "steps": {"d": {"kind": "end", "output": {}}},
@@ -258,6 +260,9 @@ def test_a_channel_trigger_passes_the_payload_of_its_context() -> None:
     assert edge_only(triggered(spec, **{"processgrid.yaml": package(record({}))})) == [
         ("PGV021", "/spec", "t.yaml")
     ]
+    # Without a payload the input is an empty object, which a process that needs nothing takes.
+    without = {"processgrid.yaml": package(record({}))}
+    assert edge_only(triggered(spec, record({}), **without)) == []
     assert edge_only(triggered(spec)) == []
 
 
