@@ -9,9 +9,13 @@ the time of the check. A ``World`` holds them:
   already read (``Parsed``), such as a manifest embedded in a conformance case.
 - ``files``: the files of the packages by name, the bytes of a regular file or a ``Link``; ``None``
   when **P** is not given. Given, it is the whole of **P**: a file that is neither in it nor a
-  document does not exist.
+  document does not exist. It says nothing of a document ``outside`` every package, whose files are
+  never given (``World.files_for``).
+- ``directories``: the directories of the packages by name, those without a file included. They are
+  no files of a package, so no digest covers them; they only tell that a path exists.
 - ``environment``, ``registry``, ``now``: the contexts **E**, **R** and the time, each ``None`` when
-  it is not given. A rule that needs a context that is not given is not checked.
+  it is not given. A rule that needs a context that is not given is not checked. The time is given
+  as a ``datetime`` in ``now`` or exactly in ``instant``; ``World.checked_at`` is either.
 - ``engine``: the context **N**, what the engine that embeds the core supports (``Engine``);
   ``None`` when it is not given. The core states no support of its own: which runtimes of code run,
   which providers of models are reached and which currencies cost is accounted in are decided by
@@ -24,7 +28,8 @@ it lies inside another package: "a package does not contain another", so it is a
 package around it, a ``Package`` manifest that is not the descriptor (``PGV065``), and the files
 beside it belong to that package too (``World.package_roots``). ``outside`` names the documents
 that a caller gives apart from every package: they belong to none, whatever their names say
-(``World.package_of``).
+(``World.package_of``). ``roots`` names the roots of the packages when a caller says which
+directories are packages: each is one whatever its descriptor holds, and no other directory is.
 
 Two constructors build a world from what a caller has: ``World.from_case`` from the ``given`` of a
 validation case of the conformance suite, and ``World.from_packages`` from the contents of package
@@ -40,12 +45,19 @@ import binascii
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from fractions import Fraction
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.documents import Parsed, Reading, read_document, read_json, read_yaml
+from processgrid.core.validator.instants import instant, instant_of
 
 DESCRIPTOR = "processgrid.yaml"
 """The name of the descriptor of a package, at its root."""
+
+CONTAINED_KINDS = frozenset(
+    {"Skill", "Agent", "Process", "Trigger", "Connection", "Environment", "EvalSuite", "Policy"}
+)
+"""The kinds of the manifests of a package: every kind but that of its descriptor."""
 
 MANIFEST_SUFFIXES = (".yaml", ".yml")
 """The suffixes of the files found as manifests when a directory is searched."""
@@ -160,6 +172,12 @@ def listed_paths(descriptor: JsonValue) -> tuple[str, ...] | None:
     if not isinstance(listed, list):
         return None
     return tuple(path for path in listed if isinstance(path, str))
+
+
+def _other_kind(descriptor: JsonValue) -> str | None:
+    """Return the kind of a descriptor's data when it is the kind of another manifest."""
+    kind = descriptor.get("kind") if isinstance(descriptor, dict) else None
+    return kind if isinstance(kind, str) and kind in CONTAINED_KINDS else None
 
 
 def is_manifest_file(relative: str, listed: tuple[str, ...] | None) -> bool:
@@ -281,24 +299,46 @@ class World:
     engine: Engine | None = None
     outside: frozenset[str] = frozenset()
     """The names of the documents that lie in no package, whatever their names say."""
+    roots: frozenset[str] | None = None
+    """The roots of the packages; ``None`` when the names of the descriptors say them."""
+    directories: frozenset[str] = frozenset()
+    """The names of the directories of the packages."""
+    instant: Fraction | None = None
+    """The time of the check in seconds since 1970 UTC, given in place of ``now``."""
     names: frozenset[str] = field(init=False, repr=False, compare=False)
     """The names of the documents."""
 
     def __post_init__(self) -> None:
-        """Refuse two documents of one name."""
+        """Refuse two documents of one name, and a time of the check given twice."""
+        if self.now is not None and self.instant is not None:
+            raise ValueError("the time of the check is given both as now and as instant")
         names = [document.name for document in self.documents]
         if len(set(names)) != len(names):
             raise ValueError("two documents have the same name")
         object.__setattr__(self, "names", frozenset(names))
 
+    @property
+    def checked_at(self) -> Fraction | None:
+        """The time of the check in seconds since 1970 UTC; ``None`` when it is not given."""
+        return self.instant if self.now is None else instant_of(self.now)
+
+    def files_for(self, name: str) -> Mapping[str, File] | None:
+        """Return the files the document ``name`` may refer to; ``None`` when they are not given.
+
+        The files are those of packages, so they are not given for a document outside every one.
+        """
+        return None if name in self.outside else self.files
+
     def package_roots(self, descriptors: Iterable[str]) -> frozenset[str]:
-        """Return the roots of the packages, from the names of the documents that describe one.
+        """Return ``roots`` when given, else the roots that the names of the descriptors say.
 
         ``descriptors`` are the names of the documents that are ``Package`` manifests or cannot be
         read; those named as a descriptor describe a package at their directory. A document outside
         every package describes none. A descriptor inside another package is a file of that
         package, not the root of one: a package does not contain another.
         """
+        if self.roots is not None:
+            return self.roots
         names = [
             name for name in descriptors if is_descriptor_name(name) and name not in self.outside
         ]
@@ -348,11 +388,11 @@ class World:
             files,
             _environment(given["environment"]) if "environment" in given else None,
             _registry(given["registry"]) if "registry" in given else None,
-            datetime.fromisoformat(str(given["now"])) if "now" in given else None,
+            instant=instant(str(given["now"])) if "now" in given else None,
         )
 
     @classmethod
-    def from_packages(  # noqa: PLR0913 - the packages, the contexts and the loose documents
+    def from_packages(  # noqa: PLR0913 - the packages, the contexts and what lies beside files
         cls,
         packages: Mapping[str, Mapping[str, File]],
         *,
@@ -361,18 +401,22 @@ class World:
         now: datetime | None = None,
         engine: Engine | None = None,
         outside: Iterable[Document] = (),
+        directories: Mapping[str, Iterable[str]] | None = None,
     ) -> "World":
         """Return the world of package directories, by the name of each root and its files.
 
         Each package maps the path of every file under its root, relative to the root, to its
         content. The files are the whole of **P**; the documents are the descriptor and every file
         of manifests that the descriptor's ``manifests`` makes one, then the documents ``outside``
-        every package, which belong to none whatever their names.
+        every package, which belong to none whatever their names. ``directories`` maps the root of a
+        package to the paths of the directories under it, an empty one included.
 
         The descriptor is read from the regular file ``processgrid.yaml`` at the root, or from the
         regular file of the package a symbolic link there leads to (``followed``); the link stays a
         file of the package, which ``PGV072`` reports. A package without a descriptor that can be
-        read so cannot be validated as one: ``ValueError``.
+        read so, or whose descriptor is a manifest of another kind, cannot be validated as one:
+        ``ValueError``. A descriptor of no kind, or of none of the specification's, is the rejected
+        descriptor of its package, whose other manifests stay manifests of that package.
         """
         documents: list[Document] = []
         files: dict[str, File] = {}
@@ -386,7 +430,13 @@ class World:
                 )
             documents.append(Document(named, descriptor))
             reading = read_document(descriptor)
-            paths = listed_paths(reading.value) if isinstance(reading, Parsed) else None
+            value = reading.value if isinstance(reading, Parsed) else None
+            other = _other_kind(value)
+            if other is not None:
+                raise ValueError(
+                    f"the descriptor {named} is a manifest of the kind {other}, not a Package"
+                )
+            paths = listed_paths(value)
             for relative, content in contents.items():
                 name = f"{root}/{relative}" if root else relative
                 files[name] = content
@@ -402,4 +452,10 @@ class World:
             now,
             engine,
             frozenset(document.name for document in loose),
+            frozenset(packages),
+            frozenset(
+                f"{root}/{relative}" if root else relative
+                for root, found in (directories or {}).items()
+                for relative in found
+            ),
         )

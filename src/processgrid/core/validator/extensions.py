@@ -178,7 +178,7 @@ def _schema_file(context: Context, holder: Manifest, uri: str, reference: str) -
 
     The file is resolved as a file reference is, inside the package of ``holder``.
     """
-    files = context.files
+    files = context.world.files_for(holder.source)
     if files is None:
         return None
     directory = uri.removeprefix(BASE).rpartition("/")[0]

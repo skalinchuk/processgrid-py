@@ -43,7 +43,8 @@ def test_a_directory_is_read_whole_links_not_followed(tmp_path: Path) -> None:
     (tmp_path / "b" / "link").symlink_to("./c/d.txt")
     (tmp_path / "loop").symlink_to(".")
     (tmp_path / "empty").mkdir()
-    files = read_directory(tmp_path)
+    files, directories = read_directory(tmp_path)
+    assert directories == {"b", "b/c", "empty"}
     assert files == {
         "a.yaml": b"a",
         "b/c/d.txt": b"d",
@@ -55,7 +56,7 @@ def test_a_directory_is_read_whole_links_not_followed(tmp_path: Path) -> None:
 def test_an_entry_that_is_not_a_file_is_left_out(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "pipe")
     (tmp_path / "a.yaml").write_bytes(b"a")
-    assert read_directory(tmp_path) == {"a.yaml": b"a"}
+    assert read_directory(tmp_path) == ({"a.yaml": b"a"}, frozenset())
 
 
 def test_an_unreadable_directory_is_refused(tmp_path: Path) -> None:
@@ -186,7 +187,7 @@ def test_hidden_entries_are_not_read(tmp_path: Path) -> None:
     (tmp_path / ".git" / "config").write_bytes(b"c")
     (tmp_path / ".git" / "config").chmod(0)
     (tmp_path / "b" / "a.yaml").write_bytes(b"a")
-    assert read_directory(tmp_path) == {"b/a.yaml": b"a"}
+    assert read_directory(tmp_path) == ({"b/a.yaml": b"a"}, frozenset({"b"}))
 
 
 def test_a_descriptor_that_is_a_link_inside_the_package_is_read(tmp_path: Path) -> None:
@@ -229,3 +230,63 @@ def test_a_manifest_file_belongs_to_no_package_whatever_its_name(
     alone = read_world([".drafts/p.yaml"])
     assert alone.outside == frozenset({".drafts/p.yaml"})
     assert alone.files is None
+
+
+def _twice(paths: list[str]) -> str:
+    with pytest.raises(PathError) as refusal:
+        read_world(paths)
+    return str(refusal.value)
+
+
+def test_a_file_named_by_a_relative_and_an_absolute_path_is_named_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "env.yaml").write_bytes(b"a: 1\n")
+    assert _twice(["env.yaml", str(tmp_path / "env.yaml")]) == (
+        f"the file {tmp_path}/env.yaml is named twice, also as env.yaml;"
+        " name each package and file once"
+    )
+
+
+def test_a_package_named_by_a_relative_and_an_absolute_path_is_named_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _package(tmp_path / "lab")
+    (tmp_path / "alias").symlink_to("lab")
+    for other in (str(tmp_path / "lab"), "alias"):
+        assert _twice(["lab", other]).startswith(
+            f"the file {other}/processgrid.yaml is named twice, also as lab/processgrid.yaml;"
+        )
+
+
+@pytest.mark.parametrize("first", ["lab", "file"])
+def test_a_file_of_a_package_given_too_is_named_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _package(tmp_path / "lab")
+    (tmp_path / "lab" / "a.yaml").write_bytes(b"a: 1\n")
+    (tmp_path / "lab" / "away.yaml").symlink_to("../real.yaml")
+    (tmp_path / "real.yaml").write_bytes(b"r: 1\n")
+    (tmp_path / "alias.yaml").symlink_to("lab/a.yaml")
+    inside = ["lab/a.yaml", str(tmp_path / "lab" / "a.yaml"), "alias.yaml", "lab/away.yaml"]
+    for file in inside:
+        assert " is named twice" in _twice(["lab", file] if first == "lab" else [file, "lab"])
+    # What a link of the package leads to outside it is not read with the package.
+    assert read_world(["lab", "real.yaml"]).outside == frozenset({"real.yaml"})
+
+
+def test_a_link_and_its_target_are_one_file_and_equal_files_are_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.yaml").write_bytes(b"a: 1\n")
+    (tmp_path / "copy.yaml").write_bytes(b"a: 1\n")
+    (tmp_path / "one.yaml").symlink_to("a.yaml")
+    (tmp_path / "two.yaml").symlink_to("a.yaml")
+    for paths in (["a.yaml", "one.yaml"], ["one.yaml", "a.yaml"], ["one.yaml", "two.yaml"]):
+        assert _twice(paths).startswith(f"the file {paths[1]} is named twice, also as {paths[0]};")
+    world = read_world(["one.yaml", str(tmp_path / "copy.yaml")])
+    assert [d.name for d in world.documents] == ["one.yaml", f"{tmp_path}/copy.yaml"]
