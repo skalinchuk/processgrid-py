@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from decimal import Decimal
-from time import perf_counter
+from time import process_time
 
 from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skill, world
 
@@ -751,11 +751,12 @@ def test_a_parallel_step_before_the_recursion_is_passed_through() -> None:
 
 LONG = 2000
 BOUND = 1.0
-"""Seconds for the rules of a graph over a chain of LONG steps.
+"""Seconds of processor time for the rules of a graph over a chain of LONG steps.
 
 They take about a tenth of a second here, and walk each step and edge a bounded number of times;
 the walk this replaced took minutes, growing with the cube of the steps. A bound ten times what is
-needed absorbs a busy machine and coverage, and still fails a walk that is quadratic or worse.
+needed absorbs coverage, and still fails a walk that is cubic. It is the time of this process, not
+of the clock, so that other work on the machine does not count.
 """
 
 
@@ -772,9 +773,9 @@ def chain(step: Callable[[str], JsonObject]) -> JsonObject:
 def timed(spec: JsonObject) -> tuple[float, list[str]]:
     context = world({"p.yaml": process(spec), "s.yaml": ASK})
     rules = [r for r in discover() if r.code in GRAPH]
-    began = perf_counter()
+    began = process_time()
     codes = [r.code for r in rules for _ in r.check(context)]
-    return perf_counter() - began, codes
+    return process_time() - began, codes
 
 
 GRAPH = {f"PGV{n:03d}" for n in range(29, 37)}
@@ -832,9 +833,9 @@ def test_the_facts_of_a_long_chain_are_found_in_well_under_a_second() -> None:
     steps: JsonObject = {f"s{at}": asking(f"s{at + 1}") for at in range(LONG // 2)}
     steps[f"s{LONG // 2}"] = DONE
     graphs = Process.of({"input": {}, "output": {}, "start": "s0", "steps": steps})
-    began = perf_counter()
+    began = process_time()
     facts = graphs.facts(graphs.graphs[0], frozenset())
-    assert perf_counter() - began < BOUND
+    assert process_time() - began < BOUND
     every = [step for step in graphs.steps if step.id != f"s{LONG // 2}"]
     assert facts[graphs.steps[-1]] == frozenset((step, OUTPUT) for step in every)
     assert facts[graphs.steps[0]] == frozenset()
