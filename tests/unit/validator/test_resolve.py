@@ -515,3 +515,21 @@ def test_each_descriptor_not_accepted_names_only_its_own_package() -> None:
     # The descriptor of "vendor" could not be read: it may be any package, "vendor" too.
     resolver = Resolver([lab_package], [tools], frozenset({"lab", "tools", "vendor"}))
     assert resolver.graphs["lab"].unknown == {"vendor"}
+
+
+def test_a_rejected_manifest_outside_the_range_is_no_target() -> None:
+    process = make("p.yaml", "Process", "p")
+
+    def resolve(version: str | None, reference: Reference) -> object:
+        written = Version.parse(version) if version is not None else None
+        rejected = Rejected("paint.yaml", "Skill", "paint", None, written)
+        return Resolver([process], [rejected], frozenset()).resolve(process, reference)
+
+    # The range could never name it, so the missing target is reported.
+    assert isinstance(resolve("1.0.0", ref("paint@^2")), Unavailable)
+    assert isinstance(resolve("2.1.0-rc.1", ref("paint@^2")), Unavailable)
+    # In the range, or of a version that is not known, it may be the target.
+    assert resolve("2.1.0", ref("paint@^2")) == Suppressed()
+    assert resolve(None, ref("paint@^2")) == Suppressed()
+    # A name is written without a range: every version may be the target.
+    assert resolve("1.0.0", name("paint", "Skill")) == Suppressed()

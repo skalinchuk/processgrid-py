@@ -22,9 +22,10 @@ sees (``Resolver.resolve``) gives a value:
 - ``Unavailable`` (``PGV015``), ``OtherKind`` (``PGV016``), ``Ambiguous`` (``PGV017``): why it does
   not resolve, as the rule that reports it needs.
 - ``Suppressed``: it does not resolve, and is not reported, because a manifest it may name was
-  rejected earlier (its schema, or the descriptor of the package that decides what it sees, or of
-  a dependency it may lie in), or a rejected manifest it may name writes a version that satisfies
-  its range and is higher than the one it would resolve to.
+  rejected earlier: by its schema, unless it writes a version outside the range, or because the
+  descriptor of the package that decides what it sees, or of a dependency it may lie in, was not
+  accepted. So is a reference that would resolve to a lower version than a rejected manifest it
+  may name writes.
 
 **Files.** ``resolve_file`` resolves the path of a file reference, or of a reference to a schema
 file, from the directory of its manifest, inside the package and through its symbolic links:
@@ -444,7 +445,11 @@ class Resolver:
             )
         own = self.package_of(manifest)
         unknown = own is not None and (not own.complete or self._hidden(own))
-        if unknown or self._rejected_targets(manifest, reference):
+        # A rejected manifest of a version that the range does not admit could never be named.
+        if unknown or any(
+            interval is None or other.version is None or interval.admits(other.version)
+            for other in self._rejected_targets(manifest, reference)
+        ):
             return Suppressed()
         others = sorted({seen.manifest.kind for seen in named} - set(reference.kinds))
         if not allowed and others:
