@@ -3,37 +3,40 @@
 The lockfile ``processgrid.lock`` lies at the root of a package, beside its descriptor, among the
 files of the packages, **P**. It is read by the same rules as a manifest, and must be valid under
 its schema: what reading finds is reported with the codes of reading (``PGV001`` to ``PGV003``), and
-what the schema finds with its ``PGS`` codes, reduced as for a manifest, both at the lockfile. One
-that cannot be read or that its schema rejects is checked by none of the rules ``PGV073`` to
-``PGV075``. The ``PGS`` diagnostics are passed on by a function of ``PGV073``, the rule of a
-lockfile that does not record its package, as a rule passes on a code of another area.
+what the schema finds with its ``PGS`` codes, reduced as for a manifest, both at the lockfile. The
+``PGS`` diagnostics are passed on by a function of ``PGV073``, the rule of a lockfile that does not
+record its package, as a rule passes on a code of another area.
+
+A lockfile that cannot be read is checked by none of the rules ``PGV073`` to ``PGV075``, and one
+that its schema rejects only by ``PGV074``: an entry recorded twice is reported by that rule alone,
+beside what the schema finds in the entries and never as their not being unique.
 
 The dependency graph of a package is the package and the packages selected for its dependencies,
-and theirs, as the resolver selects one version of each for the graph. When a dependency of the
-graph cannot be selected (``PGV068``) the graph is not known, and what the lockfile lists is not
-compared with it. The references the lockfile must record are the references ``name@range`` of the
-manifests of every package of the graph that resolve to a manifest of another package.
+and theirs, as the resolver selects one version of each for the graph: the version the lockfile
+records, while it is available and satisfies the ranges, so that a lockfile that records an older
+version than the highest matches. When a dependency of the graph cannot be selected (``PGV068``)
+the graph is not known, and what the lockfile lists is not compared with it.
 
-The ``dependencies`` of an entry of ``packages`` are not compared with the graph.
+Of each package of the graph the lockfile must record the selected version and, in the
+``dependencies`` of its entry, the selected version of each of its direct dependencies and of no
+other package; those of an entry of another version are not compared, because what that version
+depends on is not known. The references the lockfile must record are the references
+``name@range`` of the manifests of every package of the graph that resolve to a manifest of
+another package.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from functools import partial
 
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.core.diagnostics import Diagnostic, child
-from processgrid.core.digests import LOCKFILE
-from processgrid.core.documents import Parsed, read_yaml
+from processgrid.core.diagnostics import child
 from processgrid.core.validator.content import digest_of, package_digest_of
 from processgrid.core.validator.context import Context
+from processgrid.core.validator.lockfiles import ReadLockfile, lockfile_of
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest, Package, Resolved
 from processgrid.core.validator.rules.packages import described
 from processgrid.core.validator.versions import Version, parse_range
-
-SCHEMA = "schemas/lockfile.schema.json"
-"""The schema of the lockfile."""
 
 FIX = "Write the lockfile again."
 
@@ -60,60 +63,12 @@ def _list(value: JsonValue) -> list[JsonValue]:
     return value if isinstance(value, list) else []  # pragma: no mutate - see above
 
 
-def _once(data: JsonValue) -> JsonValue:
-    """Return ``data`` with each entry of its ``references`` once.
-
-    The schema rejects two equal entries (``uniqueItems``); an entry recorded twice is the subject
-    of ``PGV074``, which reports it at the second, so the schema is checked without the repeats.
-    """
-    if not isinstance(data, dict):
-        return data
-    references = data.get("references")
-    if not isinstance(references, list):
-        return data
-    entries: list[JsonValue] = []
-    for entry in references:
-        if entry not in entries:
-            entries.append(entry)
-    return {**data, "references": entries}
-
-
-@dataclass(frozen=True, slots=True)
-class _Read:
-    """A lockfile as reading and its schema leave it.
-
-    ``reading`` holds the diagnostics of reading, ``schema`` those of the schema, and ``value`` the
-    data when there are none of either.
-    """
-
-    reading: tuple[Diagnostic, ...]
-    schema: tuple[Diagnostic, ...]
-    value: JsonObject | None
-
-
-def _read(context: Context, content: bytes) -> _Read:
-    # The findings name the lockfile; the diagnostics are read without a source of their own.
-    reading = read_yaml(content)
-    if not isinstance(reading, Parsed):
-        return _Read(reading.diagnostics, (), None)
-    problems = context.schemas.validate(_once(reading.value), SCHEMA)
-    return _Read((), problems, None if problems else _object(reading.value))
-
-
-def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, _Read]]:
-    """Yield the lockfile of every package that has one, read once for every rule that asks."""
-    files = context.files or {}
+def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, ReadLockfile]]:
+    """Yield the lockfile of every package that has one, with what reading it found."""
     for package, descriptor in described(context):
-        source = f"{package.root}/{LOCKFILE}" if package.root else LOCKFILE
-        content = files.get(source)
-        if not isinstance(content, bytes):
-            continue
-        yield (
-            source,
-            package,
-            descriptor,
-            context.memo((_read, source), partial(_read, context, content)),
-        )
+        read = context.lockfiles.get(package.root)
+        if read is not None:
+            yield lockfile_of(package.root), package, descriptor, read
 
 
 def lockfiles(context: Context) -> Iterator[Lockfile]:
@@ -176,6 +131,11 @@ def _name(package: Package) -> str:
     return descriptor.name if descriptor is not None else ""  # pragma: no mutate - see above
 
 
+def _version(package: Package) -> Version | None:
+    descriptor = package.descriptor
+    return descriptor.version if descriptor is not None else None  # pragma: no mutate - see above
+
+
 @dataclass(frozen=True, slots=True)
 class Expected:
     """A reference the lockfile must record: the manifest it resolves to, and its package."""
@@ -185,18 +145,22 @@ class Expected:
 
 
 def expected(context: Context, packages: list[Package]) -> dict[tuple[str, str, str], Expected]:
-    """Return the references of ``packages`` that resolve into another package.
+    """Return the references of ``packages``, a graph, that resolve into another package.
+
+    They are resolved in the graph of the first, whose lockfile records them, also where the
+    context sees one of the others in another graph.
 
     Each is keyed by the identity of an entry of ``references``: ``from``, ``kind`` and
     ``reference``.
     """
     found: dict[tuple[str, str, str], Expected] = {}
+    resolver = context.resolver.within(context.resolver.graphs[packages[0].root])
     for package in packages:
         for manifest in context.manifests:
             if manifest.root != package.root:
                 continue
             for reference in context.references(manifest):
-                resolution = context.resolve(manifest, reference)
+                resolution = resolver.resolve(manifest, reference)
                 if not reference.ranged or not isinstance(resolution, Resolved):
                     continue
                 target = resolution.manifest
@@ -208,9 +172,14 @@ def expected(context: Context, packages: list[Package]) -> dict[tuple[str, str, 
     return found
 
 
-def _identity(entry: JsonValue) -> tuple[str, str, str]:
-    data = _object(entry)
-    return (str(data.get("from")), str(data.get("kind")), str(data.get("reference")))
+def _identity(entry: JsonValue) -> tuple[str, str, str] | None:
+    """Return what identifies an entry of ``references``; ``None`` when it does not write it."""
+    if not isinstance(entry, dict):
+        return None
+    package, kind, reference = entry.get("from"), entry.get("kind"), entry.get("reference")
+    if isinstance(package, str) and isinstance(kind, str) and isinstance(reference, str):
+        return (package, kind, reference)
+    return None
 
 
 def _same(text: JsonValue, version: Version | None) -> bool:
@@ -227,32 +196,63 @@ def _finding(lockfile: Lockfile, pointer: str, reason: str) -> Finding:
     )
 
 
+def _dependencies(
+    lockfile: Lockfile, entry: JsonObject, package: Package, selected: dict[str, Package]
+) -> Iterator[Finding]:
+    """Compare the ``dependencies`` of the entry of ``package`` with those of its descriptor."""
+    name = _name(package)
+    direct = {dependency for dependency, _ in package.dependencies}
+    recorded = _object(entry.get("dependencies") or {})
+    holder = child("/packages", name)
+    at = child(holder, "dependencies")
+    for dependency in sorted(direct - set(recorded)):
+        yield _finding(
+            lockfile,
+            # The member may be left out: then the entry is what lacks the dependency.
+            at if "dependencies" in entry else holder,
+            f"it does not record the dependency of '{name}' on '{dependency}'",
+        )
+    for dependency, text in recorded.items():
+        if dependency not in direct:
+            reason = f"'{name}' does not depend on '{dependency}' directly"
+        elif not _same(text, _version(selected[dependency])):
+            reason = f"the version of '{dependency}' selected is {_version(selected[dependency])}"
+        else:
+            continue
+        yield _finding(lockfile, child(at, dependency), reason)
+
+
 def _packages(lockfile: Lockfile, packages: list[Package]) -> Iterator[Finding]:
     listed = _object(lockfile.data["packages"])
+    selected = {_name(package): package for package in packages}
     names = {_name(package) for package in packages[1:]}
     ranges = [(name, text) for package in packages for name, text in package.dependencies]
     for name in sorted(names - set(listed)):
         yield _finding(lockfile, "/packages", f"it does not list the package '{name}'")
-    for name, entry in listed.items():
+    for name, data in listed.items():
         at = child("/packages", name)
         if name not in names:
             yield _finding(lockfile, at, f"'{name}' is not in the dependency graph")
             continue
-        version = Version.parse(str(_object(entry).get("version")))
-        admitted = [
-            text
+        entry = _object(data)
+        # A recorded version that is available and satisfies the ranges is the one selected.
+        if _same(entry.get("version"), _version(selected[name])):
+            yield from _dependencies(lockfile, entry, selected[name], selected)
+            continue
+        version = Version.parse(str(entry.get("version")))
+        admitted = all(
+            version is not None
+            and (interval := parse_range(text)) is not None
+            and interval.admits(version)
             for other, text in ranges
             if other == name
-            and (interval := parse_range(text)) is not None
-            and version is not None
-            and interval.admits(version)
-        ]
-        if len(admitted) < len([text for other, text in ranges if other == name]):
-            yield _finding(
-                lockfile,
-                child(at, "version"),
-                f"the version of '{name}' does not satisfy every range on it",
-            )
+        )
+        reason = (
+            f"no version {version} of '{name}' is available"
+            if admitted
+            else f"the version of '{name}' does not satisfy every range on it"
+        )
+        yield _finding(lockfile, child(at, "version"), reason)
 
 
 def _references(context: Context, lockfile: Lockfile, packages: list[Package]) -> Iterator[Finding]:
@@ -265,9 +265,9 @@ def _references(context: Context, lockfile: Lockfile, packages: list[Package]) -
         )
     for index, entry in enumerate(entries):
         at = child("/references", index)
-        found = wanted.get(_identity(entry))
+        identity = _identity(entry)
         data = _object(entry)
-        if found is None:
+        if identity is None or (found := wanted.get(identity)) is None:
             yield _finding(lockfile, at, "no manifest of the graph makes this reference")
         elif data.get("package") != found.package:
             yield _finding(
@@ -296,14 +296,20 @@ def lockfile_mismatch(context: Context) -> Iterator[Finding]:
 
 @rule("PGV074", needs=["files"])
 def reference_recorded_twice(context: Context) -> Iterator[Finding]:
-    """Report an entry of ``references`` whose ``from``, ``kind`` and ``reference`` came before."""
-    for lockfile in lockfiles(context):
+    """Report an entry of ``references`` whose ``from``, ``kind`` and ``reference`` came before.
+
+    An entry is compared by these three alone, so also in a lockfile that its schema rejects; one
+    that does not write them has nothing to repeat.
+    """
+    for source, _, _, read in _present(context):
         seen: set[tuple[str, str, str]] = set()
-        for index, entry in enumerate(_list(lockfile.data["references"])):
+        for index, entry in enumerate(read.references):
             identity = _identity(entry)
+            if identity is None:
+                continue
             if identity in seen:
                 yield Finding(
-                    source=lockfile.source,
+                    source=source,
                     pointer=child("/references", index),
                     message=f"The reference '{identity[2]}' of '{identity[0]}' is recorded twice.",
                     fix="Remove one of the entries.",

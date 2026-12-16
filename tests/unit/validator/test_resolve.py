@@ -1,10 +1,13 @@
 """Packages, visibility, and the resolution of references, names and files."""
 
+from collections.abc import Sequence
+
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.validator.positions import CALLABLE, Reference
 from processgrid.core.validator.resolve import (
     Ambiguous,
     Found,
+    Graph,
     Manifest,
     Missing,
     OtherKind,
@@ -515,3 +518,86 @@ def test_each_descriptor_not_accepted_names_only_its_own_package() -> None:
     # The descriptor of "vendor" could not be read: it may be any package, "vendor" too.
     resolver = Resolver([lab_package], [tools], frozenset({"lab", "tools", "vendor"}))
     assert resolver.graphs["lab"].unknown == {"vendor"}
+
+
+def test_a_rejected_manifest_outside_the_range_is_no_target() -> None:
+    process = make("p.yaml", "Process", "p")
+
+    def resolve(version: str | None, reference: Reference) -> object:
+        written = Version.parse(version) if version is not None else None
+        rejected = Rejected("paint.yaml", "Skill", "paint", None, written)
+        return Resolver([process], [rejected], frozenset()).resolve(process, reference)
+
+    # The range could never name it, so the missing target is reported.
+    assert isinstance(resolve("1.0.0", ref("paint@^2")), Unavailable)
+    assert isinstance(resolve("2.1.0-rc.1", ref("paint@^2")), Unavailable)
+    # In the range, or of a version that is not known, it may be the target.
+    assert resolve("2.1.0", ref("paint@^2")) == Suppressed()
+    assert resolve(None, ref("paint@^2")) == Suppressed()
+    # A name is written without a range: every version may be the target.
+    assert resolve("1.0.0", name("paint", "Skill")) == Suppressed()
+
+
+def version_of(text: str) -> Version:
+    version = Version.parse(text)
+    assert version is not None
+    return version
+
+
+def recorded_units(*versions: str, **recorded: str) -> Resolver:
+    """Return the resolver of lab, which depends on units ^1 and records versions."""
+    manifests = [
+        descriptor("lab", "lab", dependencies={"units": "^1"}),
+        make("lab/p.yaml", "Process", "p", root="lab"),
+        *(descriptor(f"units{v}", "units", v) for v in versions),
+    ]
+    locked = {name: version_of(text) for name, text in recorded.items()}
+    roots = frozenset({"lab", *(f"units{v}" for v in versions)})
+    return Resolver(manifests, [], roots, {"lab": locked})
+
+
+def test_a_recorded_version_is_selected_while_it_satisfies_the_ranges() -> None:
+    def selected(resolver: Resolver) -> str:
+        return resolver.graphs["lab"].selected["units"].root
+
+    supplied = ("1.0.0", "1.1.0", "1.2.0", "2.0.0")
+    assert selected(recorded_units(*supplied)) == "units1.2.0"
+    assert selected(recorded_units(*supplied, units="1.1.0")) == "units1.1.0"
+    # Out of the range, not supplied, or recorded of another package: the highest is selected.
+    assert selected(recorded_units(*supplied, units="2.0.0")) == "units1.2.0"
+    assert selected(recorded_units(*supplied, units="1.1.5")) == "units1.2.0"
+    assert selected(recorded_units(*supplied, tools="1.1.0")) == "units1.2.0"
+
+
+def test_a_lockfile_decides_the_graph_of_its_own_package_only() -> None:
+    manifests = [
+        descriptor("lab", "lab", dependencies={"tools": "^1"}),
+        descriptor("tools", "tools", dependencies={"units": "^1"}),
+        descriptor("old", "units", "1.0.0"),
+        descriptor("new", "units", "1.1.0"),
+    ]
+    roots = frozenset({"lab", "tools", "old", "new"})
+    recorded = {"tools": {"units": Version(1, 0, 0)}}
+    resolver = Resolver(manifests, [], roots, recorded)
+    assert resolver.graphs["tools"].selected["units"].root == "old"
+    assert resolver.graphs["lab"].selected["units"].root == "new"
+
+
+def test_a_recorded_version_that_an_unaccepted_descriptor_may_be_is_not_known() -> None:
+    def graph(version: str, rejected: Sequence[Rejected]) -> Graph:
+        manifests = [
+            descriptor("lab", "lab", dependencies={"units": "^1"}),
+            descriptor("new", "units", "1.1.0"),
+        ]
+        recorded = {"lab": {"units": version_of(version)}}
+        roots = frozenset({"lab", "new", "old"})
+        return Resolver(manifests, rejected, roots, recorded).graphs["lab"]
+
+    units = Rejected("old/processgrid.yaml", "Package", "units", "old")
+    assert graph("1.0.0", [units]).unknown == {"units"}
+    assert graph("1.0.0", []).unknown == {"units"}
+    tools = Rejected("old/processgrid.yaml", "Package", "tools", "old")
+    assert graph("1.0.0", [tools]).selected["units"].root == "new"
+    # A recorded version that is supplied, or that the range does not admit, leaves no doubt.
+    assert graph("1.1.0", [units]).selected["units"].root == "new"
+    assert graph("2.0.0", [units]).selected["units"].root == "new"

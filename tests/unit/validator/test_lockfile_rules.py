@@ -139,7 +139,11 @@ def test_a_locked_version_satisfies_every_range_of_the_graph() -> None:
     units_digest = str(package_digest(manifests["units/processgrid.yaml"], {}))
     base_digest = str(package_digest(base, {}))
     locked: dict[str, JsonValue] = {
-        "units": {"version": "1.0.0", "digest": units_digest},
+        "units": {
+            "version": "1.0.0",
+            "digest": units_digest,
+            "dependencies": {"base": "1.2.0"},
+        },
         "base": {"version": "1.2.0", "digest": base_digest},
     }
     files: dict[str, bytes | Link] = {
@@ -377,4 +381,151 @@ def test_every_package_listed_is_looked_at() -> None:
     assert [pointer for _, pointer, _ in run(lockfile(packages=listed))] == [
         "/packages/tools",
         "/packages/units/version",
+    ]
+
+
+def test_the_schema_diagnostics_of_a_lockfile_point_into_it_as_written() -> None:
+    malformed: JsonObject = {**REFERENCE, "reference": "weigh@^1.0", "digest": "x"}
+    # The repetition before it does not move the entry, and is not lost.
+    manifests, files = lab(lockfile(references=[REFERENCE, REFERENCE, malformed]))
+    found = check([*READING, *LOCKFILE], manifests, files=files)
+    assert [(d.code, d.pointer) for d in found] == [
+        ("PGV074", "/references/1"),
+        ("PGS014", "/references/2/digest"),
+    ]
+    # Two equal entries that are malformed are each reported, and the repetition once.
+    manifests, files = lab(lockfile(references=[malformed, REFERENCE, malformed]))
+    found = check([*READING, *LOCKFILE], manifests, files=files)
+    assert [(d.code, d.pointer) for d in found] == [
+        ("PGS014", "/references/0/digest"),
+        ("PGV074", "/references/2"),
+        ("PGS014", "/references/2/digest"),
+    ]
+
+
+def test_an_entry_without_an_identity_repeats_none() -> None:
+    nameless: JsonObject = {k: v for k, v in REFERENCE.items() if k != "from"}
+    for entry in (nameless, "scale@^1.0", {**REFERENCE, "kind": 1}, {**REFERENCE, "reference": 1}):
+        manifests, files = lab(lockfile(references=[entry, entry]))
+        found = check([*READING, *LOCKFILE], manifests, files=files)
+        assert {d.pointer.split("/")[2] for d in found} == {"0", "1"}
+        assert {d.code for d in found} & {"PGV074", "PGS011"} == set()
+
+
+def versions(recorded: str, *supplied: str) -> tuple[dict[str, JsonValue], dict[str, bytes | Link]]:
+    """Return lab, whose lockfile records a version of units, and the versions supplied."""
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"units": "^1"}),
+        "lab/processes/intake.yaml": process("scale@^1.0"),
+    }
+    digests: dict[str, str] = {}
+    files: dict[str, bytes | Link] = {}
+    for version in supplied:
+        units = package("units", version, exports={"skills": ["scale"]})
+        scale = skill("scale", version)
+        content = json.dumps(scale).encode()
+        manifests[f"units-{version}/processgrid.yaml"] = units
+        files[f"units-{version}/skills/scale.yaml"] = content
+        digests[f"units {version}"] = str(package_digest(units, {"skills/scale.yaml": content}))
+        digests[f"scale {version}"] = str(manifest_digest(scale))
+    entry: JsonObject = {"version": recorded, "digest": digests.get(f"units {recorded}", WRONG)}
+    reference: JsonObject = {
+        **REFERENCE,
+        "version": recorded,
+        "digest": digests.get(f"scale {recorded}", WRONG),
+    }
+    files["lab/processgrid.lock"] = lockfile(packages={"units": entry}, references=[reference])
+    return manifests, files
+
+
+def test_a_lockfile_that_records_an_older_version_in_the_range_matches() -> None:
+    for recorded in ("1.0.0", "1.2.0"):
+        manifests, files = versions(recorded, "1.0.0", "1.2.0")
+        assert check([*LOCKFILE, "PGV015"], manifests, files=files) == []
+
+
+def test_only_a_valid_lockfile_decides_what_is_selected() -> None:
+    manifests, files = versions("1.0.0", "1.0.0", "1.2.0")
+    # scale 1.2.0 is the only one that satisfies this reference: the older version hides it.
+    manifests["lab/processes/intake.yaml"] = process("scale@^1.2")
+    missing = [("PGV015", "lab/processes/intake.yaml", "/spec/steps/measure/uses")]
+    assert where(check(["PGV015"], manifests, files=files)) == missing
+    lock = files["lab/processgrid.lock"]
+    assert isinstance(lock, bytes)
+    for other in (lock.replace(b'"lockfileVersion": 1', b'"lockfileVersion": 2'), b"a: ["):
+        files["lab/processgrid.lock"] = other
+        assert check(["PGV015"], manifests, files=files) == []
+    del files["lab/processgrid.lock"]
+    assert check(["PGV015"], manifests, files=files) == []
+
+
+def test_a_recorded_version_that_is_not_supplied_is_reported() -> None:
+    manifests, files = versions("1.1.0", "1.0.0", "1.2.0")
+    found = check(LOCKFILE, manifests, files=files)
+    assert [(d.pointer, d.message) for d in found] == [
+        ("/packages/units/version", MISMATCH + "no version 1.1.0 of 'units' is available."),
+        ("/references/0/version", MISMATCH + "the reference resolves to the version 1.2.0."),
+    ]
+
+
+def chain(
+    units: JsonValue = None, version: str = "1.0.0"
+) -> tuple[dict[str, JsonValue], dict[str, bytes | Link]]:
+    """Return lab, which depends on units, which depends on base, with a lockfile of lab.
+
+    ``units`` are the ``dependencies`` its lockfile records for units at ``version``.
+    """
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"units": "^1"}),
+        "units/processgrid.yaml": package("units", dependencies={"base": "^1.1"}),
+        "base/processgrid.yaml": package("base", "1.2.0"),
+        "base-old/processgrid.yaml": package("base", "1.0.0"),
+    }
+    digest = {
+        name: str(package_digest(manifests[f"{name}/processgrid.yaml"], {}))
+        for name in ("units", "base")
+    }
+    locked: JsonObject = {"version": version, "digest": digest["units"]}
+    if units is not None:
+        locked["dependencies"] = units
+    packages: JsonObject = {"units": locked, "base": {"version": "1.2.0", "digest": digest["base"]}}
+    return manifests, {"lab/processgrid.lock": lockfile(packages=packages, references=[])}
+
+
+def chained(units: JsonValue = None, version: str = "1.0.0") -> list[tuple[str, str]]:
+    manifests, files = chain(units, version)
+    found = check(LOCKFILE, manifests, files=files)
+    assert {d.code for d in found} <= {"PGV073"}
+    return [(d.pointer, d.message.removeprefix(MISMATCH)) for d in found]
+
+
+def test_the_dependencies_a_lockfile_records_are_the_direct_ones() -> None:
+    at = "/packages/units/dependencies"
+    assert chained({"base": "1.2.0"}) == []
+    assert chained({"base": "1.2.0+b"}) == []
+    assert chained({"base": "1.2.0", "tools": "1.0.0"}) == [
+        (at + "/tools", "'units' does not depend on 'tools' directly.")
+    ]
+    assert chained({"tools": "1.0.0"}) == [
+        (at, "it does not record the dependency of 'units' on 'base'."),
+        (at + "/tools", "'units' does not depend on 'tools' directly."),
+    ]
+    assert chained({"base": "1.0.0"}) == [
+        (at + "/base", "the version of 'base' selected is 1.2.0.")
+    ]
+
+
+def test_dependencies_that_are_left_out_are_reported_at_the_entry_they_belong_to() -> None:
+    missing = "it does not record the dependency of 'units' on 'base'."
+    assert chained() == [("/packages/units", missing)]
+    assert chained({}) == [("/packages/units/dependencies", missing)]
+
+
+def test_the_dependencies_of_a_version_that_is_not_selected_are_not_compared() -> None:
+    # What another version of units depends on is not known.
+    assert [pointer for pointer, _ in chained({"tools": "1.0.0"}, "1.5.0")] == [
+        "/packages/units/version"
+    ]
+    assert [pointer for pointer, _ in chained({"tools": "1.0.0"}, "2.0.0")] == [
+        "/packages/units/version"
     ]

@@ -354,6 +354,18 @@ def test_a_reference_that_may_name_a_rejected_higher_version_is_not_checked(
     assert [d.code[:3] if d.code.startswith("PGS") else d.code for d in found] == codes
 
 
+@pytest.mark.parametrize(
+    ("version", "reported"), [("1.0.0", True), ("2.0.0", False), ("not-a-version", False)]
+)
+def test_a_rejected_manifest_hides_a_missing_one_only_when_the_range_admits_it(
+    version: str, reported: bool
+) -> None:
+    rejected = {**skill("paint", version), "spec": {}}
+    found = check({"p.yaml": process("paint@^2"), "paint.yaml": rejected})
+    missing = [("PGV015", "p.yaml", "/spec/steps/measure/uses")]
+    assert [w for w in where(found) if w[0].startswith("PGV")] == (missing if reported else [])
+
+
 def prompt(template: JsonValue) -> dict[str, JsonValue]:
     return {"lab/processgrid.yaml": package(), "lab/skills/s.yaml": skill(template=template)}
 

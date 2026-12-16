@@ -2,9 +2,11 @@
 
 A package is known by its descriptor (``processgrid.core.validator.resolve.Package``); a package
 whose descriptor its schema rejects takes part in no rule here. Dependencies are selected by the
-resolver, one version of each package for each dependency graph. A dependency that no version
+resolver, one version of each package for each dependency graph, and a package depends on itself
+only where the versions selected for one graph close the cycle. A dependency that no version
 satisfies is reported in the graphs of the packages that no other package depends on, once for
-each entry of ``dependencies`` that names it in the descriptors of the versions selected; a
+each entry of ``dependencies`` that names it in the descriptors of the versions selected and for
+the ranges on it in each graph; a
 dependency that a descriptor that was not accepted may describe is not known, and not reported.
 """
 
@@ -15,7 +17,7 @@ from processgrid.core.diagnostics import Fix, Replacement, child
 from processgrid.core.schema.types import NoSchemaError, Type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
-from processgrid.core.validator.resolve import EXPORTED_KINDS, Manifest, Package
+from processgrid.core.validator.resolve import EXPORTED_KINDS, Graph, Manifest, Package
 from processgrid.core.validator.world import Link, is_descriptor_name, nearest_root, root_of
 
 DECLARATIONS = ("effects", "triggerTypes", "connectionTypes", "adapters")
@@ -86,31 +88,22 @@ def manifests_path_missing(context: Context) -> Iterator[Finding]:
             )
 
 
-def _graph(context: Context) -> dict[str, set[str]]:
-    """Return the names each package of the world depends on, by the package's name."""
-    graph: dict[str, set[str]] = {}
-    for package, descriptor in described(context):
-        graph.setdefault(descriptor.name, set()).update(name for name, _ in package.dependencies)
-    return graph
-
-
-def _reaches(graph: dict[str, set[str]], start: str, goal: str) -> bool:
-    seen = [start]
-    # The list grows while it is walked: each name is visited once.
-    for name in seen:
-        if name == goal:
-            return True
-        seen += [other for other in sorted(graph.get(name, ())) if other not in seen]
-    return False
+def _leads_to(graph: Graph, name: str, goal: str) -> bool:
+    """Whether the package ``name`` is ``goal`` or leads to it in ``graph``."""
+    selected = graph.selected.get(name)
+    return name == goal or (selected is not None and goal in graph.below(selected))
 
 
 @rule("PGV067")
 def depends_on_itself(context: Context) -> Iterator[Finding]:
-    """Report every entry of ``dependencies`` that closes a cycle back to its own package."""
-    graph = _graph(context)
+    """Report every entry of ``dependencies`` that closes a cycle back to its own package.
+
+    The cycle is one of the versions selected for a graph: the dependencies of a version that is
+    not selected close none.
+    """
     for package, descriptor in described(context):
         for name, _ in package.dependencies:
-            if _reaches(graph, name, descriptor.name):
+            if _leads_to(context.resolver.home[package.root], name, descriptor.name):
                 cycle = descriptor.name if name == descriptor.name else f"'{name}'"
                 yield Finding(
                     source=descriptor.source,
@@ -123,14 +116,13 @@ def depends_on_itself(context: Context) -> Iterator[Finding]:
 @rule("PGV068", needs=["files"])
 def dependency_unresolved(context: Context) -> Iterator[Finding]:
     """Report a dependency of a graph for which no version satisfies every range on it."""
-    reported: set[tuple[str, str]] = set()
+    reported: set[tuple[str, str, tuple[str, ...]]] = set()
     for top in sorted(context.resolver.tops):
         graph = context.resolver.graphs[top]
-        holders = sorted(graph.selected.values(), key=lambda package: package.root)
         for name, ranges in graph.unresolved.items():
-            for package in holders:
+            for package in graph.selected.values():
                 descriptor = package.descriptor
-                at = (package.root, name)
+                at = (package.root, name, ranges)
                 if descriptor is None or at in reported or name not in dict(package.dependencies):
                     continue
                 reported.add(at)
