@@ -2,11 +2,12 @@
 
 Usage: ``coverage_gate.py COVERAGE.json`` with the report written by ``pytest --cov-report=json``.
 
-The report measures the core and the command line. The two figures are gated separately, never
-as coverage.py's combined score: fully covered branches must not make up for uncovered lines, nor
-the other way round. The minimums are ``coverage-min-lines`` and ``coverage-min-branches`` in
-``[tool.quality-gates]`` of ``pyproject.toml``, in percent. The check fails when the report
-measured no line at all.
+The report measures the core and the command line. Each is gated by itself, from the counts of its
+own files, so that one never makes up for the other; a measured file of neither fails the check.
+The two figures are gated separately, never as coverage.py's combined score: fully covered
+branches must not make up for uncovered lines, nor the other way round. The minimums are
+``coverage-min-lines`` and ``coverage-min-branches`` in ``[tool.quality-gates]`` of
+``pyproject.toml``, in percent. The check fails when the report measured no line of one of the two.
 """
 
 import json
@@ -16,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYS = ("num_statements", "covered_lines", "num_branches", "covered_branches")
+PARTS = {"core": "src/processgrid/core/", "command line": "src/processgrid/cli/"}
+"""The parts of the package that are gated, and the directory of each."""
 
 
 def minimums(root: Path = ROOT) -> tuple[float, float]:
@@ -30,12 +33,20 @@ def percent(covered: int, total: int) -> float:
     return 100.0 * covered / total if total else 100.0
 
 
-def gate(totals: dict[str, int], min_lines: float, min_branches: float) -> tuple[bool, str]:
-    """Apply both minimums to the ``totals`` of a coverage report; return the verdict line."""
+def totals_of(files: dict[str, dict[str, dict[str, int]]], directory: str) -> dict[str, int]:
+    """Return the sums of the counts of the ``files`` of a report that lie in ``directory``."""
+    summaries = [file["summary"] for name, file in files.items() if name.startswith(directory)]
+    return {key: sum(int(summary[key]) for summary in summaries) for key in KEYS}
+
+
+def gate(
+    part: str, totals: dict[str, int], min_lines: float, min_branches: float
+) -> tuple[bool, str]:
+    """Apply both minimums to the ``totals`` of ``part``; return the verdict line."""
     lines, covered_lines = totals["num_statements"], totals["covered_lines"]
     branches, covered_branches = totals["num_branches"], totals["covered_branches"]
     if lines == 0:
-        return False, "coverage: FAIL: no line of the core was measured"
+        return False, f"coverage: FAIL: no line of the {part} was measured"
     line_score = percent(covered_lines, lines)
     branch_score = percent(covered_branches, branches)
     summary = (
@@ -53,22 +64,28 @@ def gate(totals: dict[str, int], min_lines: float, min_branches: float) -> tuple
     ]
     if short:
         return False, (
-            f"coverage: FAIL: Required test coverage of the core not reached: {', '.join(short)}"
+            f"coverage: FAIL: Required test coverage of the {part} not reached: {', '.join(short)}"
             f" ({summary})"
         )
-    return True, f"coverage: PASS: {summary}"
+    return True, f"coverage: PASS: {part}: {summary}"
 
 
 def main(argv: list[str]) -> int:
-    """Read the report, apply the minimums and print the verdict."""
+    """Read the report, apply the minimums to each part and print the verdicts."""
     if len(argv) != 1:
         print(__doc__)
         return 2
     report = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
-    totals = {key: int(report["totals"][key]) for key in KEYS}
-    passed, line = gate(totals, *minimums())
-    print(line)
-    return 0 if passed else 1
+    files = {name.replace("\\", "/"): file for name, file in report["files"].items()}
+    verdicts = [
+        gate(part, totals_of(files, directory), *minimums()) for part, directory in PARTS.items()
+    ]
+    strays = sorted(name for name in files if not name.startswith(tuple(PARTS.values())))
+    if strays:
+        verdicts.append((False, f"coverage: FAIL: measured but not gated: {', '.join(strays)}"))
+    for _, line in verdicts:
+        print(line)
+    return 0 if all(passed for passed, _ in verdicts) else 1
 
 
 if __name__ == "__main__":
