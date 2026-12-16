@@ -23,9 +23,10 @@ and a range, and where a package is found is not the specification's to say, so 
 for beyond the paths named. The files of the packages are the whole of **P** when a package is
 named; with manifest files alone, **P** is not given.
 
-A path that does not exist, a directory without a descriptor that can be read, an entry that
-cannot be read and a file named twice are failures of the command, not diagnostics of a manifest:
-``PathError``.
+A path that does not exist, a directory whose descriptor cannot be read or is a manifest of another
+kind, an entry that cannot be read and a file named twice are failures of the command, not
+diagnostics of a manifest: ``PathError``. Files are told apart by their real absolute paths, so a
+file is named twice by a relative and an absolute path, or by a symbolic link and its target.
 """
 
 import os
@@ -86,20 +87,30 @@ def read_file(path: Path) -> bytes:
         raise PathError(f"cannot read the file {path}: {error.strerror}") from error
 
 
-def _check_unique(names: Iterable[str]) -> None:
-    seen: set[str] = set()
-    for name in names:
-        if name in seen:
-            raise PathError(f"the file {name} is named twice; name each package and file once")
-        seen.add(name)
+class _Once:
+    """The files read so far, each by its real absolute path, to refuse one named twice."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, str] = {}
+
+    def add(self, name: str, *identities: str) -> None:
+        """Hold the file shown as ``name`` by its ``identities``; refuse it when one is known."""
+        for identity in identities:
+            first = self._seen.get(identity)
+            if first is not None:
+                also = "" if first == name else f", also as {first}"
+                raise PathError(
+                    f"the file {name} is named twice{also}; name each package and file once"
+                )
+        self._seen.update(dict.fromkeys(identities, name))
 
 
 def read_world(paths: Iterable[str]) -> World:
     """Return the world of the package directories and manifest files at ``paths``."""
     packages: dict[str, Mapping[str, File]] = {}
     documents: list[Document] = []
-    names: list[str] = []
     directories: dict[str, frozenset[str]] = {}
+    once = _Once()
     for text in paths:
         path = Path(text)
         name = name_of(text)
@@ -107,20 +118,24 @@ def read_world(paths: Iterable[str]) -> World:
             contents, below = read_directory(path)
             if DESCRIPTOR not in contents:
                 raise PathError(f"the directory {text} is not a package: it has no {DESCRIPTOR}")
-            # A package named twice names its descriptor twice, which _check_unique refuses.
+            real = os.path.realpath(path)
+            # A package named twice names its files twice. A link of it is a file of its own.
+            for relative in contents:
+                shown = f"{name}/{relative}" if name else relative
+                once.add(shown, f"{real}/{relative}")
             packages[name] = contents
-            names += [f"{name}/{relative}" if name else relative for relative in contents]
             directories[name] = below
         elif path.is_file():
             documents.append(Document(name, read_file(path)))
-            names.append(name)
+            # A link is both the entry named, which a package may hold, and the file it leads to.
+            entry = f"{os.path.realpath(path.parent)}/{path.name}"
+            once.add(name, entry, os.path.realpath(path))
         elif path.exists():
             raise PathError(f"{text} is neither a directory nor a regular file")
         else:
             raise PathError(f"{text} does not exist")
-    _check_unique(names)
     if not packages:
-        return World(tuple(documents), outside=frozenset(names))
+        return World(tuple(documents), outside=frozenset(document.name for document in documents))
     try:
         return World.from_packages(packages, outside=documents, directories=directories)
     except ValueError as error:
