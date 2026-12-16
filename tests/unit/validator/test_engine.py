@@ -169,7 +169,7 @@ def test_the_context_resolves_and_caches() -> None:
     assert context.resolve_file(target, "p.md") == Found("skills/p.md", b"x")
     (path,) = context.file_references(by_source["skills/b.yaml"])
     assert (path.pointer, path.path) == ("/spec/implementation/template/file", "p.md")
-    assert (context.environment, context.registry, context.now) == (None, None, None)
+    assert (context.environment, context.registry, context.checked_at) == (None, None, None)
     assert context.files == {"skills/p.md": b"x"}
 
 

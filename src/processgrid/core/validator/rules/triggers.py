@@ -171,7 +171,7 @@ def cron_field_out_of_range(context: Context) -> Iterator[Finding]:
 @rule("PGV099", needs=["now"], severity="warning")
 def once_in_the_past(context: Context) -> Iterator[Finding]:
     """Report a ``once`` schedule whose ``at`` does not lie after the time of the check."""
-    current = context.world.checked_at
+    current = context.checked_at
     if current is None:
         return
     for manifest, spec in _triggers(context, "schedule"):

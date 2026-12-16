@@ -27,7 +27,7 @@ applied"). The context offers exactly that, so that no rule checks a preconditio
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, field
-from datetime import datetime
+from fractions import Fraction
 from typing import cast
 
 from processgrid.core.diagnostics import Diagnostic
@@ -133,9 +133,9 @@ class Context:
         return self.world.registry
 
     @property
-    def now(self) -> datetime | None:
-        """The time of the check; ``None`` when it is not given."""
-        return self.world.now
+    def checked_at(self) -> Fraction | None:
+        """The time of the check, in seconds (``instants``); ``None`` when it is not given."""
+        return self.world.checked_at
 
     @property
     def engine(self) -> Engine | None:
