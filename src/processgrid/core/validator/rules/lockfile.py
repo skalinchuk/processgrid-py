@@ -3,10 +3,13 @@
 The lockfile ``processgrid.lock`` lies at the root of a package, beside its descriptor, among the
 files of the packages, **P**. It is read by the same rules as a manifest, and must be valid under
 its schema: what reading finds is reported with the codes of reading (``PGV001`` to ``PGV003``), and
-what the schema finds with its ``PGS`` codes, reduced as for a manifest, both at the lockfile. One
-that cannot be read or that its schema rejects is checked by none of the rules ``PGV073`` to
-``PGV075``. The ``PGS`` diagnostics are passed on by a function of ``PGV073``, the rule of a
-lockfile that does not record its package, as a rule passes on a code of another area.
+what the schema finds with its ``PGS`` codes, reduced as for a manifest, both at the lockfile. The
+``PGS`` diagnostics are passed on by a function of ``PGV073``, the rule of a lockfile that does not
+record its package, as a rule passes on a code of another area.
+
+A lockfile that cannot be read is checked by none of the rules ``PGV073`` to ``PGV075``, and one
+that its schema rejects only by ``PGV074``: an entry recorded twice is reported by that rule alone,
+beside what the schema finds in the entries and never as their not being unique.
 
 The dependency graph of a package is the package and the packages selected for its dependencies,
 and theirs, as the resolver selects one version of each for the graph. When a dependency of the
@@ -60,44 +63,37 @@ def _list(value: JsonValue) -> list[JsonValue]:
     return value if isinstance(value, list) else []  # pragma: no mutate - see above
 
 
-def _once(data: JsonValue) -> JsonValue:
-    """Return ``data`` with each entry of its ``references`` once.
-
-    The schema rejects two equal entries (``uniqueItems``); an entry recorded twice is the subject
-    of ``PGV074``, which reports it at the second, so the schema is checked without the repeats.
-    """
-    if not isinstance(data, dict):
-        return data
-    references = data.get("references")
-    if not isinstance(references, list):
-        return data
-    entries: list[JsonValue] = []
-    for entry in references:
-        if entry not in entries:
-            entries.append(entry)
-    return {**data, "references": entries}
-
-
 @dataclass(frozen=True, slots=True)
 class _Read:
     """A lockfile as reading and its schema leave it.
 
-    ``reading`` holds the diagnostics of reading, ``schema`` those of the schema, and ``value`` the
-    data when there are none of either.
+    ``reading`` holds the diagnostics of reading and ``schema`` those of the schema; ``value`` is
+    the data when there are none of either, and ``references`` the entries of ``references`` as
+    they are written, also when the schema rejects one.
     """
 
     reading: tuple[Diagnostic, ...]
-    schema: tuple[Diagnostic, ...]
-    value: JsonObject | None
+    schema: tuple[Diagnostic, ...] = ()
+    value: JsonObject | None = None
+    references: tuple[JsonValue, ...] = ()
 
 
 def _read(context: Context, content: bytes) -> _Read:
     # The findings name the lockfile; the diagnostics are read without a source of their own.
     reading = read_yaml(content)
     if not isinstance(reading, Parsed):
-        return _Read(reading.diagnostics, (), None)
-    problems = context.schemas.validate(_once(reading.value), SCHEMA)
-    return _Read((), problems, None if problems else _object(reading.value))
+        return _Read(reading.diagnostics)
+    # An entry recorded twice is the subject of PGV074, which reports it at the second: that the
+    # entries are not unique, which the schema finds too, is not said again.
+    unique = context.schemas.table.code_for("uniqueItems")
+    problems = tuple(d for d in context.schemas.validate(reading.value, SCHEMA) if d.code != unique)
+    references = reading.value.get("references") if isinstance(reading.value, dict) else None
+    return _Read(
+        (),
+        problems,
+        None if problems else _object(reading.value),
+        tuple(references) if isinstance(references, list) else (),
+    )
 
 
 def _present(context: Context) -> Iterator[tuple[str, Package, Manifest, _Read]]:
@@ -208,9 +204,16 @@ def expected(context: Context, packages: list[Package]) -> dict[tuple[str, str, 
     return found
 
 
-def _identity(entry: JsonValue) -> tuple[str, str, str]:
-    data = _object(entry)
-    return (str(data.get("from")), str(data.get("kind")), str(data.get("reference")))
+def _identity(entry: JsonValue) -> tuple[str, str, str] | None:
+    """Return what identifies an entry of ``references``; ``None`` when it does not write it."""
+    if not isinstance(entry, dict):
+        return None
+    written = (entry.get("from"), entry.get("kind"), entry.get("reference"))
+    match written:
+        case (str(package), str(kind), str(reference)):
+            return (package, kind, reference)
+        case _:
+            return None
 
 
 def _same(text: JsonValue, version: Version | None) -> bool:
@@ -265,9 +268,9 @@ def _references(context: Context, lockfile: Lockfile, packages: list[Package]) -
         )
     for index, entry in enumerate(entries):
         at = child("/references", index)
-        found = wanted.get(_identity(entry))
+        identity = _identity(entry)
         data = _object(entry)
-        if found is None:
+        if identity is None or (found := wanted.get(identity)) is None:
             yield _finding(lockfile, at, "no manifest of the graph makes this reference")
         elif data.get("package") != found.package:
             yield _finding(
@@ -296,14 +299,20 @@ def lockfile_mismatch(context: Context) -> Iterator[Finding]:
 
 @rule("PGV074", needs=["files"])
 def reference_recorded_twice(context: Context) -> Iterator[Finding]:
-    """Report an entry of ``references`` whose ``from``, ``kind`` and ``reference`` came before."""
-    for lockfile in lockfiles(context):
+    """Report an entry of ``references`` whose ``from``, ``kind`` and ``reference`` came before.
+
+    An entry is compared by these three alone, so also in a lockfile that its schema rejects; one
+    that does not write them has nothing to repeat.
+    """
+    for source, _, _, read in _present(context):
         seen: set[tuple[str, str, str]] = set()
-        for index, entry in enumerate(_list(lockfile.data["references"])):
+        for index, entry in enumerate(read.references):
             identity = _identity(entry)
+            if identity is None:
+                continue
             if identity in seen:
                 yield Finding(
-                    source=lockfile.source,
+                    source=source,
                     pointer=child("/references", index),
                     message=f"The reference '{identity[2]}' of '{identity[0]}' is recorded twice.",
                     fix="Remove one of the entries.",

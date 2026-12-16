@@ -378,3 +378,31 @@ def test_every_package_listed_is_looked_at() -> None:
         "/packages/tools",
         "/packages/units/version",
     ]
+
+
+def test_the_schema_diagnostics_of_a_lockfile_point_into_it_as_written() -> None:
+    malformed: JsonObject = {**REFERENCE, "reference": "weigh@^1.0", "digest": "x"}
+    # The repetition before it does not move the entry, and is not lost.
+    manifests, files = lab(lockfile(references=[REFERENCE, REFERENCE, malformed]))
+    found = check([*READING, *LOCKFILE], manifests, files=files)
+    assert [(d.code, d.pointer) for d in found] == [
+        ("PGV074", "/references/1"),
+        ("PGS014", "/references/2/digest"),
+    ]
+    # Two equal entries that are malformed are each reported, and the repetition once.
+    manifests, files = lab(lockfile(references=[malformed, REFERENCE, malformed]))
+    found = check([*READING, *LOCKFILE], manifests, files=files)
+    assert [(d.code, d.pointer) for d in found] == [
+        ("PGS014", "/references/0/digest"),
+        ("PGV074", "/references/2"),
+        ("PGS014", "/references/2/digest"),
+    ]
+
+
+def test_an_entry_without_an_identity_repeats_none() -> None:
+    nameless: JsonObject = {k: v for k, v in REFERENCE.items() if k != "from"}
+    for entry in (nameless, "scale@^1.0", {**REFERENCE, "kind": 1}, {**REFERENCE, "reference": 1}):
+        manifests, files = lab(lockfile(references=[entry, entry]))
+        found = check([*READING, *LOCKFILE], manifests, files=files)
+        assert {d.pointer.split("/")[2] for d in found} == {"0", "1"}
+        assert {d.code for d in found} & {"PGV074", "PGS011"} == set()
