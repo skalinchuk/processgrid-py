@@ -9,6 +9,8 @@ _DATE_TIME = re.compile(
 )
 _CYCLE = 400
 """The years after which the days of the Gregorian calendar repeat."""
+LEAP_AFTER_RANGE = (9999, 12, 31, "60")
+"""The leap second that would follow the last second of the range."""
 _DIGITS = 9
 """The digits of a fraction that are kept: the precision is a nanosecond."""
 
@@ -18,8 +20,8 @@ def in_utc(written: str) -> str | None:
 
     The digits of the fraction after the ninth are dropped, and so are the zeros that then end it.
     A leap second stays the second 60 where it can be one, at 23:59 UTC; anywhere else it is the
-    second after 59. ``None`` for an instant outside the years 0000 to 9999 in UTC, which no
-    date-time denotes.
+    second after 59. ``None`` for an instant outside the range of a timestamp of the expression
+    profile: the years 0001 to 9999 in UTC, whose last second is 9999-12-31T23:59:59.
     """
     found = _DATE_TIME.fullmatch(written)
     # The schema of the step, or static validation of the expression, admits nothing else.
@@ -35,7 +37,7 @@ def in_utc(written: str) -> str | None:
         at += timedelta(minutes=1)
         second = "00"
     year = at.year - moved
-    if year not in range(10_000):
+    if year not in range(1, 10_000) or (year, at.month, at.day, second) == LEAP_AFTER_RANGE:
         return None
     kept = (found[7] or "")[:_DIGITS]
     # Stripping letters beside the zeros would strip nothing more, as there are digits alone.

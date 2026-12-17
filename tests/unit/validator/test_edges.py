@@ -535,6 +535,81 @@ def test_an_assignee_written_as_an_expression_is_a_string() -> None:
     assert (found[0].span.start, found[0].span.end) == (3, 4)
 
 
+def test_a_text_has_a_type_that_a_template_can_embed() -> None:
+    nullable: JsonObject = {"type": ["string", "null"]}
+    given = record(
+        {
+            "name": TEXT,
+            "level": {"type": "string", "enum": ["low", "high"]},
+            "count": {"type": "integer"},
+            "grams": NUMBER,
+            "urgent": {"type": "boolean"},
+            "tags": {"type": "array", "items": TEXT},
+            "place": record({"shelf": TEXT}),
+            "note": nullable,
+            "at": {"type": "string", "format": "date-time"},
+        }
+    )
+
+    def texts(text: str) -> list[tuple[str, str]]:
+        """Return what is reported with ``text`` at every place of a text."""
+        failure: JsonObject = {"error": "lost", "message": text}
+        task: JsonObject = {
+            "kind": "human",
+            "title": text,
+            "instructions": text,
+            "form": record({}),
+            "assignees": ["group:lab"],
+            "onError": failure,
+            "next": "done",
+        }
+        steps: JsonObject = {
+            "first": {
+                "kind": "branch",
+                "cases": [{"when": "${ input.urgent }", "next": "ask"}],
+                "default": "stop",
+            },
+            "ask": task,
+            "stop": {"kind": "end", "fail": failure},
+            "done": DONE,
+        }
+        found = run(steps, input=given, errors={"lost": {"description": "Lost."}})
+        return [(code, pointer.removeprefix("/spec/steps/")) for code, pointer, _ in found]
+
+    for name in ("name", "level", "count", "grams", "urgent"):
+        assert texts(f"${{ input.{name} }}") == []
+    everywhere = {"ask/title", "ask/instructions", "ask/onError/message", "stop/fail/message"}
+    for wrong in (
+        "input.tags",
+        "input.place",
+        "input.note",
+        "null",
+        "timestamp(input.at)",
+        "duration('1s')",
+    ):
+        found = texts(f"${{ {wrong} }}")
+        assert sorted(found) == sorted(("PGV023", at) for at in everywhere), wrong
+
+
+def test_the_message_of_a_text_of_another_type_names_those_it_may_have() -> None:
+    failure: JsonObject = {"error": "lost", "message": "${ [input.vialId] }"}
+    body: JsonObject = {
+        "input": record({"vialId": TEXT}),
+        "output": REG,
+        "errors": {"lost": {"description": "Lost."}},
+        "start": "first",
+        "steps": {"first": {"kind": "end", "fail": failure}},
+    }
+    found = [d for d in check({"p.yaml": process(body)}) if d.code == "PGV023"]
+    assert [(d.message, d.fix.description if d.fix else None) for d in found] == [
+        (
+            "The expression has the type list(string), but string, int, double or bool is required"
+            " here.",
+            "Write an expression of type string, int, double or bool.",
+        )
+    ]
+
+
 # --- PGV024 ----------------------------------------------------------------------------------
 
 

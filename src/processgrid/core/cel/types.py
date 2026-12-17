@@ -151,6 +151,11 @@ def is_string(found: PType) -> bool:
     return found == STRING or isinstance(found, Enum)
 
 
+def is_embeddable(found: PType) -> bool:
+    """Whether a template can embed a value of ``found``."""
+    return is_string(found) or found in {INT, DOUBLE, BOOL}
+
+
 def is_list(found: PType) -> bool:
     """Whether ``found`` is a list type, the empty list included."""
     return isinstance(found, ListOf | EmptyList)

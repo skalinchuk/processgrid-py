@@ -55,6 +55,7 @@ from processgrid.core.cel.types import (
     describe,
     export,
     from_schema,
+    is_embeddable,
     is_list,
     is_string,
     refers,
@@ -79,7 +80,6 @@ COUNT = Type({"type": "integer", "minimum": 0})
 _MATH = "math"
 _UNDEFINED_FIX = "Test presence with has(), as has(input.field)."
 _NUMBERS = frozenset({INT, DOUBLE})
-_INTERPOLATED = frozenset({STRING, INT, DOUBLE, BOOL})
 _STRINGABLE = frozenset({INT, DOUBLE, BOOL, TIMESTAMP, DURATION})
 
 _FOREIGN_FUNCTIONS: dict[str, tuple[str, str, str]] = {
@@ -1593,7 +1593,7 @@ class _Checker:
         """Check an expression embedded in a template: its type must convert to a string."""
         result = self.check(expr, Scope())
         found = result.type
-        if isinstance(found, Error) or found in _INTERPOLATED or isinstance(found, Enum):
+        if isinstance(found, Error) or is_embeddable(found):
             return result
         return self.report(
             "PGX216",

@@ -520,8 +520,9 @@ class Place:
     """A place that holds expressions: its pointer, its value and its variables.
 
     ``requires`` is the type that the place, one string, must have (``PGV023``): ``bool``,
-    ``list``, ``timestamp`` or ``string``; ``None`` for a place of any value. ``form`` is the form
-    of the value when it is a string: ``member`` where it may be absent.
+    ``list``, ``timestamp``, ``string`` or ``text``, a type that a template can embed; ``None`` for
+    a place of any value. ``form`` is the form of the value when it is a string: ``member`` where it
+    may be absent.
     """
 
     pointer: str
@@ -542,7 +543,7 @@ def _members(
 
 
 def _failure(at: str, failure: JsonObject, variables: Variables) -> Iterator[Place]:
-    yield from _members(at, failure, variables, message=None, payload=None)
+    yield from _members(at, failure, variables, message="text", payload=None)
 
 
 def _step_places(step: Step, variables: Variables, failed: Variables | None) -> Iterator[Place]:
@@ -563,7 +564,7 @@ def _step_places(step: Step, variables: Variables, failed: Variables | None) -> 
             child(at, "until"), until, variables, timestamp="timestamp", condition="bool"
         )
     elif kind == "human":
-        yield from _members(at, value, variables, title=None, instructions=None)
+        yield from _members(at, value, variables, title="text", instructions="text")
         yield from _assignees(at, value, variables)
         timeout = as_object(value.get("onTimeout"))
         yield from _assignees(child(at, "onTimeout"), timeout, variables)

@@ -13,7 +13,14 @@ from dataclasses import dataclass
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel import Checked
 from processgrid.core.cel.templates import Whole
-from processgrid.core.cel.types import BOOL, TIMESTAMP, describe, is_list, is_string
+from processgrid.core.cel.types import (
+    BOOL,
+    TIMESTAMP,
+    describe,
+    is_embeddable,
+    is_list,
+    is_string,
+)
 from processgrid.core.diagnostics import child
 from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.types import Type
@@ -324,6 +331,8 @@ def _required(requires: str, checked: Checked) -> bool:
         return found == BOOL
     if requires == "list":
         return is_list(found)
+    if requires == "text":
+        return is_embeddable(found)
     if requires == "timestamp":
         schema = checked.schema()
         dated = isinstance(schema, dict) and schema.get("format") == "date-time"
@@ -336,6 +345,7 @@ _EXPECTED = {
     "list": "a list",
     "timestamp": "timestamp, or a string of the format date-time",
     "string": "string",
+    "text": "string, int, double or bool",
 }
 
 

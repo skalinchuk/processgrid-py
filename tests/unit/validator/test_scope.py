@@ -736,10 +736,10 @@ def test_every_place_of_a_manifest_that_holds_expressions_is_listed() -> None:
         ("/spec/steps/weighAll/body/steps/weigh/with", None),
         ("/spec/steps/weighAll/body/steps/weighed/output", None),
         ("/spec/steps/review/cases/0/when", "bool"),
-        ("/spec/steps/recheck/title", None),
+        ("/spec/steps/recheck/title", "text"),
         ("/spec/steps/recheck/assignees/0", "string"),
         ("/spec/steps/accept/output", None),
-        ("/spec/steps/reportFault/fail/message", None),
+        ("/spec/steps/reportFault/fail/message", "text"),
     ]
     agent: JsonObject = {
         "apiVersion": API,
