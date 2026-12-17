@@ -3,12 +3,13 @@
 import importlib
 import sys
 import textwrap
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
 from tests.unit.interpreter.runs import TIME, Run, process, reaction, scripted
 
+from processgrid import _spec
 from processgrid.core.interpreter import Kinds, Unbuilt, discover, registry
 from processgrid.core.interpreter.commands import schedule_step, start_timer
 from processgrid.core.interpreter.events import RunError, read_event
@@ -97,6 +98,13 @@ def test_the_kinds_of_the_engine_are_in_its_package() -> None:
     found = discover()
     for name in found.names:
         assert type(found.of(name)).__module__.startswith("processgrid.core.interpreter.steps.")
+
+
+def test_every_kind_of_step_of_the_specification_has_a_module() -> None:
+    schemas = (PurePosixPath(path) for path in _spec.files())
+    steps = sorted(path.name.split(".")[0] for path in schemas if path.parent.name == "steps")
+    assert len(steps) == 10
+    assert discover().names == tuple(steps)
 
 
 def test_a_kind_without_a_module_is_named() -> None:
