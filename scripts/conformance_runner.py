@@ -32,7 +32,12 @@ A validation case is run through the engine's static validator
 (``processgrid.core.validator.validate``) with every context it gives, and its verdict is what the
 validator reports; a rule the validator does not implement yet reports nothing, so a case passes or
 fails on its merits. The count of the codes of static validation that are implemented and pending
-is printed before the suite. Decide cases are skipped.
+is printed before the suite.
+
+A decide case is run through the interpreter (``processgrid.core.interpreter.decide``), which is
+given the manifests with the packages the case says hold them. A case that needs a step kind the
+interpreter does not have yet is skipped, and the reason names the kind; every other case passes or
+fails on its merits.
 """
 
 import argparse
@@ -66,6 +71,14 @@ from processgrid import _spec
 from processgrid.core.cel import Checked, Failed, Form, check, evaluate
 from processgrid.core.diagnostics import ABSENT, Diagnostic
 from processgrid.core.documents import JsonObject, JsonValue, Parsed, Syntax, read_document
+from processgrid.core.interpreter import (
+    Manifests,
+    PinnedManifest,
+    Unbuilt,
+    command_json,
+    decide,
+    read_history,
+)
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import SchemaSet
 from processgrid.core.validator import Catalogue, World, discover, validate
@@ -208,16 +221,6 @@ def _list(value: JsonValue) -> list[JsonValue]:
 # --- handlers --------------------------------------------------------------------------------
 
 
-def not_implemented(what: str) -> Handler:
-    """Return a handler that skips every case because the engine lacks ``what``."""
-
-    def handler(case: Case) -> Handled:
-        del case  # every case is skipped alike
-        return Skip(f"{what} is not implemented yet")
-
-    return handler
-
-
 def _diagnostics(found: Sequence[Diagnostic]) -> list[JsonValue]:
     return [diagnostic.to_json() for diagnostic in found]
 
@@ -273,12 +276,42 @@ def validation_handler(schemas: SchemaSet) -> Handler:
     return validation
 
 
+def _pinned(given: JsonObject, history: Sequence[JsonObject]) -> list[PinnedManifest]:
+    """Return the manifests of a decide case, each with the package that holds it.
+
+    Without ``packages``, one package holds them all: that of the process of ``run.started``.
+    """
+    manifests = as_object(given["manifests"], "given.manifests")
+    started = as_object(history[0].get("process"), "the process of run.started")
+    alone: JsonObject = {str(started.get("package")): list[JsonValue](manifests)}
+    return [
+        PinnedManifest(package, as_object(manifests[str(name)], f"the manifest {name}"))
+        for package, names in as_object(given.get("packages", alone), "given.packages").items()
+        for name in _list(names)
+    ]
+
+
+def decision_handler(schemas: SchemaSet) -> Handler:
+    """Return the handler of decide cases: the interpreter decides on the case's history."""
+
+    def decision(case: Case) -> Handled:
+        history = [as_object(event, "an event") for event in _list(case.given["history"])]
+        # Without a run there is nothing that a manifest could be pinned for.
+        pinned = _pinned(case.given, history) if history else []
+        found = decide(Manifests(pinned, schemas), read_history(history))
+        if isinstance(found, Unbuilt):
+            return Skip(found.describe())
+        return Output({"commands": [command_json(command) for command in found]})
+
+    return decision
+
+
 def engine_handlers(schemas: SchemaSet) -> dict[str, Handler]:
-    """Return the engine's handler of every case type; as for ``validation_handler``."""
+    """Return the engine's handler of every case type; ``schemas`` as for ``validation_handler``."""
     return {
         "validation": validation_handler(schemas),
         "expression": expression,
-        "decide": not_implemented("the interpreter"),
+        "decide": decision_handler(schemas),
     }
 
 

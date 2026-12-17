@@ -245,7 +245,49 @@ def outcomes(entries: list[runner.Entry]) -> dict[str, str]:
 # --- the runner ------------------------------------------------------------------------------
 
 
-def test_validation_and_expression_cases_run_and_decide_cases_are_skipped(
+def decide_case(case_id: str, kind: str, initial: JsonValue, **given: JsonValue) -> JsonObject:
+    """Return a decide case of a run that begins with a step of ``kind``, or fails at once.
+
+    The run fails with ``state-invalid`` when the state ``initial`` is not an integer.
+    """
+    process: JsonObject = {
+        "apiVersion": "processgrid/v1alpha1",
+        "kind": "Process",
+        "metadata": {"name": "read-label", "version": "1.0.0"},
+        "spec": {
+            "input": {},
+            "output": {},
+            "state": {"type": "integer"},
+            "initialState": initial,
+            "start": "only",
+            "steps": {"only": {"kind": kind}},
+        },
+    }
+    started: JsonObject = {
+        "type": "run.started",
+        "sequence": 1,
+        "time": "2026-03-02T09:15:00Z",
+        "runId": "run-1",
+        "process": {
+            "package": "labels",
+            "name": "read-label",
+            "version": "1.0.0",
+            "digest": "sha256:" + "0" * 64,
+        },
+        "input": None,
+        "pins": [],
+        "environment": "bench",
+        "trigger": {"name": "by-hand", "type": "manual", "context": {}},
+    }
+    failed: JsonObject = {"type": "fail-run", "cause": 1, "error": {"type": "state-invalid"}}
+    return case(
+        case_id,
+        {"manifests": {"a.yaml": process}, "history": [started], **given},
+        {"commands": [failed], "order": "ordered"},
+    )
+
+
+def test_every_case_runs_but_those_that_need_a_missing_step_kind(
     spec: Path, tmp_path: Path
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
@@ -265,25 +307,36 @@ def test_validation_and_expression_cases_run_and_decide_cases_are_skipped(
     write_case(
         spec,
         case(
-            "decide-one",
+            "decide-empty",
             {"manifests": {"a.yaml": {}}, "history": []},
             {"commands": [], "order": "ordered"},
         ),
     )
+    write_case(spec, decide_case("decide-kind", "nothing", 1))
+    write_case(spec, decide_case("decide-one-package", "nothing", "x"))
+    packages: JsonObject = {"other": ["a.yaml"], "labels": ["a.yaml"]}
+    write_case(spec, decide_case("decide-packages", "nothing", "x", packages=packages))
+    wrong = decide_case("decide-wrong", "nothing", "x")
+    wrong["expect"] = {"commands": [], "order": "ordered"}
+    write_case(spec, wrong)
     entries, data = run(spec, tmp_path)
     assert outcomes(entries) == {
-        "decide-one": "skip",
+        "decide-empty": "pass",
+        "decide-kind": "skip",
+        "decide-one-package": "pass",
+        "decide-packages": "pass",
+        "decide-wrong": "fail",
         "expression-one": "pass",
         "validation-other": "pass",
         "validation-reading-two": "pass",
         VALID_ALONE: "pass",
     }
-    assert data["totals"] == {"cases": 5, "pass": 4, "fail": 0, "skip": 1, "error": 0}
+    assert data["totals"] == {"cases": 9, "pass": 7, "fail": 1, "skip": 1, "error": 0}
     assert data["specVersion"] == "0.2.0"
     cases = data["cases"]
     assert isinstance(cases, list)
     reasons = [at(c, "reason") for c in cases if at(c, "outcome") == "skip"]
-    assert all("not implemented yet" in str(r) for r in reasons)
+    assert reasons == ["the step kind 'nothing' is not implemented yet"]
 
 
 def test_reading_that_gives_another_diagnostic_fails_with_its_output(

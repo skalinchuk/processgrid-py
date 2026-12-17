@@ -1,0 +1,151 @@
+"""The evaluation of what a step writes, with the values of the scopes (``I-STATE-8``).
+
+A value of a manifest is JSON data in which strings may be expressions or templates. ``evaluate``
+gives the value of one, written at a path of a step, as an expression of that step reads the run
+in a scope instance: ``input``, ``state``, ``steps`` and the items of the enclosing map steps.
+
+The members of an object are evaluated in ascending order of the code points of their names
+(``I-DECIDE-4``) and the items of an array in their order; the first evaluation that fails gives the
+error. A member whose value is a plain path to an absent field is left out.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from processgrid.core._json import JsonValue
+from processgrid.core.cel import Checked, Failed
+from processgrid.core.cel import evaluate as evaluate_expression
+from processgrid.core.cel.templates import Form
+from processgrid.core.diagnostics import ABSENT, Absent, child
+from processgrid.core.interpreter.events import EventRunStarted
+from processgrid.core.interpreter.manifests import Program
+from processgrid.core.interpreter.state import Scope, State
+from processgrid.core.validator.checked import PLAIN, STEPS, Variables, check_string
+from processgrid.core.validator.graphs import Step
+from processgrid.core.validator.scope import ITEM
+from processgrid.core.validator.values import member
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationError:
+    """An evaluation that failed, with the ``code`` of its error."""
+
+    code: str
+
+
+type Evaluated = JsonValue | Absent | EvaluationError
+"""What an evaluation gives: a value, nothing, or an error."""
+
+
+class _Failure(Exception):  # noqa: N818 - a signal inside this module, not an error
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class _Place:
+    """A value of the process to evaluate: the program, the types and the values it reads."""
+
+    program: Program
+    variables: Variables
+    values: Mapping[str, JsonValue]
+
+    def evaluate(self, value: JsonValue, pointer: str) -> Evaluated:
+        try:
+            return self._value(value, pointer, PLAIN)
+        except _Failure as failure:
+            return EvaluationError(failure.code)
+
+    def _value(self, value: JsonValue, at: str, form: Form) -> JsonValue | Absent:
+        match value:
+            case str():
+                return self._string(value, at, form)
+            case dict():
+                found = {
+                    name: self._value(value[name], child(at, name), "member")
+                    for name in sorted(value)
+                }
+                return {name: item for name, item in found.items() if item is not ABSENT}
+            case list():
+                return [self._item(item, child(at, index)) for index, item in enumerate(value)]
+            case _:
+                return value
+
+    def _item(self, value: JsonValue, at: str) -> JsonValue:
+        found = self._value(value, at, PLAIN)
+        # Only the value of a member may be left out.
+        assert found is not ABSENT  # noqa: S101 - see above
+        return found
+
+    def _string(self, text: str, at: str, form: Form) -> JsonValue | Absent:
+        program = self.program
+        checked = check_string(program.context, program.process, at, text, form, self.variables)
+        if not isinstance(checked, Checked):
+            raise ValueError(f"the expression at {at} of {program.process.describe()} has no type")
+        found = evaluate_expression(checked, self.values)
+        if isinstance(found, Failed):
+            raise _Failure(found.diagnostics[0].code)
+        return found
+
+
+def _values(state: State, scope: Scope, variables: Variables) -> dict[str, JsonValue]:
+    """Return the values that an expression in ``scope`` reads, of the steps ``variables`` types."""
+    values: dict[str, JsonValue] = {"input": state.started.input}
+    if state.value is not ABSENT:
+        values["state"] = state.value
+    # Static validation lets an expression read only the steps that are certain to have ended.
+    names = member(variables.types[STEPS].schema, "properties")
+    values[STEPS] = {name: state.result(scope, name) for name in names}
+    while scope.holder is not None:
+        holder = scope.holder
+        if scope.index is not None:
+            name = str(holder.step.value.get("as", ITEM))
+            # The nearest item of a name is the one that is read.
+            values.setdefault(name, holder.items[scope.index])
+        scope = holder.scope
+    return values
+
+
+def evaluate(
+    program: Program,
+    state: State,
+    step: Step,
+    scope: Scope,
+    *path: str | int,
+    failed: bool = False,
+) -> Evaluated:
+    """Return the value that ``step`` writes at ``path``, evaluated in ``scope``.
+
+    ``path`` is the members and indexes that lead to the value, such as ``"with"`` or ``"cases", 0,
+    "when"``; ``ABSENT`` when the step writes nothing there. With ``failed``, the value is of the
+    typed failure of the step's ``onError``, which reads the error of the step itself.
+    """
+    value: JsonValue | Absent = step.value
+    pointer = step.pointer
+    for part in path:
+        pointer = child(pointer, part)
+        match value:
+            case dict():
+                value = value.get(str(part), ABSENT)
+            case list():
+                value = value[int(part)]
+            case _:
+                return ABSENT
+    if value is ABSENT:
+        return ABSENT
+    variables = program.variables(step, failed=failed)
+    return _Place(program, variables, _values(state, scope, variables)).evaluate(value, pointer)
+
+
+def evaluate_initial_state(program: Program, started: EventRunStarted) -> Evaluated:
+    """Return the ``initialState`` of the process, evaluated with ``input`` alone (``I-RUN-5``).
+
+    ``ABSENT`` for a process without a state type.
+    """
+    spec = member(program.process.value, "spec")
+    if "initialState" not in spec:
+        return ABSENT
+    values = {"input": started.input}
+    place = _Place(program, program.initial_variables(), values)
+    return place.evaluate(spec["initialState"], "/spec/initialState")

@@ -1,6 +1,12 @@
 # The conformance cases that pass, one id per line, sorted. scripts/verify.sh
 # conformance-progress fails when one of them does not pass; `--update` adds the cases that
 # newly pass and never removes one.
+decide-empty-history-emits-nothing
+decide-human-claim-and-delegation-emit-nothing
+decide-last-event-with-cause-emits-nothing
+decide-run-start-initial-state-expression-error
+decide-skill-started-emits-nothing
+decide-stale-result-after-timeout-emits-nothing
 expression-absent-last-field-of-a-present-object
 expression-absent-not-for-a-larger-expression
 expression-absent-not-in-a-template
