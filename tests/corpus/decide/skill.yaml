@@ -1,0 +1,688 @@
+# Runs and the commands that follow, for the step kind skill.
+entries:
+
+- id: decide-skill-entry-with-timeout
+  rules: [I-SKILL-1, I-ENTER-1, I-ENTER-2, I-ENTER-3, I-TIMEOUT-1, E-KEY-1]
+  reason: The invocation is scheduled with the key of the activation, and the timeout timer follows it with the sum of the components of the duration in milliseconds.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 1m30s500ms
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:b34c2b2ccf7d4234ea685c0dd47dbd4c5a187f3f5039c008c0eb760be6705a38'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - {type: start-timer, cause: 1, timer: weigh#1/timeout, duration: 90500}
+
+- id: decide-skill-started-decides-nothing
+  rules: [I-SKILL-2, I-STATE-4]
+  reason: That an executor began an attempt changes nothing a rule reads.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 1m30s500ms
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:b34c2b2ccf7d4234ea685c0dd47dbd4c5a187f3f5039c008c0eb760be6705a38'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 90500
+        fireAt: '2026-05-04T08:01:30.500Z'
+      - type: step.started
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+  expect: {commands: []}
+
+- id: decide-skill-started-again-decides-nothing
+  rules: [I-SKILL-2, E-HIST-7]
+  reason: A second delivery of the same attempt may be recorded as started again, and still decides nothing.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 1m30s500ms
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:b34c2b2ccf7d4234ea685c0dd47dbd4c5a187f3f5039c008c0eb760be6705a38'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 90500
+        fireAt: '2026-05-04T08:01:30.500Z'
+      - type: step.started
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+      - type: step.started
+        sequence: 5
+        time: '2026-05-04T08:00:02Z'
+        activation: weigh#1
+        attempt: 1
+  expect: {commands: []}
+
+- id: decide-skill-without-with
+  rules: [I-ENTER-2, I-SKILL-1]
+  reason: A step without an input mapping gives the empty object, which is recorded as the input and is not left out.
+  given:
+    manifests:
+      processes/taring.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: taring, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: tare
+          steps:
+            tare: {kind: skill, uses: tare@^1.0, next: done}
+            done: {kind: end, output: {ok: "${ steps.tare.output.ok }"}}
+      skills/tare.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: tare, version: 1.0.0}
+        spec:
+          description: The skill tare.
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: tare
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: taring, version: 1.0.0, digest: 'sha256:2e6a5ea3a92b9cc4ddabceceb1c8c1e6490d797f8897e25f59fd94bb077996eb'}
+        input: {}
+        pins:
+          - {from: lab, reference: tare@^1.0, kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: tare#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        input: {}
+        invocation: {idempotencyKey: run-7/tare#1}
+
+- id: decide-skill-absent-field-is-left-out
+  rules: [I-ENTER-2, I-STATE-8]
+  reason: The note is absent from the input of the run, so its member is left out of the input of the step, while the empty bench is a value and stays.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties:
+              id: {type: string}
+              note: {type: string}
+              bench: {type: string}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with:
+                id: "${ input.id }"
+                note: "${ input.note }"
+                bench: "${ input.bench }"
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties:
+              id: {type: string}
+              note: {type: string}
+              bench: {type: string}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:6852f3bbdcbaebc421a68b85b111cdb8b4c32ea0647b70a6446ae5f755211afc'}
+        input: {id: S-1, bench: ""}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:b963fe55884feff027db243cbb6a25c32bf6fd761df0a80b956371823b8672ae'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:b963fe55884feff027db243cbb6a25c32bf6fd761df0a80b956371823b8672ae'}
+        input: {id: S-1, bench: ""}
+        invocation: {idempotencyKey: run-7/weigh#1}
+
+- id: decide-skill-input-fails-at-entry
+  rules: [I-ENTER-2, I-ENTER-3, I-RETRY-2, I-ERROR-1, I-ERROR-3]
+  reason: The input cannot be evaluated, so nothing is delivered, no timer starts and no retry follows although the step has attempts left; the failure is routed at once.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {slot: {type: string}}
+            required: [slot]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {slot: "${ int(input.slot) }"}
+              next: done
+              timeout: 1m
+              retry: {maxAttempts: 3}
+              onError: report
+            done: {kind: end, output: {why: none}}
+            report: {kind: end, output: {why: "${ steps.weigh.error.type }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {slot: {type: integer}}
+            required: [slot]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:b87853f1881af15f43f83ddafc5855fb40ec85e70ab9c7ab14e7e5ba24c9f85a'}
+        input: {slot: left}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:53ca2e1e2ca20482200f1d2d83de4fb59a7de6a20d35582ee48d77cf82c0f2a1'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:53ca2e1e2ca20482200f1d2d83de4fb59a7de6a20d35582ee48d77cf82c0f2a1'}
+      - type: fail-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX305}}
+      - type: schedule-step
+        cause: 3
+        activation: report#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 3
+        activation: report#1
+        attempt: 1
+        output: {why: expression-error}
+      - {type: complete-run, cause: 5, output: {why: expression-error}}
+
+- id: decide-skill-text-is-not-read-again
+  rules: [E-RED-1, I-ENTER-2, I-ROUTE-1]
+  reason: The name that stands for a secret and the characters of an expression are ordinary text in a value, and a template inserts them as they are.
+  given:
+    manifests:
+      processes/logging.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: logging, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: read
+          steps:
+            read: {kind: skill, uses: read-log@^1.0, next: file}
+            file:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: 'Log: ${ steps.read.output.text }'}
+              next: done
+            done: {kind: end, output: {ok: true}}
+      skills/read-log.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read-log, version: 1.0.0}
+        spec:
+          description: The skill read-log.
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [filesystem.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read_log
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: logging, version: 1.0.0, digest: 'sha256:467ef4d42f64eb8f922775f03238213e44b7311317bda21f23cb183f30f7ffdb'}
+        input: {}
+        pins:
+          - {from: lab, reference: read-log@^1.0, kind: Skill, package: lab, name: read-log, version: 1.0.0, digest: 'sha256:4f190dda8a806b6b8e9027efb2e34f6e60b85a2b6c1264712ef635d18810e00b'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read-log, version: 1.0.0, digest: 'sha256:4f190dda8a806b6b8e9027efb2e34f6e60b85a2b6c1264712ef635d18810e00b'}
+        input: {}
+        invocation: {idempotencyKey: run-7/read#1}
+      - type: step.completed
+        sequence: 3
+        time: '2026-05-04T08:00:01Z'
+        activation: read#1
+        attempt: 1
+        output: {text: 'key [secret:log-key], cost ${ 5 }'}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 3
+        activation: file#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: 'Log: key [secret:log-key], cost ${ 5 }'}
+        invocation: {idempotencyKey: run-7/file#1}
+
+- id: decide-skill-visited-again
+  rules: [E-ID-4, E-KEY-1, I-ENTER-1, I-SKILL-1]
+  reason: The loop enters the step a second time, so the activation has the visit 2, attempt 1 and an idempotency key of its own.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: check
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+            check:
+              kind: branch
+              cases: [{when: "${ steps.weigh.output.grams < 10 }", next: weigh}]
+              default: done
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a2d7ed20ded11b9dae7c8666399f46ffe709a82ef2a4ca2aa9718c2aea555de7'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: step.completed
+        sequence: 3
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        output: {grams: 4}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 3
+        activation: check#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 3
+        activation: check#1
+        attempt: 1
+        next: weigh
+      - type: schedule-step
+        cause: 5
+        activation: weigh#2
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#2}

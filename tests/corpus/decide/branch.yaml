@@ -1,0 +1,404 @@
+# Runs and the commands that follow, for the step kind branch.
+entries:
+
+- id: decide-branch-first-true-case
+  rules: [I-BRANCH-1, I-BRANCH-3, I-ROUTE-1]
+  reason: The first case holds, so the later ones are not evaluated, neither the one that also holds nor the one that would divide by zero.
+  given:
+    manifests:
+      processes/routing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: routing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {to: {type: string}}
+            required: [to]
+            additionalProperties: false
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+                - {when: "${ input.n < 5 }", next: low}
+                - {when: "${ input.n < 50 }", next: high}
+                - {when: "${ 10 / input.n > 1 }", next: other}
+              default: other
+            low: {kind: end, output: {to: low}}
+            high: {kind: end, output: {to: high}}
+            other: {kind: end, output: {to: other}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: routing, version: 1.0.0, digest: 'sha256:da1963a8a6e7dc065a8ed06851086ce9e1e272ac3a880c74ad8b826014714b38'}
+        input: {"n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        next: low
+      - type: schedule-step
+        cause: 3
+        activation: low#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 3
+        activation: low#1
+        attempt: 1
+        output: {to: low}
+      - {type: complete-run, cause: 5, output: {to: low}}
+
+- id: decide-branch-case-fails
+  rules: [I-BRANCH-2, I-ERROR-3, I-ERROR-1]
+  reason: 'The second condition fails, so the step fails there: the third case, which holds, is not tried, the default is not taken, and the run fails.'
+  given:
+    manifests:
+      processes/routing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: routing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {to: {type: string}}
+            required: [to]
+            additionalProperties: false
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+                - {when: "${ input.n > 5 }", next: low}
+                - {when: "${ 10 / input.n > 1 }", next: high}
+                - {when: "${ input.n == 0 }", next: other}
+              default: other
+            low: {kind: end, output: {to: low}}
+            high: {kind: end, output: {to: high}}
+            other: {kind: end, output: {to: other}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: routing, version: 1.0.0, digest: 'sha256:36b9dfd0289cc4df2b4e764adfc3614c37dcd3ad7a200440ee00aaf54a5bd7ec'}
+        input: {"n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        kind: branch
+      - type: fail-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX301}}
+
+- id: decide-branch-error-absorbed-by-or
+  rules: [I-BRANCH-1, I-DECIDE-4]
+  reason: The right operand of the disjunction is true and decides it although the left one divides by zero, so the case holds and nothing fails.
+  given:
+    manifests:
+      processes/routing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: routing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {to: {type: string}}
+            required: [to]
+            additionalProperties: false
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+                - {when: "${ 10 / input.n > 1 || input.n == 0 }", next: high}
+                - {when: "${ true }", next: low}
+              default: other
+            low: {kind: end, output: {to: low}}
+            high: {kind: end, output: {to: high}}
+            other: {kind: end, output: {to: other}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: routing, version: 1.0.0, digest: 'sha256:0fdbb2bf010d0ae75257de6b1ca953146149372fd6f20e3e6ed4552e4d53a864'}
+        input: {"n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        next: high
+      - type: schedule-step
+        cause: 3
+        activation: high#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 3
+        activation: high#1
+        attempt: 1
+        output: {to: high}
+      - {type: complete-run, cause: 5, output: {to: high}}
+
+- id: decide-branch-default
+  rules: [I-BRANCH-1, I-BRANCH-3]
+  reason: No case holds, so the run goes to the default.
+  given:
+    manifests:
+      processes/routing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: routing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {to: {type: string}}
+            required: [to]
+            additionalProperties: false
+          start: route
+          steps:
+            route:
+              kind: branch
+              cases:
+                - {when: "${ input.n > 5 }", next: low}
+                - {when: "${ input.n > 50 }", next: high}
+              default: other
+            low: {kind: end, output: {to: low}}
+            high: {kind: end, output: {to: high}}
+            other: {kind: end, output: {to: other}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: routing, version: 1.0.0, digest: 'sha256:6a5ba43c3b6d34f9aa81c2e5e89e198788e3cd73b9f30501417730b4305e3834'}
+        input: {"n": 5}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 1
+        activation: route#1
+        attempt: 1
+        next: other
+      - type: schedule-step
+        cause: 3
+        activation: other#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 3
+        activation: other#1
+        attempt: 1
+        output: {to: other}
+      - {type: complete-run, cause: 5, output: {to: other}}
+
+- id: decide-branch-decision-is-kept
+  rules: [I-BRANCH-3, I-REACT-2, I-REACT-3, I-SET-3]
+  reason: The condition is evaluated once, at the entry; the other branch changes the state before the routing is reacted to, and the recorded target stays the decision.
+  given:
+    manifests:
+      processes/deciding.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: deciding, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          state:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          initialState: {"n": 1}
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches:
+                a:
+                  start: route
+                  steps:
+                    route:
+                      kind: branch
+                      cases: [{when: "${ state.n == 1 }", next: early}]
+                      default: late
+                    early: {kind: skill, uses: tare@^1.0, next: endA}
+                    late:
+                      kind: skill
+                      uses: file-note@^1.0
+                      with: {text: late}
+                      next: endA
+                    endA: {kind: end, output: 1}
+                b:
+                  start: bump
+                  steps:
+                    bump: {kind: set, assign: {"n": "${ state.n + 1 }"}, next: tare}
+                    tare: {kind: skill, uses: tare@^1.0, next: endB}
+                    endB: {kind: end, output: 1}
+              next: done
+            done: {kind: end, output: {ok: true}}
+      skills/tare.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: tare, version: 1.0.0}
+        spec:
+          description: The skill tare.
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: tare
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: deciding, version: 1.0.0, digest: 'sha256:fa8ad1b3b5626ab11b60b00ba4b8d1a8e9c8a1fb75f10fdb6424b109e8542488'}
+        input: {}
+        pins:
+          - {from: lab, reference: tare@^1.0, kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: fan#1
+        attempt: 1
+        kind: parallel
+      - type: start-parallel
+        cause: 1
+        activation: fan#1
+        branches: [a, b]
+      - type: schedule-step
+        cause: 1
+        activation: fan#1.a/route#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 1
+        activation: fan#1.a/route#1
+        attempt: 1
+        next: early
+      - type: schedule-step
+        cause: 1
+        activation: fan#1.b/bump#1
+        attempt: 1
+        kind: set
+      - type: complete-step
+        cause: 1
+        activation: fan#1.b/bump#1
+        attempt: 1
+        state: {"n": 2}
+      - type: schedule-step
+        cause: 5
+        activation: fan#1.a/early#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        input: {}
+        invocation: {idempotencyKey: run-7/fan#1.a/early#1}
+      - type: schedule-step
+        cause: 7
+        activation: fan#1.b/tare#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        input: {}
+        invocation: {idempotencyKey: run-7/fan#1.b/tare#1}

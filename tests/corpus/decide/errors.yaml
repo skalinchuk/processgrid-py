@@ -1,0 +1,377 @@
+# Runs and the commands that follow, for failure and onError.
+entries:
+
+- id: decide-error-routes-to-a-step
+  rules: [I-ERROR-1, I-ERROR-2, I-STATE-8, I-SKILL-3]
+  reason: The failure is final because the step has no retry, and the step that onError names is entered and reads the type of the error.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              onError: report
+            done: {kind: end, output: {why: none}}
+            report: {kind: end, output: {why: 'Failed as ${ steps.weigh.error.type }'}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:f66bda9dd0ef2ad3feaf6e66c79ab92c3e07c828630b3a71c5636151283bdb36'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: step.failed
+        sequence: 3
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error:
+          type: lab-tools/balance-offline
+          message: Login with [secret:balance-key] refused.
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 3
+        activation: report#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 3
+        activation: report#1
+        attempt: 1
+        output: {why: Failed as lab-tools/balance-offline}
+      - type: complete-run
+        cause: 5
+        output: {why: Failed as lab-tools/balance-offline}
+
+- id: decide-error-becomes-a-typed-failure
+  rules: [I-ERROR-1, I-SCOPE-2, I-FINAL-1]
+  reason: The failure that onError gives replaces the error of the step, and its message and payload are evaluated with the error in scope.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          errors:
+            refused:
+              description: The failure refused.
+              payload:
+                type: object
+                properties: {kind: {type: string}}
+                required: [kind]
+                additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              onError:
+                error: refused
+                message: Sample ${ input.id } gave ${ steps.weigh.error.type }.
+                payload: {kind: "${ steps.weigh.error.type }"}
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:2221d87aa692e3cc2e97e153c4796783999356c6c484681d1ab7cec4e71cf491'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: step.failed
+        sequence: 3
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable, message: No answer.}
+  expect:
+    commands:
+      - type: fail-run
+        cause: 3
+        error:
+          type: refused
+          message: Sample S-1 gave unavailable.
+          payload: {kind: unavailable}
+
+- id: decide-error-payload-fails
+  rules: [I-ERROR-1, I-ERROR-3]
+  reason: The payload of the failure in onError cannot be evaluated, so the run fails with the evaluation error alone, without the message that could be evaluated.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          errors:
+            refused:
+              description: The failure refused.
+              payload:
+                type: object
+                properties: {slot: {type: integer}}
+                required: [slot]
+                additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              onError:
+                error: refused
+                message: Refused.
+                payload: {slot: "${ int(input.id) }"}
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:44082f4af7b5e74a10ae0209535ba65eee0d159b32c98f153b94683457bfe211'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: step.failed
+        sequence: 3
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+  expect:
+    commands:
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX305}}
+
+- id: decide-error-message-fails
+  rules: [I-ERROR-1, I-ERROR-3]
+  reason: The message of the failure in onError divides by zero, so the run fails with that evaluation error and not with the error of the step.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          errors: {refused: {description: The failure refused.}}
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              onError: {error: refused, message: 'Slot ${ 12 / size(input.id) }.'}
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:24b1def1de178f87df64cdae95ffe83356e4a2011eaea94f15509ed91159661d'}
+        input: {id: ""}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: ""}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: step.failed
+        sequence: 3
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+  expect:
+    commands:
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX301}}

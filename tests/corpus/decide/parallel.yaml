@@ -1,0 +1,1563 @@
+# Runs and the commands that follow, for the step kind parallel.
+entries:
+
+- id: decide-parallel-timer-before-fan-out
+  rules: [I-PARALLEL-1, I-ENTER-3, I-TIMEOUT-1]
+  reason: The timeout timer follows the schedule of the step, and the branches follow the fan-out in the order of their names, not in the order written.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              next: done
+              timeout: 1m
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:1d1e6475c8e3a07529daa66b7e5dbfb1b256d6736e6b949e64174934e17dbb5a'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - {type: start-timer, cause: 1, timer: race#1/timeout, duration: 60000}
+      - type: start-parallel
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: schedule-step
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: schedule-step
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: schedule-step
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+
+- id: decide-parallel-all-fails-at-once
+  rules: [I-PARALLEL-3, I-PARALLEL-4, I-CANCEL-1, I-PARALLEL-6]
+  reason: With the default join the first failure cancels the branch still running and ends the step with that failure; each branch is listed by how it ended.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              next: done
+              timeout: 1m
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:1d1e6475c8e3a07529daa66b7e5dbfb1b256d6736e6b949e64174934e17dbb5a'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: parallel.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.b/readB#1
+        attempt: 1
+        output: {text: B}
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        output: B
+      - type: step.failed
+        sequence: 11
+        time: '2026-05-04T08:00:02Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        error: {type: unavailable, message: Branch a.}
+  expect:
+    commands:
+      - type: cancel-step
+        cause: 11
+        activation: race#1.c/readC#1
+        reason: join
+      - type: join-parallel
+        cause: 11
+        activation: race#1
+        join: all
+        completed: [b]
+        failed: [a]
+        cancelled: [c]
+      - type: fail-step
+        cause: 11
+        activation: race#1
+        attempt: 1
+        error: {type: unavailable, message: Branch a.}
+      - {type: cancel-timer, cause: 14, timer: race#1/timeout}
+      - type: fail-run
+        cause: 14
+        error: {type: unavailable, message: Branch a.}
+
+- id: decide-parallel-times-out
+  rules: [I-PARALLEL-5, I-PARALLEL-4, I-TIMEOUT-2]
+  reason: The branches still running are cancelled with the reason timeout in the order in which they were scheduled, and the branch that completed keeps its place in the join.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              next: done
+              timeout: 1m
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:1d1e6475c8e3a07529daa66b7e5dbfb1b256d6736e6b949e64174934e17dbb5a'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: parallel.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.b/readB#1
+        attempt: 1
+        output: {text: B}
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        output: B
+      - type: timer.fired
+        sequence: 11
+        time: '2026-05-04T08:01:00Z'
+        timer: race#1/timeout
+  expect:
+    commands:
+      - type: cancel-step
+        cause: 11
+        activation: race#1.a/readA#1
+        reason: timeout
+      - type: cancel-step
+        cause: 11
+        activation: race#1.c/readC#1
+        reason: timeout
+      - type: join-parallel
+        cause: 11
+        activation: race#1
+        join: all
+        completed: [b]
+        failed: []
+        cancelled: [a, c]
+      - type: fail-step
+        cause: 11
+        activation: race#1
+        attempt: 1
+        error: {type: timeout}
+      - {type: fail-run, cause: 15, error: {type: timeout}}
+
+- id: decide-parallel-all-completes
+  rules: [I-PARALLEL-2, I-PARALLEL-4, I-ROUTE-1, I-END-3]
+  reason: The last branch to complete joins the step, whose output holds the output of each branch under its name.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              next: done
+              timeout: 1m
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:1d1e6475c8e3a07529daa66b7e5dbfb1b256d6736e6b949e64174934e17dbb5a'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: parallel.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.b/readB#1
+        attempt: 1
+        output: {text: B}
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        output: B
+      - type: step.completed
+        sequence: 11
+        time: '2026-05-04T08:00:02Z'
+        activation: race#1.c/readC#1
+        attempt: 1
+        output: {text: C}
+      - type: step.scheduled
+        sequence: 12
+        time: '2026-05-04T08:00:02Z'
+        cause: 11
+        activation: race#1.c/endC#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 13
+        time: '2026-05-04T08:00:02Z'
+        cause: 11
+        activation: race#1.c/endC#1
+        attempt: 1
+        output: C
+      - type: step.completed
+        sequence: 14
+        time: '2026-05-04T08:00:03Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        output: {text: A}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 14
+        activation: race#1.a/endA#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 14
+        activation: race#1.a/endA#1
+        attempt: 1
+        output: A
+      - type: join-parallel
+        cause: 16
+        activation: race#1
+        join: all
+        completed: [a, b, c]
+        failed: []
+        cancelled: []
+      - type: complete-step
+        cause: 16
+        activation: race#1
+        attempt: 1
+        output: {a: A, b: B, c: C}
+      - {type: cancel-timer, cause: 18, timer: race#1/timeout}
+      - type: schedule-step
+        cause: 18
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 18
+        activation: done#1
+        attempt: 1
+        output: {ok: true}
+      - {type: complete-run, cause: 21, output: {ok: true}}
+
+- id: decide-parallel-first-tolerates-a-failure
+  rules: [I-PARALLEL-3, I-ERROR-1]
+  reason: 'With the join first a branch that fails while others run decides nothing: nothing is cancelled and the step does not fail.'
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              join: first
+              next: done
+            done: {kind: end, output: {ok: "${ steps.race.output.branch == 'b' }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:4bfd801638969f363326a0baaa49ac30bd4235b1065c7331b190917f0ee4bfbd'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: parallel.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+      - type: step.failed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        error: {type: unavailable, message: Branch a.}
+  expect: {commands: []}
+
+- id: decide-parallel-first-completes
+  rules: [I-PARALLEL-2, I-PARALLEL-4, I-CANCEL-1]
+  reason: The first branch to complete wins although another failed before it; the last one is cancelled, and the output names the winner beside its output.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              join: first
+              next: done
+            done: {kind: end, output: {ok: "${ steps.race.output.branch == 'b' }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:4bfd801638969f363326a0baaa49ac30bd4235b1065c7331b190917f0ee4bfbd'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: parallel.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+      - type: step.failed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        error: {type: unavailable, message: Branch a.}
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:02Z'
+        activation: race#1.b/readB#1
+        attempt: 1
+        output: {text: B}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 8
+        activation: race#1.b/endB#1
+        attempt: 1
+        output: B
+      - type: cancel-step
+        cause: 10
+        activation: race#1.c/readC#1
+        reason: join
+      - type: join-parallel
+        cause: 10
+        activation: race#1
+        join: first
+        completed: [b]
+        failed: [a]
+        cancelled: [c]
+      - type: complete-step
+        cause: 10
+        activation: race#1
+        attempt: 1
+        output: {branch: b, output: B}
+      - type: schedule-step
+        cause: 13
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 13
+        activation: done#1
+        attempt: 1
+        output: {ok: true}
+      - {type: complete-run, cause: 15, output: {ok: true}}
+
+- id: decide-parallel-first-fails-with-the-last
+  rules: [I-PARALLEL-3, I-PARALLEL-4, I-SCOPE-2]
+  reason: Every branch has failed now, so the step fails with the failure of the last branch to fail, which is neither the first failure nor that of the last name.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                c:
+                  start: readC
+                  steps:
+                    readC:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: c}
+                      next: endC
+                    endC: {kind: end, output: "${ steps.readC.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+              join: first
+              next: done
+            done: {kind: end, output: {ok: "${ steps.race.output.branch == 'b' }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:4bfd801638969f363326a0baaa49ac30bd4235b1065c7331b190917f0ee4bfbd'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: parallel.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.c/readC#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: run-7/race#1.c/readC#1}
+      - type: step.failed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        error: {type: unavailable, message: Branch a.}
+      - type: step.failed
+        sequence: 8
+        time: '2026-05-04T08:00:02Z'
+        activation: race#1.c/readC#1
+        attempt: 1
+        error: {type: unavailable, message: Branch c.}
+      - type: step.failed
+        sequence: 9
+        time: '2026-05-04T08:00:03Z'
+        activation: race#1.b/readB#1
+        attempt: 1
+        error: {type: unavailable, message: Branch b.}
+  expect:
+    commands:
+      - type: join-parallel
+        cause: 9
+        activation: race#1
+        join: first
+        completed: []
+        failed: [a, b, c]
+        cancelled: []
+      - type: fail-step
+        cause: 9
+        activation: race#1
+        attempt: 1
+        error: {type: unavailable, message: Branch b.}
+      - type: fail-run
+        cause: 11
+        error: {type: unavailable, message: Branch b.}
+
+- id: decide-parallel-first-cancels-timers
+  rules: [I-CANCEL-1, I-PARALLEL-2, I-STATE-5]
+  reason: Cancelling the losing branch cancels its timeout timer before its step, and the run goes on after the join.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                      timeout: 1m
+                      retry: {maxAttempts: 3}
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+              join: first
+              next: rest
+            rest: {kind: skill, uses: tare@^1.0, next: done}
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/tare.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: tare, version: 1.0.0}
+        spec:
+          description: The skill tare.
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: tare
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:a4c8aa47eb3ad316c598fdf26ff9695e00d9c3c40f96bd4c9add26053e1c8c5d'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: tare@^1.0, kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: parallel.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b]
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1.b/readB#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        output: {text: A}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 7
+        activation: race#1.a/endA#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 7
+        activation: race#1.a/endA#1
+        attempt: 1
+        output: A
+      - {type: cancel-timer, cause: 9, timer: race#1.b/readB#1/timeout}
+      - type: cancel-step
+        cause: 9
+        activation: race#1.b/readB#1
+        reason: join
+      - type: join-parallel
+        cause: 9
+        activation: race#1
+        join: first
+        completed: [a]
+        failed: []
+        cancelled: [b]
+      - type: complete-step
+        cause: 9
+        activation: race#1
+        attempt: 1
+        output: {branch: a, output: A}
+      - type: schedule-step
+        cause: 13
+        activation: rest#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        input: {}
+        invocation: {idempotencyKey: run-7/rest#1}
+
+- id: decide-parallel-stale-loser
+  rules: [I-STATE-4, I-REACT-4, I-RETRY-2, E-HIST-7]
+  reason: The losing branch reports its failure after it was cancelled; the failure is stale and is not retried although attempts are left.
+  given:
+    manifests:
+      processes/racing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: racing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: race
+          steps:
+            race:
+              kind: parallel
+              branches:
+                a:
+                  start: readA
+                  steps:
+                    readA:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: a}
+                      next: endA
+                    endA: {kind: end, output: "${ steps.readA.output.text }"}
+                b:
+                  start: readB
+                  steps:
+                    readB:
+                      kind: skill
+                      uses: read@^1.0
+                      with: {id: b}
+                      next: endB
+                      timeout: 1m
+                      retry: {maxAttempts: 3}
+                    endB: {kind: end, output: "${ steps.readB.output.text }"}
+              join: first
+              next: rest
+            rest: {kind: skill, uses: tare@^1.0, next: done}
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/tare.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: tare, version: 1.0.0}
+        spec:
+          description: The skill tare.
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: []
+          implementation:
+            kind: code
+            runtime: python
+            function: tare
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: racing, version: 1.0.0, digest: 'sha256:a4c8aa47eb3ad316c598fdf26ff9695e00d9c3c40f96bd4c9add26053e1c8c5d'}
+        input: {}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: tare@^1.0, kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        attempt: 1
+        kind: parallel
+      - type: parallel.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b]
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.a/readA#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: run-7/race#1.a/readA#1}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1.b/readB#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: run-7/race#1.b/readB#1}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1.b/readB#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: race#1.a/readA#1
+        attempt: 1
+        output: {text: A}
+      - type: step.scheduled
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        cause: 7
+        activation: race#1.a/endA#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 7
+        activation: race#1.a/endA#1
+        attempt: 1
+        output: A
+      - type: timer.cancelled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        timer: race#1.b/readB#1/timeout
+      - type: step.cancelled
+        sequence: 11
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: race#1.b/readB#1
+        reason: join
+      - type: parallel.joined
+        sequence: 12
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: race#1
+        join: first
+        completed: [a]
+        failed: []
+        cancelled: [b]
+      - type: step.completed
+        sequence: 13
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: race#1
+        attempt: 1
+        output: {branch: a, output: A}
+      - type: step.scheduled
+        sequence: 14
+        time: '2026-05-04T08:00:01Z'
+        cause: 13
+        activation: rest#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
+        input: {}
+        invocation: {idempotencyKey: run-7/rest#1}
+      - type: step.failed
+        sequence: 15
+        time: '2026-05-04T08:00:02Z'
+        activation: race#1.b/readB#1
+        attempt: 1
+        error: {type: unavailable, message: Branch b.}
+  expect: {commands: []}

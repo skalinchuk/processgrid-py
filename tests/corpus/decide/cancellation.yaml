@@ -1,0 +1,1095 @@
+# Runs and the commands that follow, for cancelling a run.
+entries:
+
+- id: decide-cancel-leaves-the-detached-child
+  rules: [I-CANCEL-2, I-CANCEL-3, I-CANCEL-1]
+  reason: Only the child run of the synchronous step is asked to cancel; the detached one is independent of its parent, and as the request gives no reason, the end of the run has none.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {child: {type: string}}
+            required: [child]
+            additionalProperties: false
+          start: log
+          steps:
+            log:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: weigh
+              mode: detached
+              timeout: 1m
+              retry: {maxAttempts: 3}
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ steps.log.output.runId }"}
+              next: done
+            done: {kind: end, output: {child: "${ steps.log.output.runId }"}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:01387b989017310c28ee8d5e8a3b09b50bb3df4fe5336d21a424d8dbd3cd1a99'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: log#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: subprocess.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: log#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: detached
+        runId: run-7~1
+      - type: step.completed
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: log#1
+        attempt: 1
+        output: {runId: run-7~1}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: run-7~1}
+      - type: subprocess.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~2
+      - {type: run.cancel-requested, sequence: 7, time: '2026-05-04T08:00:01Z'}
+  expect:
+    commands:
+      - type: cancel-subprocess
+        cause: 7
+        activation: weigh#1
+        attempt: 1
+        runId: run-7~2
+      - type: cancel-step
+        cause: 7
+        activation: weigh#1
+        reason: run-cancelled
+      - {type: cancel-run, cause: 7}
+
+- id: decide-cancel-while-waiting-for-a-retry
+  rules: [I-CANCEL-1, I-CANCEL-2, I-STATE-2, I-STATE-5]
+  reason: 'The activation that waits for its next attempt is still active: its timeout timer and its retry timer are cancelled in the order in which they started, then the step, then the run with the reason of the request.'
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              retry: {maxAttempts: 3, backoff: {delay: 5m}}
+              timeout: 1h
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:7ef4fbe684189b18497ef27e2556a99d5ca5737644dcec3ef8492ca7cbf13f4d'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: step.failed
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: step.retry-scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 2
+        delay: 300000
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:05:01Z'
+      - type: run.cancel-requested
+        sequence: 6
+        time: '2026-05-04T08:00:02Z'
+        reason: Sample withdrawn.
+        by: user:ada
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 6, timer: weigh#1/timeout}
+      - {type: cancel-timer, cause: 6, timer: weigh#1/retry-2}
+      - type: cancel-step
+        cause: 6
+        activation: weigh#1
+        reason: run-cancelled
+      - {type: cancel-run, cause: 6, reason: Sample withdrawn.}
+
+- id: decide-cancel-nested-fan-out
+  rules: [I-CANCEL-1, I-CANCEL-2, I-STATE-5, I-HUMAN-5, I-STATE-3]
+  reason: "Inner activations are cancelled before the step that holds them, siblings in the order in which they were scheduled, which puts item 1 before item 0; each one's timers go first, then its task or child run, then the step itself."
+  given:
+    manifests:
+      processes/batch.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: batch, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches:
+                people:
+                  start: ask
+                  steps:
+                    ask:
+                      kind: human
+                      title: Check
+                      form:
+                        type: object
+                        properties: {ok: {type: boolean}}
+                        required: [ok]
+                        additionalProperties: false
+                      assignees: ['group:bench']
+                      next: asked
+                      dueIn: 1h
+                      timeout: 2h
+                    asked: {kind: end, output: 1}
+                items:
+                  start: each
+                  steps:
+                    each:
+                      kind: map
+                      items: "${ input.ids }"
+                      concurrency: 2
+                      body:
+                        start: read
+                        steps:
+                          read:
+                            kind: skill
+                            uses: read@^1.0
+                            with: {id: "${ item }"}
+                            next: weigh
+                            timeout: 1m
+                          weigh:
+                            kind: subprocess
+                            uses: weighing@^1.0
+                            with: {id: "${ item }"}
+                            next: kept
+                          kept: {kind: end, output: 1}
+                      next: mapped
+                      timeout: 3h
+                    mapped: {kind: end, output: 1}
+              next: done
+              timeout: 1d
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: batch, version: 1.0.0, digest: 'sha256:bd8952c610fe910e9ccec63562fec3d068dbfb499a4c6c02f896f1dc12b8aa33'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1
+        attempt: 1
+        kind: parallel
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1/timeout
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: parallel.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1
+        branches: [items, people]
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.items/each#1/timeout
+        duration: 10800000
+        fireAt: '2026-05-04T11:00:00Z'
+      - type: map.started
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/fan#1.items/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 9
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.items/each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/fan#1.items/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 11
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.items/each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 12
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.people/ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 13
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.people/ask#1
+        title: Check
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 14
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.people/ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 15
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.people/ask#1/deadline-0
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: step.completed
+        sequence: 16
+        time: '2026-05-04T08:00:01Z'
+        activation: fan#1.items/each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: timer.cancelled
+        sequence: 17
+        time: '2026-05-04T08:00:01Z'
+        cause: 16
+        timer: fan#1.items/each#1[0]/read#1/timeout
+      - type: step.scheduled
+        sequence: 18
+        time: '2026-05-04T08:00:01Z'
+        cause: 16
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: a}
+      - type: subprocess.started
+        sequence: 19
+        time: '2026-05-04T08:00:01Z'
+        cause: 16
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: run.cancel-requested
+        sequence: 20
+        time: '2026-05-04T08:00:02Z'
+        reason: Wrong batch.
+  expect:
+    commands:
+      - type: cancel-timer
+        cause: 20
+        timer: fan#1.items/each#1[1]/read#1/timeout
+      - type: cancel-step
+        cause: 20
+        activation: fan#1.items/each#1[1]/read#1
+        reason: run-cancelled
+      - type: cancel-subprocess
+        cause: 20
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        runId: run-7~1
+      - type: cancel-step
+        cause: 20
+        activation: fan#1.items/each#1[0]/weigh#1
+        reason: run-cancelled
+      - {type: cancel-timer, cause: 20, timer: fan#1.items/each#1/timeout}
+      - type: cancel-step
+        cause: 20
+        activation: fan#1.items/each#1
+        reason: run-cancelled
+      - {type: cancel-timer, cause: 20, timer: fan#1.people/ask#1/due}
+      - {type: cancel-timer, cause: 20, timer: fan#1.people/ask#1/deadline-0}
+      - {type: cancel-human-task, cause: 20, activation: fan#1.people/ask#1}
+      - type: cancel-step
+        cause: 20
+        activation: fan#1.people/ask#1
+        reason: run-cancelled
+      - {type: cancel-timer, cause: 20, timer: fan#1/timeout}
+      - type: cancel-step
+        cause: 20
+        activation: fan#1
+        reason: run-cancelled
+      - {type: cancel-run, cause: 20, reason: Wrong batch.}
+
+- id: decide-cancel-through-two-joins
+  rules: [I-MAP-4, I-PARALLEL-3, I-CANCEL-1, I-SUB-3, I-HUMAN-5, I-SCOPE-2]
+  reason: 'The failed child run fails its item, the item its map step, the map step its branch and the branch the parallel step: each join cancels what its own scopes still run, and the causes follow the failures outwards.'
+  given:
+    manifests:
+      processes/batch.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: batch, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: fan
+          steps:
+            fan:
+              kind: parallel
+              branches:
+                people:
+                  start: ask
+                  steps:
+                    ask:
+                      kind: human
+                      title: Check
+                      form:
+                        type: object
+                        properties: {ok: {type: boolean}}
+                        required: [ok]
+                        additionalProperties: false
+                      assignees: ['group:bench']
+                      next: asked
+                      dueIn: 1h
+                      timeout: 2h
+                    asked: {kind: end, output: 1}
+                items:
+                  start: each
+                  steps:
+                    each:
+                      kind: map
+                      items: "${ input.ids }"
+                      concurrency: 2
+                      body:
+                        start: read
+                        steps:
+                          read:
+                            kind: skill
+                            uses: read@^1.0
+                            with: {id: "${ item }"}
+                            next: weigh
+                            timeout: 1m
+                          weigh:
+                            kind: subprocess
+                            uses: weighing@^1.0
+                            with: {id: "${ item }"}
+                            next: kept
+                          kept: {kind: end, output: 1}
+                      next: mapped
+                      timeout: 3h
+                    mapped: {kind: end, output: 1}
+              next: done
+              timeout: 1d
+            done: {kind: end, output: {ok: true}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: batch, version: 1.0.0, digest: 'sha256:bd8952c610fe910e9ccec63562fec3d068dbfb499a4c6c02f896f1dc12b8aa33'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1
+        attempt: 1
+        kind: parallel
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1/timeout
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: parallel.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1
+        branches: [items, people]
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.items/each#1/timeout
+        duration: 10800000
+        fireAt: '2026-05-04T11:00:00Z'
+      - type: map.started
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/fan#1.items/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 9
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.items/each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.items/each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/fan#1.items/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 11
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.items/each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 12
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.people/ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 13
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: fan#1.people/ask#1
+        title: Check
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 14
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.people/ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 15
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: fan#1.people/ask#1/deadline-0
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: step.completed
+        sequence: 16
+        time: '2026-05-04T08:00:01Z'
+        activation: fan#1.items/each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: timer.cancelled
+        sequence: 17
+        time: '2026-05-04T08:00:01Z'
+        cause: 16
+        timer: fan#1.items/each#1[0]/read#1/timeout
+      - type: step.scheduled
+        sequence: 18
+        time: '2026-05-04T08:00:01Z'
+        cause: 16
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: a}
+      - type: subprocess.started
+        sequence: 19
+        time: '2026-05-04T08:00:01Z'
+        cause: 16
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: subprocess.failed
+        sequence: 20
+        time: '2026-05-04T08:00:02Z'
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        runId: run-7~1
+        error: {type: unavailable}
+  expect:
+    commands:
+      - type: fail-step
+        cause: 20
+        activation: fan#1.items/each#1[0]/weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: cancel-timer
+        cause: 21
+        timer: fan#1.items/each#1[1]/read#1/timeout
+      - type: cancel-step
+        cause: 21
+        activation: fan#1.items/each#1[1]/read#1
+        reason: join
+      - type: join-map
+        cause: 21
+        activation: fan#1.items/each#1
+        completed: 0
+        failed: 1
+        cancelled: 2
+      - type: fail-step
+        cause: 21
+        activation: fan#1.items/each#1
+        attempt: 1
+        error: {type: unavailable}
+      - {type: cancel-timer, cause: 25, timer: fan#1.items/each#1/timeout}
+      - {type: cancel-timer, cause: 25, timer: fan#1.people/ask#1/due}
+      - {type: cancel-timer, cause: 25, timer: fan#1.people/ask#1/deadline-0}
+      - {type: cancel-human-task, cause: 25, activation: fan#1.people/ask#1}
+      - type: cancel-step
+        cause: 25
+        activation: fan#1.people/ask#1
+        reason: join
+      - type: join-parallel
+        cause: 25
+        activation: fan#1
+        join: all
+        completed: []
+        failed: [items]
+        cancelled: [people]
+      - type: fail-step
+        cause: 25
+        activation: fan#1
+        attempt: 1
+        error: {type: unavailable}
+      - {type: cancel-timer, cause: 32, timer: fan#1/timeout}
+      - {type: fail-run, cause: 32, error: {type: unavailable}}
+
+- id: decide-cancel-an-agent
+  rules: [I-CANCEL-1, I-CANCEL-2, I-SUSPEND-1]
+  reason: The outstanding tool call and approval end with the activation and need no command of their own; only the timer is cancelled before the step.
+  given:
+    manifests:
+      processes/desk.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: desk, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {q: {type: string}}
+            required: [q]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {label: {type: string}}
+            required: [label]
+            additionalProperties: false
+          start: triage
+          steps:
+            triage:
+              kind: agent
+              uses: triage@^1.0
+              with: {q: "${ input.q }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {label: "${ steps.triage.output.label }"}}
+      agents/triage.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Agent
+        metadata: {name: triage, version: 1.0.0}
+        spec:
+          description: The agent triage.
+          model: {connection: model}
+          instructions: Answer from the input.
+          input:
+            type: object
+            properties: {q: {type: string}}
+            required: [q]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {label: {type: string}}
+            required: [label]
+            additionalProperties: false
+          skills: [look-up@^1.0, send-mail@^1.0]
+          policy:
+            maxTurns: 3
+            approvals: [{effect: network.write}, {effect: message.send}]
+      skills/look-up.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: look-up, version: 1.0.0}
+        spec:
+          description: The skill look-up.
+          input:
+            type: object
+            properties: {key: {type: string}}
+            required: [key]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: look_up
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/send-mail.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: send-mail, version: 1.0.0}
+        spec:
+          description: The skill send-mail.
+          input:
+            type: object
+            properties: {to: {type: string}}
+            required: [to]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [network.write, filesystem.read, message.send]
+          implementation:
+            kind: code
+            runtime: python
+            function: send_mail
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: desk, version: 1.0.0, digest: 'sha256:1a689e4813342b9276b38127987790b21a729ec2ce43ffa429eed160fe7fcc07'}
+        input: {q: 'Which shelf?'}
+        pins:
+          - {from: lab, reference: triage@^1.0, kind: Agent, package: lab, name: triage, version: 1.0.0, digest: 'sha256:5764e8dacee41b16fb8cf5468b52636fef40a55d16bf7f9a938566928619707c'}
+          - {from: lab, reference: look-up@^1.0, kind: Skill, package: lab, name: look-up, version: 1.0.0, digest: 'sha256:a1cc5c735cba3f3b9f06ecdfd937f92d7ea53a98c4a6bcdf12ac6827dfa39035'}
+          - {from: lab, reference: send-mail@^1.0, kind: Skill, package: lab, name: send-mail, version: 1.0.0, digest: 'sha256:21d33730b497bc8f5d3b45fe56b784f9312239372baf17adfc93d8c798d8be10'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: triage#1
+        attempt: 1
+        kind: agent
+        uses: {kind: Agent, package: lab, name: triage, version: 1.0.0, digest: 'sha256:5764e8dacee41b16fb8cf5468b52636fef40a55d16bf7f9a938566928619707c'}
+        input: {q: 'Which shelf?'}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: triage#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: agent.model-call-requested
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: triage#1
+        turn: 1
+        attempt: 1
+        idempotencyKey: run-7/triage#1/model-1
+      - type: agent.model-call-completed
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        activation: triage#1
+        turn: 1
+        attempt: 1
+        toolCalls:
+          - {name: look-up, arguments: {key: a}}
+          - {name: send-mail, arguments: {to: lee}}
+        usage: {inputTokens: 10, outputTokens: 5}
+      - type: agent.tool-call-requested
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        cause: 5
+        activation: triage#1
+        turn: 1
+        index: 0
+        skill: {kind: Skill, package: lab, name: look-up, version: 1.0.0, digest: 'sha256:a1cc5c735cba3f3b9f06ecdfd937f92d7ea53a98c4a6bcdf12ac6827dfa39035'}
+        arguments: {key: a}
+        idempotencyKey: run-7/triage#1/tool-1.0
+      - type: agent.approval-requested
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 5
+        activation: triage#1
+        turn: 1
+        index: 1
+        skill: {kind: Skill, package: lab, name: send-mail, version: 1.0.0, digest: 'sha256:21d33730b497bc8f5d3b45fe56b784f9312239372baf17adfc93d8c798d8be10'}
+        effects: [message.send, network.write]
+        arguments: {to: lee}
+      - type: run.cancel-requested
+        sequence: 8
+        time: '2026-05-04T08:00:02Z'
+        by: user:ada
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 8, timer: triage#1/timeout}
+      - type: cancel-step
+        cause: 8
+        activation: triage#1
+        reason: run-cancelled
+      - {type: cancel-run, cause: 8}

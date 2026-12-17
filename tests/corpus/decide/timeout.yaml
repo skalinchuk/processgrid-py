@@ -1,0 +1,939 @@
+# Runs and the commands that follow, for the timeout of a step and the results that arrive after it.
+entries:
+
+- id: decide-timeout-loses-to-completion
+  rules: [I-SKILL-3, I-ROUTE-1, I-STATE-5]
+  reason: The completion is recorded before the timeout fires, so the running timer is cancelled first and the run goes on to the next step.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 1m30s500ms
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:b34c2b2ccf7d4234ea685c0dd47dbd4c5a187f3f5039c008c0eb760be6705a38'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 90500
+        fireAt: '2026-05-04T08:01:30.500Z'
+      - type: step.started
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+      - type: step.started
+        sequence: 5
+        time: '2026-05-04T08:00:02Z'
+        activation: weigh#1
+        attempt: 1
+      - type: step.completed
+        sequence: 6
+        time: '2026-05-04T08:00:03Z'
+        activation: weigh#1
+        attempt: 1
+        output: {grams: 12}
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 6, timer: weigh#1/timeout}
+      - type: schedule-step
+        cause: 6
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 6
+        activation: done#1
+        attempt: 1
+        output: {grams: 12}
+      - {type: complete-run, cause: 9, output: {grams: 12}}
+
+- id: decide-timeout-while-waiting-for-a-retry
+  rules: [I-TIMEOUT-2, I-SKILL-4, I-RETRY-2, I-ERROR-1]
+  reason: The retry timer is cancelled and the failure is recorded for the last attempt made, attempt 1; it is final although attempts are left, and onError routes it.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              retry: {maxAttempts: 3, backoff: {delay: 5m}}
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:514cacfbd7a9de1eac8237e68e1fe24c098d6b39463f93d94eb296d98dc21034'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.failed
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: step.retry-scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 2
+        delay: 300000
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:05:01Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T08:01:00Z'
+        timer: weigh#1/timeout
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 6, timer: weigh#1/retry-2}
+      - type: fail-step
+        cause: 6
+        activation: weigh#1
+        attempt: 1
+        error: {type: timeout}
+      - type: schedule-step
+        cause: 8
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+
+- id: decide-timeout-is-never-retried
+  rules: [I-TIMEOUT-2, I-RETRY-2, I-SKILL-4]
+  reason: The timeout of the step passed during attempt 2, so that attempt fails and is not retried although retryOn lists the type and one attempt is left.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              retry: {maxAttempts: 3, retryOn: [timeout, unavailable]}
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:c1e04a6791e947459a2eb6dc0a2c4704ef9a870a7de4b0c79413ca0be32834f8'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.failed
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: step.retry-scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 2
+        delay: 0
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:01Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:01:00Z'
+        timer: weigh#1/timeout
+  expect:
+    commands:
+      - type: fail-step
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        error: {type: timeout}
+      - type: schedule-step
+        cause: 9
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+
+- id: decide-stale-completion-after-timeout
+  rules: [I-STATE-4, I-REACT-4, I-SKILL-4, E-HIST-7]
+  reason: 'The timeout was recorded before the result of the attempt, so the late completion is stale: it neither completes the step nor routes the run.'
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              retry: {maxAttempts: 3, retryOn: [timeout, unavailable]}
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:c1e04a6791e947459a2eb6dc0a2c4704ef9a870a7de4b0c79413ca0be32834f8'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.failed
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: step.retry-scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 2
+        delay: 0
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:01Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:01:00Z'
+        timer: weigh#1/timeout
+      - type: step.failed
+        sequence: 9
+        time: '2026-05-04T08:01:00Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        error: {type: timeout}
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:01:00Z'
+        cause: 9
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+      - type: step.completed
+        sequence: 11
+        time: '2026-05-04T08:01:01Z'
+        activation: weigh#1
+        attempt: 2
+        output: {grams: 12}
+  expect: {commands: []}
+
+- id: decide-stale-failure-after-timeout
+  rules: [I-STATE-4, I-REACT-4, I-RETRY-2]
+  reason: The late failure of an attempt that already failed with the timeout is stale, so it schedules no retry although its type is listed.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              retry: {maxAttempts: 3, retryOn: [timeout, unavailable]}
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:c1e04a6791e947459a2eb6dc0a2c4704ef9a870a7de4b0c79413ca0be32834f8'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.failed
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: step.retry-scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 2
+        delay: 0
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:01Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:01:00Z'
+        timer: weigh#1/timeout
+      - type: step.failed
+        sequence: 9
+        time: '2026-05-04T08:01:00Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        error: {type: timeout}
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:01:00Z'
+        cause: 9
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+      - type: step.failed
+        sequence: 11
+        time: '2026-05-04T08:01:01Z'
+        activation: weigh#1
+        attempt: 2
+        error: {type: unavailable}
+  expect: {commands: []}
+
+- id: decide-stale-completion-is-not-an-output
+  rules: [I-STATE-2, I-STATE-8, I-ERROR-2]
+  reason: The run goes on from the step that handled the failure, and the stale completion recorded before has changed nothing.
+  given:
+    manifests:
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              retry: {maxAttempts: 3, retryOn: [timeout, unavailable]}
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: weighing, version: 1.0.0, digest: 'sha256:c1e04a6791e947459a2eb6dc0a2c4704ef9a870a7de4b0c79413ca0be32834f8'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.failed
+        sequence: 4
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        error: {type: unavailable}
+      - type: step.retry-scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        cause: 4
+        activation: weigh#1
+        attempt: 2
+        delay: 0
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:01Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        kind: skill
+        uses: {kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        input: {id: S-1}
+        invocation: {idempotencyKey: run-7/weigh#1}
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:01:00Z'
+        timer: weigh#1/timeout
+      - type: step.failed
+        sequence: 9
+        time: '2026-05-04T08:01:00Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        error: {type: timeout}
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:01:00Z'
+        cause: 9
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+      - type: step.completed
+        sequence: 11
+        time: '2026-05-04T08:01:01Z'
+        activation: weigh#1
+        attempt: 2
+        output: {grams: 12}
+      - type: step.completed
+        sequence: 12
+        time: '2026-05-04T08:01:02Z'
+        activation: note#1
+        attempt: 1
+        output: {ok: true}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 12
+        activation: noted#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 12
+        activation: noted#1
+        attempt: 1
+        output: {why: noted}
+      - {type: complete-run, cause: 14, output: {why: noted}}

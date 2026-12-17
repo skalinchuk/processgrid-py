@@ -1,0 +1,2427 @@
+# Runs and the commands that follow, for the step kind map.
+entries:
+
+- id: decide-map-of-nothing
+  rules: [I-MAP-1, I-ROUTE-1]
+  reason: An empty list is joined with every count 0 and completes with an empty list in the reaction that enters the step, and the body is never entered.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:4d3fd173708bea7fc4679ca78b56f3755184ce17daec488c674e5e13b81d7aee'}
+        input: {ids: []}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: start-map
+        cause: 1
+        activation: each#1
+        items: []
+        concurrency: 2
+      - type: join-map
+        cause: 1
+        activation: each#1
+        completed: 0
+        failed: 0
+        cancelled: 0
+      - type: complete-step
+        cause: 1
+        activation: each#1
+        attempt: 1
+        output: []
+      - type: schedule-step
+        cause: 5
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 5
+        activation: done#1
+        attempt: 1
+        output: {texts: []}
+      - {type: complete-run, cause: 7, output: {texts: []}}
+
+- id: decide-map-unbounded
+  rules: [I-MAP-1, I-MAP-2, I-ENTER-3, I-TIMEOUT-1]
+  reason: Every item starts at once with its own item under the name of as; the timeout timer comes before the fan-out, and an unbounded step records no concurrency.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              as: sample
+              concurrency: unbounded
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ sample }"}
+                    next: kept
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:d462f2719f070dd725a2caec90f303a09e5ea56ac9b074e39202c3eb8957d6e6'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - {type: start-timer, cause: 1, timer: each#1/timeout, duration: 3600000}
+      - {type: start-map, cause: 1, activation: each#1, items: [a, b, c]}
+      - type: schedule-step
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: schedule-step
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: schedule-step
+        cause: 1
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+
+- id: decide-map-concurrency-limits-the-entry
+  rules: [I-MAP-1, I-ENTER-1, I-ENTER-3]
+  reason: Two items start, the third waits, and each item step starts its own timeout timer right after it is scheduled.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                    timeout: 1m
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:5dd0b08b0d9a088b9709c1b176e33b9785557424523b985206b949ac5e35c48d'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - {type: start-timer, cause: 1, timer: each#1/timeout, duration: 3600000}
+      - type: start-map
+        cause: 1
+        activation: each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: schedule-step
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: start-timer
+        cause: 1
+        timer: each#1[0]/read#1/timeout
+        duration: 60000
+      - type: schedule-step
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: start-timer
+        cause: 1
+        timer: each#1[1]/read#1/timeout
+        duration: 60000
+
+- id: decide-map-next-item-starts
+  rules: [I-MAP-3, I-END-3, I-STATE-5]
+  reason: Item 1 completes first, so the lowest item not yet started, 2, begins; only the timer of the step that completed is cancelled, not the timers of the map step or of item 0.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                    timeout: 1m
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:5dd0b08b0d9a088b9709c1b176e33b9785557424523b985206b949ac5e35c48d'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 9, timer: 'each#1[1]/read#1/timeout'}
+      - type: schedule-step
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: schedule-step
+        cause: 12
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: start-timer
+        cause: 12
+        timer: each#1[2]/read#1/timeout
+        duration: 60000
+
+- id: decide-map-waits-for-the-first-item
+  rules: [I-MAP-3, I-STATE-3]
+  reason: Every item has started and item 0 still runs, so the completion of item 2 starts nothing and joins nothing.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                    timeout: 1m
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:5dd0b08b0d9a088b9709c1b176e33b9785557424523b985206b949ac5e35c48d'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+      - type: timer.cancelled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        timer: each#1[1]/read#1/timeout
+      - type: step.scheduled
+        sequence: 11
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 12
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: step.scheduled
+        sequence: 13
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: timer.started
+        sequence: 14
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        timer: each#1[2]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:01Z'
+      - type: step.completed
+        sequence: 15
+        time: '2026-05-04T08:00:02Z'
+        activation: each#1[2]/read#1
+        attempt: 1
+        output: {text: C}
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 15, timer: 'each#1[2]/read#1/timeout'}
+      - type: schedule-step
+        cause: 15
+        activation: each#1[2]/kept#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 15
+        activation: each#1[2]/kept#1
+        attempt: 1
+        output: C
+
+- id: decide-map-output-in-index-order
+  rules: [I-MAP-3, I-MAP-5, I-MAP-7, I-MAP-8, I-ROUTE-1]
+  reason: Item 0 ended last, but the output lists the results by index; the timeout timer of the map step is cancelled when its own completion is routed.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                    timeout: 1m
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:5dd0b08b0d9a088b9709c1b176e33b9785557424523b985206b949ac5e35c48d'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+      - type: timer.cancelled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        timer: each#1[1]/read#1/timeout
+      - type: step.scheduled
+        sequence: 11
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 12
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: step.scheduled
+        sequence: 13
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: timer.started
+        sequence: 14
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        timer: each#1[2]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:01Z'
+      - type: step.completed
+        sequence: 15
+        time: '2026-05-04T08:00:02Z'
+        activation: each#1[2]/read#1
+        attempt: 1
+        output: {text: C}
+      - type: timer.cancelled
+        sequence: 16
+        time: '2026-05-04T08:00:02Z'
+        cause: 15
+        timer: each#1[2]/read#1/timeout
+      - type: step.scheduled
+        sequence: 17
+        time: '2026-05-04T08:00:02Z'
+        cause: 15
+        activation: each#1[2]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 18
+        time: '2026-05-04T08:00:02Z'
+        cause: 15
+        activation: each#1[2]/kept#1
+        attempt: 1
+        output: C
+      - type: step.completed
+        sequence: 19
+        time: '2026-05-04T08:00:03Z'
+        activation: each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 19, timer: 'each#1[0]/read#1/timeout'}
+      - type: schedule-step
+        cause: 19
+        activation: each#1[0]/kept#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 19
+        activation: each#1[0]/kept#1
+        attempt: 1
+        output: A
+      - type: join-map
+        cause: 22
+        activation: each#1
+        completed: 3
+        failed: 0
+        cancelled: 0
+      - type: complete-step
+        cause: 22
+        activation: each#1
+        attempt: 1
+        output: [A, B, C]
+      - {type: cancel-timer, cause: 24, timer: each#1/timeout}
+      - type: schedule-step
+        cause: 24
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 24
+        activation: done#1
+        attempt: 1
+        output: {texts: [A, B, C]}
+      - {type: complete-run, cause: 27, output: {texts: [A, B, C]}}
+
+- id: decide-map-item-fails
+  rules: [I-MAP-4, I-MAP-7, I-CANCEL-1, I-SCOPE-2, I-MAP-8]
+  reason: The failed item cancels the one still running with the reason join, the counts add up to the three items, and the map step fails with the error of the item unchanged, which fails the run.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                    timeout: 1m
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:5dd0b08b0d9a088b9709c1b176e33b9785557424523b985206b949ac5e35c48d'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+      - type: timer.cancelled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        timer: each#1[1]/read#1/timeout
+      - type: step.scheduled
+        sequence: 11
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 12
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: step.scheduled
+        sequence: 13
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: timer.started
+        sequence: 14
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        timer: each#1[2]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:01Z'
+      - type: step.failed
+        sequence: 15
+        time: '2026-05-04T08:00:02Z'
+        activation: each#1[2]/read#1
+        attempt: 1
+        error: {type: unavailable, message: No link.}
+  expect:
+    commands:
+      - {type: cancel-timer, cause: 15, timer: 'each#1[2]/read#1/timeout'}
+      - {type: cancel-timer, cause: 15, timer: 'each#1[0]/read#1/timeout'}
+      - type: cancel-step
+        cause: 15
+        activation: each#1[0]/read#1
+        reason: join
+      - type: join-map
+        cause: 15
+        activation: each#1
+        completed: 1
+        failed: 1
+        cancelled: 1
+      - type: fail-step
+        cause: 15
+        activation: each#1
+        attempt: 1
+        error: {type: unavailable, message: No link.}
+      - {type: cancel-timer, cause: 20, timer: each#1/timeout}
+      - type: fail-run
+        cause: 20
+        error: {type: unavailable, message: No link.}
+
+- id: decide-map-item-times-out
+  rules: [I-TIMEOUT-2, I-SKILL-4, I-MAP-4, I-ERROR-1]
+  reason: The timeout of a step inside an item fails that step first; the item fails in the reaction to it, with the causes of that failure.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                    timeout: 1m
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:5dd0b08b0d9a088b9709c1b176e33b9785557424523b985206b949ac5e35c48d'}
+        input: {ids: [a, b, c]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[0]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: timer.started
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1[1]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+      - type: timer.cancelled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        timer: each#1[1]/read#1/timeout
+      - type: step.scheduled
+        sequence: 11
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 12
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: step.scheduled
+        sequence: 13
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: timer.started
+        sequence: 14
+        time: '2026-05-04T08:00:01Z'
+        cause: 12
+        timer: each#1[2]/read#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:01Z'
+      - type: timer.fired
+        sequence: 15
+        time: '2026-05-04T08:01:00Z'
+        timer: each#1[0]/read#1/timeout
+  expect:
+    commands:
+      - type: fail-step
+        cause: 15
+        activation: each#1[0]/read#1
+        attempt: 1
+        error: {type: timeout}
+      - {type: cancel-timer, cause: 16, timer: 'each#1[2]/read#1/timeout'}
+      - type: cancel-step
+        cause: 16
+        activation: each#1[2]/read#1
+        reason: join
+      - type: join-map
+        cause: 16
+        activation: each#1
+        completed: 1
+        failed: 1
+        cancelled: 1
+      - type: fail-step
+        cause: 16
+        activation: each#1
+        attempt: 1
+        error: {type: timeout}
+      - {type: cancel-timer, cause: 20, timer: each#1/timeout}
+      - {type: fail-run, cause: 20, error: {type: timeout}}
+
+- id: decide-map-times-out
+  rules: [I-MAP-6, I-MAP-7, I-TIMEOUT-2, I-CANCEL-1, I-ERROR-1]
+  reason: The running items are cancelled with the reason timeout in the order in which they were scheduled, the item that never started counts as cancelled, and the failure is routed by onError.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.each.error.type }"}
+              next: noted
+            noted: {kind: end, output: {texts: []}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:2b889327c75e377f1074077344159076b74b209210c8bd5bf38d2c6dc9839e39'}
+        input: {ids: [a, b, c, d]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c, d]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: step.completed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: step.scheduled
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        cause: 7
+        activation: each#1[0]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 7
+        activation: each#1[0]/kept#1
+        attempt: 1
+        output: A
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: timer.fired
+        sequence: 11
+        time: '2026-05-04T08:01:00Z'
+        timer: each#1/timeout
+  expect:
+    commands:
+      - type: cancel-step
+        cause: 11
+        activation: each#1[1]/read#1
+        reason: timeout
+      - type: cancel-step
+        cause: 11
+        activation: each#1[2]/read#1
+        reason: timeout
+      - type: join-map
+        cause: 11
+        activation: each#1
+        completed: 1
+        failed: 0
+        cancelled: 3
+      - type: fail-step
+        cause: 11
+        activation: each#1
+        attempt: 1
+        error: {type: timeout}
+      - type: schedule-step
+        cause: 15
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+
+- id: decide-map-stale-item-result
+  rules: [I-STATE-4, I-REACT-4, I-CANCEL-1]
+  reason: 'The item was cancelled before its result arrived, so the result is stale: no item starts and the map step does not join again.'
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1m
+              onError: note
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.each.error.type }"}
+              next: noted
+            noted: {kind: end, output: {texts: []}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:2b889327c75e377f1074077344159076b74b209210c8bd5bf38d2c6dc9839e39'}
+        input: {ids: [a, b, c, d]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: each#1/timeout
+        duration: 60000
+        fireAt: '2026-05-04T08:01:00Z'
+      - type: map.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b, c, d]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: step.completed
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: step.scheduled
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        cause: 7
+        activation: each#1[0]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 7
+        activation: each#1[0]/kept#1
+        attempt: 1
+        output: A
+      - type: step.scheduled
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 9
+        activation: each#1[2]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: c}
+        invocation: {idempotencyKey: 'run-7/each#1[2]/read#1'}
+      - type: timer.fired
+        sequence: 11
+        time: '2026-05-04T08:01:00Z'
+        timer: each#1/timeout
+      - type: step.cancelled
+        sequence: 12
+        time: '2026-05-04T08:01:00Z'
+        cause: 11
+        activation: each#1[1]/read#1
+        reason: timeout
+      - type: step.cancelled
+        sequence: 13
+        time: '2026-05-04T08:01:00Z'
+        cause: 11
+        activation: each#1[2]/read#1
+        reason: timeout
+      - type: map.joined
+        sequence: 14
+        time: '2026-05-04T08:01:00Z'
+        cause: 11
+        activation: each#1
+        completed: 1
+        failed: 0
+        cancelled: 3
+      - type: step.failed
+        sequence: 15
+        time: '2026-05-04T08:01:00Z'
+        cause: 11
+        activation: each#1
+        attempt: 1
+        error: {type: timeout}
+      - type: step.scheduled
+        sequence: 16
+        time: '2026-05-04T08:01:00Z'
+        cause: 15
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+      - type: step.completed
+        sequence: 17
+        time: '2026-05-04T08:01:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+  expect: {commands: []}
+
+- id: decide-map-items-fail
+  rules: [I-MAP-1, I-ERROR-3, I-ERROR-1, I-ENTER-3]
+  reason: The list of items cannot be evaluated because the index is past the end, so the step fails without a timer, without a fan-out and without a join.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties:
+              lots: {type: array, items: {type: array, items: {type: string}}}
+              pick: {type: integer}
+            required: [lots, pick]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.lots[input.pick] }"
+              concurrency: 1
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: kept
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              timeout: 1m
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:8ea193497c263341cd884f270945c968617b61324eca4ed383c7d6ec80466476'}
+        input: {lots: [[a]], pick: 1}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: fail-step
+        cause: 1
+        activation: each#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX303}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX303}}
+
+- id: decide-map-item-reads-its-own-steps
+  rules: [I-STATE-8, I-MAP-2, I-WAIT-6, I-STATE-3]
+  reason: The wait of item 1 was scheduled first and takes the signal, and the item reads the output of its own read step, not the later one of item 0.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: hold
+                  hold:
+                    kind: wait
+                    until:
+                      type: signal
+                      signal: go
+                      payload:
+                        type: object
+                        properties: {id: {type: string}}
+                        required: [id]
+                        additionalProperties: false
+                    next: check
+                  check:
+                    kind: branch
+                    cases: [{when: "${ steps.hold.output.id == item }", next: kept}]
+                    default: read
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:6f581c782fa7be9d0db57ad825a72b560f394d6191dd83849ea73223acbb8609'}
+        input: {ids: [a, b]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: map.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: step.completed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: each#1[1]/hold#1
+        attempt: 1
+        kind: wait
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:02Z'
+        activation: each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:02Z'
+        cause: 8
+        activation: each#1[0]/hold#1
+        attempt: 1
+        kind: wait
+      - type: signal.received
+        sequence: 10
+        time: '2026-05-04T08:00:03Z'
+        name: go
+        payload: {id: b}
+  expect:
+    commands:
+      - type: complete-step
+        cause: 10
+        activation: each#1[1]/hold#1
+        attempt: 1
+        output: {id: b}
+        signal: 10
+      - type: schedule-step
+        cause: 11
+        activation: each#1[1]/check#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 11
+        activation: each#1[1]/check#1
+        attempt: 1
+        next: kept
+      - type: schedule-step
+        cause: 13
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 13
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+
+- id: decide-map-visits-count-per-item
+  rules: [E-ID-4, I-ENTER-1, I-STATE-8, E-KEY-1]
+  reason: The loop leads item 0 back to its read step for the second time, so the visit is 2 in this item, whatever happened in the other.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: 2
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: hold
+                  hold:
+                    kind: wait
+                    until:
+                      type: signal
+                      signal: go
+                      payload:
+                        type: object
+                        properties: {id: {type: string}}
+                        required: [id]
+                        additionalProperties: false
+                    next: check
+                  check:
+                    kind: branch
+                    cases: [{when: "${ steps.hold.output.id == item }", next: kept}]
+                    default: read
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:6f581c782fa7be9d0db57ad825a72b560f394d6191dd83849ea73223acbb8609'}
+        input: {ids: [a, b]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: map.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b]
+        concurrency: 2
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: step.completed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: each#1[1]/hold#1
+        attempt: 1
+        kind: wait
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:02Z'
+        activation: each#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:02Z'
+        cause: 8
+        activation: each#1[0]/hold#1
+        attempt: 1
+        kind: wait
+      - type: signal.received
+        sequence: 10
+        time: '2026-05-04T08:00:03Z'
+        name: go
+        payload: {id: b}
+      - type: step.completed
+        sequence: 11
+        time: '2026-05-04T08:00:03Z'
+        cause: 10
+        activation: each#1[1]/hold#1
+        attempt: 1
+        output: {id: b}
+        signal: 10
+      - type: step.scheduled
+        sequence: 12
+        time: '2026-05-04T08:00:03Z'
+        cause: 11
+        activation: each#1[1]/check#1
+        attempt: 1
+        kind: branch
+      - type: step.completed
+        sequence: 13
+        time: '2026-05-04T08:00:03Z'
+        cause: 11
+        activation: each#1[1]/check#1
+        attempt: 1
+        next: kept
+      - type: step.scheduled
+        sequence: 14
+        time: '2026-05-04T08:00:03Z'
+        cause: 13
+        activation: each#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 15
+        time: '2026-05-04T08:00:03Z'
+        cause: 13
+        activation: each#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: signal.received
+        sequence: 16
+        time: '2026-05-04T08:00:04Z'
+        name: go
+        payload: {id: b}
+  expect:
+    commands:
+      - type: complete-step
+        cause: 16
+        activation: each#1[0]/hold#1
+        attempt: 1
+        output: {id: b}
+        signal: 16
+      - type: schedule-step
+        cause: 17
+        activation: each#1[0]/check#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 17
+        activation: each#1[0]/check#1
+        attempt: 1
+        next: read
+      - type: schedule-step
+        cause: 19
+        activation: each#1[0]/read#2
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#2'}
+
+- id: decide-map-inside-a-map
+  rules: [I-MAP-1, I-MAP-2, I-MAP-3, I-STATE-8, E-ID-4]
+  reason: The last cell completes the inner map, which completes the first row and starts the second, whose cell reads the items of both enclosing maps.
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties:
+              lab: {type: string}
+              rows: {type: array, items: {type: array, items: {type: string}}}
+            required: [lab, rows]
+            additionalProperties: false
+          output:
+            type: object
+            properties:
+              texts: {type: array, items: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          start: outer
+          steps:
+            outer:
+              kind: map
+              items: "${ input.rows }"
+              as: row
+              concurrency: 1
+              body:
+                start: inner
+                steps:
+                  inner:
+                    kind: map
+                    items: "${ row }"
+                    as: cell
+                    concurrency: unbounded
+                    body:
+                      start: read
+                      steps:
+                        read:
+                          kind: skill
+                          uses: read@^1.0
+                          with: {id: "${ input.lab + row[0] + cell }"}
+                          next: kept
+                        kept: {kind: end, output: "${ steps.read.output.text }"}
+                    next: summed
+                  summed: {kind: end, output: "${ steps.inner.output }"}
+              next: done
+            done: {kind: end, output: {texts: "${ steps.outer.output }"}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:0f543089aca5f9b995c369f494d355ac1556c1fe06f50486127b7a3aea092ed8'}
+        input: {lab: L, rows: [[a, b], [c]]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: outer#1
+        attempt: 1
+        kind: map
+      - type: map.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: outer#1
+        items: [[a, b], [c]]
+        concurrency: 1
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: outer#1[0]/inner#1
+        attempt: 1
+        kind: map
+      - type: map.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: outer#1[0]/inner#1
+        items: [a, b]
+      - type: step.scheduled
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: outer#1[0]/inner#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: Laa}
+        invocation: {idempotencyKey: 'run-7/outer#1[0]/inner#1[0]/read#1'}
+      - type: step.scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: outer#1[0]/inner#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: Lab}
+        invocation: {idempotencyKey: 'run-7/outer#1[0]/inner#1[1]/read#1'}
+      - type: step.completed
+        sequence: 8
+        time: '2026-05-04T08:00:01Z'
+        activation: outer#1[0]/inner#1[0]/read#1
+        attempt: 1
+        output: {text: A}
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: outer#1[0]/inner#1[0]/kept#1
+        attempt: 1
+        kind: end
+      - type: step.completed
+        sequence: 10
+        time: '2026-05-04T08:00:01Z'
+        cause: 8
+        activation: outer#1[0]/inner#1[0]/kept#1
+        attempt: 1
+        output: A
+      - type: step.completed
+        sequence: 11
+        time: '2026-05-04T08:00:02Z'
+        activation: outer#1[0]/inner#1[1]/read#1
+        attempt: 1
+        output: {text: B}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 11
+        activation: outer#1[0]/inner#1[1]/kept#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 11
+        activation: outer#1[0]/inner#1[1]/kept#1
+        attempt: 1
+        output: B
+      - type: join-map
+        cause: 13
+        activation: outer#1[0]/inner#1
+        completed: 2
+        failed: 0
+        cancelled: 0
+      - type: complete-step
+        cause: 13
+        activation: outer#1[0]/inner#1
+        attempt: 1
+        output: [A, B]
+      - type: schedule-step
+        cause: 15
+        activation: outer#1[0]/summed#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 15
+        activation: outer#1[0]/summed#1
+        attempt: 1
+        output: [A, B]
+      - type: schedule-step
+        cause: 17
+        activation: outer#1[1]/inner#1
+        attempt: 1
+        kind: map
+      - type: start-map
+        cause: 17
+        activation: outer#1[1]/inner#1
+        items: [c]
+      - type: schedule-step
+        cause: 17
+        activation: outer#1[1]/inner#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: Lcc}
+        invocation: {idempotencyKey: 'run-7/outer#1[1]/inner#1[0]/read#1'}

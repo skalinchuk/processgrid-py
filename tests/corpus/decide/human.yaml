@@ -1,0 +1,1196 @@
+# Runs and the commands that follow, for the step kind human.
+entries:
+
+- id: decide-human-entry
+  rules: [I-HUMAN-1, I-HUMAN-6, E-ID-7, E-ID-8]
+  reason: The assignee that evaluates to one already listed is dropped and keeps its first position; the due timer starts before the deadline, and the timeout of the task is not a step timeout.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: create-human-task
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - {type: start-timer, cause: 1, timer: ask#1/due, duration: 3600000}
+      - type: start-timer
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+
+- id: decide-human-claim-decides-nothing
+  rules: [I-HUMAN-4, I-STATE-4]
+  reason: Who claimed the task changes who may answer it, which the engine checks, and nothing the interpreter decides.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: human-task.claimed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: ask#1
+        by: group:bench
+  expect: {commands: []}
+
+- id: decide-human-overdue
+  rules: [I-HUMAN-7, I-STATE-6]
+  reason: 'Past its due time the task is marked overdue and nothing else changes: it stays open and its deadline keeps running.'
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: human-task.claimed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: ask#1
+        by: group:bench
+      - type: timer.fired
+        sequence: 7
+        time: '2026-05-04T09:00:00Z'
+        timer: ask#1/due
+  expect: {commands: [{type: mark-human-task-overdue, cause: 7, activation: ask#1}]}
+
+- id: decide-human-escalates
+  rules: [I-HUMAN-3, I-HUMAN-1]
+  reason: The assignees of the escalation replace the first ones, each once in the order of first appearance, and the deadline of level 1 starts with the timeout of the escalation.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: human-task.claimed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: ask#1
+        by: group:bench
+      - type: timer.fired
+        sequence: 7
+        time: '2026-05-04T09:00:00Z'
+        timer: ask#1/due
+      - type: human-task.overdue
+        sequence: 8
+        time: '2026-05-04T09:00:00Z'
+        cause: 7
+        activation: ask#1
+      - type: timer.fired
+        sequence: 9
+        time: '2026-05-05T08:00:00Z'
+        timer: ask#1/deadline-0
+  expect:
+    commands:
+      - type: escalate-human-task
+        cause: 9
+        activation: ask#1
+        level: 1
+        assignees: ['user:ada', 'group:leads']
+      - type: start-timer
+        cause: 9
+        timer: ask#1/deadline-1
+        duration: 7200000
+
+- id: decide-human-escalation-times-out
+  rules: [I-HUMAN-3, I-HUMAN-6, I-ERROR-1]
+  reason: 'The task is escalated only once: when the second deadline passes, the task is closed at level 1 and the step fails with the type timeout.'
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: human-task.claimed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: ask#1
+        by: group:bench
+      - type: timer.fired
+        sequence: 7
+        time: '2026-05-04T09:00:00Z'
+        timer: ask#1/due
+      - type: human-task.overdue
+        sequence: 8
+        time: '2026-05-04T09:00:00Z'
+        cause: 7
+        activation: ask#1
+      - type: timer.fired
+        sequence: 9
+        time: '2026-05-05T08:00:00Z'
+        timer: ask#1/deadline-0
+      - type: human-task.escalated
+        sequence: 10
+        time: '2026-05-05T08:00:00Z'
+        cause: 9
+        activation: ask#1
+        level: 1
+        assignees: ['user:ada', 'group:leads']
+      - type: timer.started
+        sequence: 11
+        time: '2026-05-05T08:00:00Z'
+        cause: 9
+        timer: ask#1/deadline-1
+        duration: 7200000
+        fireAt: '2026-05-05T10:00:00Z'
+      - type: timer.fired
+        sequence: 12
+        time: '2026-05-05T10:00:00Z'
+        timer: ask#1/deadline-1
+  expect:
+    commands:
+      - {type: time-out-human-task, cause: 12, activation: ask#1, level: 1}
+      - type: fail-step
+        cause: 12
+        activation: ask#1
+        attempt: 1
+        error: {type: timeout}
+      - {type: fail-run, cause: 14, error: {type: timeout}}
+
+- id: decide-human-answer-after-escalation
+  rules: [I-HUMAN-2, I-STATE-5, I-ROUTE-1]
+  reason: The answer completes the step; of its timers only the second deadline still runs, so only that one is cancelled.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: human-task.claimed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: ask#1
+        by: group:bench
+      - type: timer.fired
+        sequence: 7
+        time: '2026-05-04T09:00:00Z'
+        timer: ask#1/due
+      - type: human-task.overdue
+        sequence: 8
+        time: '2026-05-04T09:00:00Z'
+        cause: 7
+        activation: ask#1
+      - type: timer.fired
+        sequence: 9
+        time: '2026-05-05T08:00:00Z'
+        timer: ask#1/deadline-0
+      - type: human-task.escalated
+        sequence: 10
+        time: '2026-05-05T08:00:00Z'
+        cause: 9
+        activation: ask#1
+        level: 1
+        assignees: ['user:ada', 'group:leads']
+      - type: timer.started
+        sequence: 11
+        time: '2026-05-05T08:00:00Z'
+        cause: 9
+        timer: ask#1/deadline-1
+        duration: 7200000
+        fireAt: '2026-05-05T10:00:00Z'
+      - type: human-task.answered
+        sequence: 12
+        time: '2026-05-05T08:00:01Z'
+        activation: ask#1
+        by: group:leads
+        answer: {ok: false}
+  expect:
+    commands:
+      - type: complete-step
+        cause: 12
+        activation: ask#1
+        attempt: 1
+        output: {ok: false}
+      - {type: cancel-timer, cause: 13, timer: ask#1/deadline-1}
+      - type: schedule-step
+        cause: 13
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 13
+        activation: done#1
+        attempt: 1
+        output: {ok: false}
+      - {type: complete-run, cause: 16, output: {ok: false}}
+
+- id: decide-human-answer-cancels-its-timers
+  rules: [I-HUMAN-2, I-HUMAN-6, I-ROUTE-1]
+  reason: The step completes with the answer first, and its due timer and its deadline are cancelled in the order in which they started when the completion is routed.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check ${ input.n } of ${ input.n > 1 }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees:
+                - user:ada
+                - group:bench
+                - "${ input.by }"
+                - "${ 'user:b' + string(input.n) }"
+              next: done
+              instructions: For ${ input.by }.
+              dueIn: 1h
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ["${ input.by }", 'group:leads', 'user:ada']
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:7e99f27d1009c56e14d63058b07b32b62fe4599e5bfff25550527d14b255537b'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check 2 of true
+        instructions: For user:ada.
+        assignees: ['user:ada', 'group:bench', 'user:b2']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: human-task.claimed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: ask#1
+        by: group:bench
+      - type: human-task.answered
+        sequence: 7
+        time: '2026-05-04T08:00:02Z'
+        activation: ask#1
+        by: group:bench
+        answer: {ok: true}
+  expect:
+    commands:
+      - type: complete-step
+        cause: 7
+        activation: ask#1
+        attempt: 1
+        output: {ok: true}
+      - {type: cancel-timer, cause: 8, timer: ask#1/due}
+      - {type: cancel-timer, cause: 8, timer: ask#1/deadline-0}
+      - type: schedule-step
+        cause: 8
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 8
+        activation: done#1
+        attempt: 1
+        output: {ok: true}
+      - {type: complete-run, cause: 12, output: {ok: true}}
+
+- id: decide-human-timeout-completes
+  rules: [I-HUMAN-3, I-ROUTE-1]
+  reason: The task is closed at level 0 and the step completes with the answer that onTimeout gives; the due timer, which is later than the deadline, is cancelled when the step is routed.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              dueIn: 1d
+              timeout: 1h
+              onTimeout: {action: complete, answer: {ok: "${ input.n > 5 }"}}
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:a811ae500c8c22fa2f7e41014abab1dc0bbd4e5b89f596705ead1e86cf6be8d1'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T09:00:00Z'
+        timer: ask#1/deadline-0
+  expect:
+    commands:
+      - {type: time-out-human-task, cause: 6, activation: ask#1, level: 0}
+      - type: complete-step
+        cause: 6
+        activation: ask#1
+        attempt: 1
+        output: {ok: false}
+      - {type: cancel-timer, cause: 8, timer: ask#1/due}
+      - type: schedule-step
+        cause: 8
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 8
+        activation: done#1
+        attempt: 1
+        output: {ok: false}
+      - {type: complete-run, cause: 11, output: {ok: false}}
+
+- id: decide-human-timeout-fails-by-default
+  rules: [I-HUMAN-3, I-ERROR-1, I-HUMAN-6]
+  reason: 'Without onTimeout the action is fail: the task is closed, the step fails, its due timer is cancelled and onError routes the failure.'
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              dueIn: 1d
+              timeout: 1h
+              onError: late
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+            late: {kind: end, output: {ok: "${ steps.ask.error.type != 'timeout' }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:b9b1b4a883268968c9bebb90f233223c7179c4d93497c1daae9dbf71ce9d35e0'}
+        input: {by: 'user:ada', "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-04T09:00:00Z'
+        timer: ask#1/deadline-0
+  expect:
+    commands:
+      - {type: time-out-human-task, cause: 6, activation: ask#1, level: 0}
+      - type: fail-step
+        cause: 6
+        activation: ask#1
+        attempt: 1
+        error: {type: timeout}
+      - {type: cancel-timer, cause: 8, timer: ask#1/due}
+      - type: schedule-step
+        cause: 8
+        activation: late#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 8
+        activation: late#1
+        attempt: 1
+        output: {ok: false}
+      - {type: complete-run, cause: 11, output: {ok: false}}
+
+- id: decide-human-assignee-is-no-principal
+  rules: [I-HUMAN-1, E-ID-9, I-ERROR-3]
+  reason: The evaluated assignee lacks the prefix of a user or a group, so the step fails with input-invalid and creates no task, not even for the valid assignee.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench', "${ input.by }"]
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:ea435105deee8836fecfc67a30ca201e2a6d680144d91f4de8b9a8f7cb5e7244'}
+        input: {by: ada, "n": 2}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: fail-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        error: {type: input-invalid}
+      - {type: fail-run, cause: 3, error: {type: input-invalid}}
+
+- id: decide-human-title-fails
+  rules: [I-HUMAN-1, I-ERROR-3]
+  reason: The title cannot be evaluated, so there is no task and no timer.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Slot ${ 8 / input.n }
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              timeout: 1h
+              dueIn: 1m
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:eb1eec76d4be0ceeca3796e38ab870da9889629c755998b3de049459333a1d89'}
+        input: {by: 'user:ada', "n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: fail-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX301}}
+
+- id: decide-human-instructions-fail
+  rules: [I-HUMAN-1, I-ERROR-3]
+  reason: The title can be evaluated but the instructions cannot, so there is no task and no timer.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              instructions: Slot ${ 8 / input.n }
+              timeout: 1h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:058c97ee6cd97556798f639a0c250b4f238524cb27028bbb7ed87e65d13d5f90'}
+        input: {by: 'user:ada', "n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: fail-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX301}}
+
+- id: decide-human-assignee-fails
+  rules: [I-HUMAN-1, I-ERROR-3]
+  reason: One assignee cannot be evaluated, so there is no task for the other one either, and the error is the evaluation error, not input-invalid.
+  given:
+    manifests:
+      processes/asking.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: asking, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}, "n": {type: integer}}
+            required: [by, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench', "${ 'user:' + string(8 / input.n) }"]
+              next: done
+              timeout: 1h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: asking, version: 1.0.0, digest: 'sha256:0cf31e7b7d4a76b3d51b620f63163061ea7c6c45b70273566249a01d9041eabb'}
+        input: {by: 'user:ada', "n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        kind: human
+      - type: fail-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX301}}

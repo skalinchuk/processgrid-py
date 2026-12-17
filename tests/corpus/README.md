@@ -60,3 +60,7 @@ An entry is never removed or changed to make the engine pass.
 ## The static-rule corpus
 
 [`static/`](static) holds worlds of manifests, each with the verdict that the catalogue of static validation gives for it. Its format, its provenance and the triage of a disagreement are in [its README](static/README.md). [`test_static_corpus.py`](test_static_corpus.py) makes every world a world of the validator exactly as the `given` of a validation case, validates it with every rule and compares the diagnostics with the entry's `expect` by the comparison of a validation case of the conformance runner: code, pointer, source and severity, and `additionalDiagnostics`. An entry whose disagreement is a specification defect is listed there by id, with the text that decides it, as a strict expected failure; there is none.
+
+## The decide corpus
+
+[`decide/`](decide) holds runs so far, each the manifests and the history of a run, with the complete list of commands that the semantics of the specification give for it. Its format, its provenance and the triage of a disagreement are in [its README](decide/README.md).

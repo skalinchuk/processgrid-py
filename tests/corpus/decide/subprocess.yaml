@@ -1,0 +1,1339 @@
+# Runs and the commands that follow, for the step kind subprocess.
+entries:
+
+- id: decide-subprocess-entry
+  rules: [I-SUB-1, I-ENTER-3, E-KEY-4, E-ID-2, I-RUN-3]
+  reason: The step is scheduled with its input but without an invocation, the timeout timer starts before the child run, and the child run is the first of this run.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3, backoff: {delay: 10s}}
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:17de82442735adf52fda70f01c7c6bfadb3ae2eb60ff2e91c5643d5c3bcb343e'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - {type: start-timer, cause: 1, timer: weigh#1/timeout, duration: 7200000}
+      - type: start-subprocess
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+        input: {id: S-1}
+
+- id: decide-subprocess-failure-is-retried
+  rules: [I-SUB-3, I-RETRY-1, I-RETRY-2, I-ERROR-1, I-RETRY-3]
+  reason: The attempt fails with the error of the child run, and without retryOn every failure is retried, a cancelled child included; the timeout timer keeps running.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3, backoff: {delay: 10s}}
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:17de82442735adf52fda70f01c7c6bfadb3ae2eb60ff2e91c5643d5c3bcb343e'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: subprocess.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: subprocess.failed
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        runId: run-7~1
+        error: {type: cancelled}
+  expect:
+    commands:
+      - type: fail-step
+        cause: 5
+        activation: weigh#1
+        attempt: 1
+        error: {type: cancelled}
+      - type: schedule-retry
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        delay: 10000
+        timer: weigh#1/retry-2
+
+- id: decide-subprocess-retry-is-a-new-child
+  rules: [I-SUB-4, I-RETRY-4, E-ID-2, I-RETRY-1]
+  reason: The second attempt sends the input of the first to a new child run, whose number counts the child run started before.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3, backoff: {delay: 10s}}
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:17de82442735adf52fda70f01c7c6bfadb3ae2eb60ff2e91c5643d5c3bcb343e'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: subprocess.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: subprocess.failed
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        runId: run-7~1
+        error: {type: cancelled}
+      - type: step.failed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        cause: 5
+        activation: weigh#1
+        attempt: 1
+        error: {type: cancelled}
+      - type: step.retry-scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        delay: 10000
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:11Z'
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:00:11Z'
+        timer: weigh#1/retry-2
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: start-subprocess
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~2
+        input: {id: S-1}
+
+- id: decide-subprocess-times-out
+  rules: [I-SUB-5, I-TIMEOUT-2, I-RETRY-2, I-STATE-7]
+  reason: Only the child run of the current attempt is asked to cancel, the failure is recorded for attempt 2, and it is final although a third attempt is allowed.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3, backoff: {delay: 10s}}
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:17de82442735adf52fda70f01c7c6bfadb3ae2eb60ff2e91c5643d5c3bcb343e'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: subprocess.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: subprocess.failed
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        runId: run-7~1
+        error: {type: cancelled}
+      - type: step.failed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        cause: 5
+        activation: weigh#1
+        attempt: 1
+        error: {type: cancelled}
+      - type: step.retry-scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        delay: 10000
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:11Z'
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:00:11Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:11Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: subprocess.started
+        sequence: 10
+        time: '2026-05-04T08:00:11Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~2
+      - type: timer.fired
+        sequence: 11
+        time: '2026-05-04T10:00:00Z'
+        timer: weigh#1/timeout
+  expect:
+    commands:
+      - type: cancel-subprocess
+        cause: 11
+        activation: weigh#1
+        attempt: 2
+        runId: run-7~2
+      - type: fail-step
+        cause: 11
+        activation: weigh#1
+        attempt: 2
+        error: {type: timeout}
+      - type: schedule-step
+        cause: 13
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+
+- id: decide-subprocess-stale-completion
+  rules: [I-STATE-4, I-REACT-4, I-STATE-7, E-HIST-7]
+  reason: The child run completed before its cancellation reached it, but the step has already timed out, so its result is stale.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3, backoff: {delay: 10s}}
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:17de82442735adf52fda70f01c7c6bfadb3ae2eb60ff2e91c5643d5c3bcb343e'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: subprocess.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: subprocess.failed
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        runId: run-7~1
+        error: {type: cancelled}
+      - type: step.failed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        cause: 5
+        activation: weigh#1
+        attempt: 1
+        error: {type: cancelled}
+      - type: step.retry-scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        delay: 10000
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:11Z'
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:00:11Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:11Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: subprocess.started
+        sequence: 10
+        time: '2026-05-04T08:00:11Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~2
+      - type: timer.fired
+        sequence: 11
+        time: '2026-05-04T10:00:00Z'
+        timer: weigh#1/timeout
+      - type: subprocess.cancel-requested
+        sequence: 12
+        time: '2026-05-04T10:00:00Z'
+        cause: 11
+        activation: weigh#1
+        attempt: 2
+        runId: run-7~2
+      - type: step.failed
+        sequence: 13
+        time: '2026-05-04T10:00:00Z'
+        cause: 11
+        activation: weigh#1
+        attempt: 2
+        error: {type: timeout}
+      - type: step.scheduled
+        sequence: 14
+        time: '2026-05-04T10:00:00Z'
+        cause: 13
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: timeout}
+        invocation: {idempotencyKey: run-7/note#1}
+      - type: subprocess.completed
+        sequence: 15
+        time: '2026-05-04T10:00:01Z'
+        activation: weigh#1
+        attempt: 2
+        runId: run-7~2
+        output: {grams: 3}
+  expect: {commands: []}
+
+- id: decide-subprocess-completes
+  rules: [I-SUB-2, I-ROUTE-1, I-STATE-5]
+  reason: The completion is recorded for the attempt whose child run completed, attempt 2, and the timeout timer that started with the first attempt is cancelled.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3, backoff: {delay: 10s}}
+              onError: note
+            done: {kind: end, output: {why: none}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.weigh.error.type }"}
+              next: noted
+            noted: {kind: end, output: {why: noted}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:17de82442735adf52fda70f01c7c6bfadb3ae2eb60ff2e91c5643d5c3bcb343e'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: weigh#1/timeout
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - type: subprocess.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~1
+      - type: subprocess.failed
+        sequence: 5
+        time: '2026-05-04T08:00:01Z'
+        activation: weigh#1
+        attempt: 1
+        runId: run-7~1
+        error: {type: cancelled}
+      - type: step.failed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        cause: 5
+        activation: weigh#1
+        attempt: 1
+        error: {type: cancelled}
+      - type: step.retry-scheduled
+        sequence: 7
+        time: '2026-05-04T08:00:01Z'
+        cause: 6
+        activation: weigh#1
+        attempt: 2
+        delay: 10000
+        timer: weigh#1/retry-2
+        fireAt: '2026-05-04T08:00:11Z'
+      - type: timer.fired
+        sequence: 8
+        time: '2026-05-04T08:00:11Z'
+        timer: weigh#1/retry-2
+      - type: step.scheduled
+        sequence: 9
+        time: '2026-05-04T08:00:11Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: subprocess.started
+        sequence: 10
+        time: '2026-05-04T08:00:11Z'
+        cause: 8
+        activation: weigh#1
+        attempt: 2
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~2
+      - type: subprocess.completed
+        sequence: 11
+        time: '2026-05-04T08:00:12Z'
+        activation: weigh#1
+        attempt: 2
+        runId: run-7~2
+        output: {grams: 3}
+  expect:
+    commands:
+      - type: complete-step
+        cause: 11
+        activation: weigh#1
+        attempt: 2
+        output: {grams: 3}
+      - {type: cancel-timer, cause: 12, timer: weigh#1/timeout}
+      - type: schedule-step
+        cause: 12
+        activation: done#1
+        attempt: 1
+        kind: end
+      - type: complete-step
+        cause: 12
+        activation: done#1
+        attempt: 1
+        output: {why: none}
+      - {type: complete-run, cause: 15, output: {why: none}}
+
+- id: decide-subprocess-detached
+  rules: [I-SUB-1, I-SUB-6, I-TIMEOUT-1, E-ID-2]
+  reason: A detached step completes in its entry with the identifier of its child and starts no timeout timer; the next step reads that identifier and starts the second child of the run.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {child: {type: string}}
+            required: [child]
+            additionalProperties: false
+          start: log
+          steps:
+            log:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ input.id }"}
+              next: weigh
+              mode: detached
+              timeout: 1m
+              retry: {maxAttempts: 3}
+            weigh:
+              kind: subprocess
+              uses: weighing@^1.0
+              with: {id: "${ steps.log.output.runId }"}
+              next: done
+            done: {kind: end, output: {child: "${ steps.log.output.runId }"}}
+      processes/weighing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: weighing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: skill
+              uses: weigh@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+            done: {kind: end, output: {grams: "${ steps.weigh.output.grams }"}}
+      skills/weigh.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: weigh, version: 1.0.0}
+        spec:
+          description: The skill weigh.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: weigh
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:01387b989017310c28ee8d5e8a3b09b50bb3df4fe5336d21a424d8dbd3cd1a99'}
+        input: {id: S-1}
+        pins:
+          - {from: lab, reference: weighing@^1.0, kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+          - {from: lab, reference: weigh@^1.0, kind: Skill, package: lab, name: weigh, version: 1.0.0, digest: 'sha256:01d198299875c28b17686252c23a6e52b2540341ebdae3ad965849f52fe084cc'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: log#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: S-1}
+      - type: start-subprocess
+        cause: 1
+        activation: log#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: detached
+        runId: run-7~1
+        input: {id: S-1}
+      - type: complete-step
+        cause: 1
+        activation: log#1
+        attempt: 1
+        output: {runId: run-7~1}
+      - type: schedule-step
+        cause: 4
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        input: {id: run-7~1}
+      - type: start-subprocess
+        cause: 4
+        activation: weigh#1
+        attempt: 1
+        process: {kind: Process, package: lab, name: weighing, version: 1.0.0, digest: 'sha256:a099f27cb984d97139426b1ec63fe0b56dad5e8dc987d5ec8218726109d00dad'}
+        mode: sync
+        runId: run-7~2
+        input: {id: run-7~1}
+
+- id: decide-subprocess-input-fails
+  rules: [I-ENTER-2, I-SUB-1, I-ERROR-3]
+  reason: The input of the child run cannot be evaluated, so no child run is started and the step fails, also when it is detached.
+  given:
+    manifests:
+      processes/intake.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: intake, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {slot: {type: string}}
+            required: [slot]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {grams: {type: integer}}
+            required: [grams]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: slotting@^1.0
+              with: {slot: "${ int(input.slot) }"}
+              next: done
+              mode: detached
+            done: {kind: end, output: {grams: 1}}
+      processes/slotting.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: slotting, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {slot: {type: integer}}
+            required: [slot]
+            additionalProperties: false
+          output: {type: object, properties: {}, additionalProperties: false}
+          start: stop
+          steps: {stop: {kind: end, output: {}}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: intake, version: 1.0.0, digest: 'sha256:8eb12549cd0abd83ea638eaccb236b28ec834690446fb13e989bdc85ab3bbf6e'}
+        input: {slot: x}
+        pins:
+          - {from: lab, reference: slotting@^1.0, kind: Process, package: lab, name: slotting, version: 1.0.0, digest: 'sha256:9be790acade686eba6c3ae0d4fbf4b9add974a13a13d34b52458126b63fe3542'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: slotting, version: 1.0.0, digest: 'sha256:9be790acade686eba6c3ae0d4fbf4b9add974a13a13d34b52458126b63fe3542'}
+      - type: fail-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX305}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX305}}

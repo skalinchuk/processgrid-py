@@ -1,0 +1,365 @@
+# Runs and the commands that follow, for the step kind end.
+entries:
+
+- id: decide-end-fails-the-run
+  rules: [I-END-2, I-END-4, I-SCOPE-2, I-FINAL-1]
+  reason: The end step fails with the typed failure it gives, the escaped text of its template stays text, and the run fails in the reaction to that failure.
+  given:
+    manifests:
+      processes/ending.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: ending, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {t: {type: string}}
+            required: [t]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          errors:
+            refused:
+              description: The failure refused.
+              payload:
+                type: object
+                properties: {kind: {type: string}}
+                required: [kind]
+                additionalProperties: false
+          start: stop
+          steps:
+            stop:
+              kind: end
+              fail:
+                error: refused
+                message: 'Refused ${ input.t }: $${ t }.'
+                payload: {kind: "${ input.t }"}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: ending, version: 1.0.0, digest: 'sha256:215b804274e2b24552dbbe79ee13041a537c9cf16b507701ea23a0d7509e821f'}
+        input: {t: x}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        kind: end
+      - type: fail-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        error: {type: refused, message: 'Refused x: ${ t }.', payload: {kind: x}}
+      - type: fail-run
+        cause: 3
+        error: {type: refused, message: 'Refused x: ${ t }.', payload: {kind: x}}
+
+- id: decide-end-output-fails
+  rules: [I-END-1, I-END-4, I-ERROR-3]
+  reason: The output cannot be evaluated, so the end step fails and the run fails with it; no output is recorded.
+  given:
+    manifests:
+      processes/ending.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: ending, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {t: {type: string}}
+            required: [t]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          start: stop
+          steps: {stop: {kind: end, output: {"n": "${ int(input.t) }"}}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: ending, version: 1.0.0, digest: 'sha256:8e0944a177251c4d96157077ba7c045380414b3f4680bea0742b43f1fa009fba'}
+        input: {t: x}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        kind: end
+      - type: fail-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX305}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX305}}
+
+- id: decide-end-failure-fails
+  rules: [I-END-2, I-END-4, I-ERROR-3]
+  reason: The payload of the failure cannot be evaluated, so the error is the evaluation error instead of the failure, without its message.
+  given:
+    manifests:
+      processes/ending.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: ending, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {t: {type: string}}
+            required: [t]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          errors:
+            refused:
+              description: The failure refused.
+              payload:
+                type: object
+                properties: {slot: {type: integer}}
+                required: [slot]
+                additionalProperties: false
+          start: stop
+          steps:
+            stop:
+              kind: end
+              fail:
+                error: refused
+                message: Refused.
+                payload: {slot: "${ int(input.t) }"}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: ending, version: 1.0.0, digest: 'sha256:b5671ab6b846271e9e9bb1fe52e2c3948610cd19cd1e76530ac2739611b55aea'}
+        input: {t: x}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        kind: end
+      - type: fail-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX305}}
+      - type: fail-run
+        cause: 3
+        error: {type: expression-error, payload: {code: PGX305}}
+
+- id: decide-end-fails-an-item-not-the-run
+  rules: [I-END-2, I-END-4, I-MAP-4, I-ERROR-1, I-STATE-8]
+  reason: 'An end step that fails inside an item ends the item, not the run: the map step fails with that failure and its own onError handles it.'
+  given:
+    manifests:
+      processes/reading.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: reading, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {ids: {type: array, items: {type: string}}}
+            required: [ids]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {texts: {type: array, items: {type: string}}}
+            required: [texts]
+            additionalProperties: false
+          errors: {empty-sample: {description: The failure empty-sample.}}
+          start: each
+          steps:
+            each:
+              kind: map
+              items: "${ input.ids }"
+              concurrency: unbounded
+              body:
+                start: read
+                steps:
+                  read:
+                    kind: skill
+                    uses: read@^1.0
+                    with: {id: "${ item }"}
+                    next: check
+                  check:
+                    kind: branch
+                    cases: [{when: "${ steps.read.output.text == '' }", next: empty}]
+                    default: kept
+                  empty: {kind: end, fail: {error: empty-sample}}
+                  kept: {kind: end, output: "${ steps.read.output.text }"}
+              next: done
+              onError: note
+            done: {kind: end, output: {texts: "${ steps.each.output }"}}
+            note:
+              kind: skill
+              uses: file-note@^1.0
+              with: {text: "${ steps.each.error.type }"}
+              next: noted
+            noted: {kind: end, output: {texts: []}}
+      skills/read.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: read, version: 1.0.0}
+        spec:
+          description: The skill read.
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          effects: [network.read]
+          implementation:
+            kind: code
+            runtime: python
+            function: read
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+      skills/file-note.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Skill
+        metadata: {name: file-note, version: 1.0.0}
+        spec:
+          description: The skill file-note.
+          input:
+            type: object
+            properties: {text: {type: string}}
+            required: [text]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          effects: [filesystem.write]
+          implementation:
+            kind: code
+            runtime: python
+            function: file_note
+            artifact: {digest: 'sha256:1d1c8ee974aa2c05cedd5ffa3f0e52f923e1d4536c53153cae81d308b28f3560', name: lab-skills, version: 1.0.0, module: lab.skills}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: reading, version: 1.0.0, digest: 'sha256:083a0e6aaafac27548373305c25500c3d7c08e6251456027bcbae14721ea8eca'}
+        input: {ids: [a, b]}
+        pins:
+          - {from: lab, reference: read@^1.0, kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+          - {from: lab, reference: file-note@^1.0, kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        environment: bench
+        trigger: {type: manual}
+      - type: step.scheduled
+        sequence: 2
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        attempt: 1
+        kind: map
+      - type: map.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1
+        items: [a, b]
+      - type: step.scheduled
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[0]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: a}
+        invocation: {idempotencyKey: 'run-7/each#1[0]/read#1'}
+      - type: step.scheduled
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: each#1[1]/read#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: read, version: 1.0.0, digest: 'sha256:983eb1bdf04b6e1111fec239427f5db89c164616cd4d39a60c35e99259db67ca'}
+        input: {id: b}
+        invocation: {idempotencyKey: 'run-7/each#1[1]/read#1'}
+      - type: step.completed
+        sequence: 6
+        time: '2026-05-04T08:00:01Z'
+        activation: each#1[1]/read#1
+        attempt: 1
+        output: {text: ""}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 6
+        activation: each#1[1]/check#1
+        attempt: 1
+        kind: branch
+      - type: complete-step
+        cause: 6
+        activation: each#1[1]/check#1
+        attempt: 1
+        next: empty
+      - type: schedule-step
+        cause: 8
+        activation: each#1[1]/empty#1
+        attempt: 1
+        kind: end
+      - type: fail-step
+        cause: 8
+        activation: each#1[1]/empty#1
+        attempt: 1
+        error: {type: empty-sample}
+      - type: cancel-step
+        cause: 10
+        activation: each#1[0]/read#1
+        reason: join
+      - type: join-map
+        cause: 10
+        activation: each#1
+        completed: 0
+        failed: 1
+        cancelled: 1
+      - type: fail-step
+        cause: 10
+        activation: each#1
+        attempt: 1
+        error: {type: empty-sample}
+      - type: schedule-step
+        cause: 13
+        activation: note#1
+        attempt: 1
+        kind: skill
+        uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
+        input: {text: empty-sample}
+        invocation: {idempotencyKey: run-7/note#1}
