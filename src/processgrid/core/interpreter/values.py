@@ -12,7 +12,7 @@ A title, instructions and a message are texts: ``evaluate_text`` gives one as a 
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from processgrid.core._json import JsonValue
@@ -56,7 +56,7 @@ class _Place:
     program: Program
     variables: Variables
     values: Mapping[str, JsonValue]
-    converted: dict[str, CelValue]
+    converted: dict[str, CelValue] = field(default_factory=dict[str, CelValue])
     """The CEL values of the variables that an expression of the place has read."""
 
     def evaluate(self, value: JsonValue, pointer: str) -> Evaluated:
@@ -207,5 +207,5 @@ def evaluate_initial_state(program: Program, started: EventRunStarted) -> Evalua
     if "initialState" not in spec:
         return ABSENT
     values = {INPUT: started.input}
-    place = _Place(program, program.initial_variables(), values, {})
+    place = _Place(program, program.initial_variables(), values)
     return place.evaluate(spec["initialState"], "/spec/initialState")
