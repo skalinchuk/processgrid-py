@@ -1,0 +1,9 @@
+{
+  "requestId": "R-000102",
+  "submitter": {"name": "Avery Field Services", "email": "lab-requests@field.example"},
+  "text": "Two soil cores from the allotment site; we would like heavy metals, lead and cadmium in particular.",
+  "samples": [
+    {"sampleId": "S-100102", "matrix": "soil", "grams": 300},
+    {"sampleId": "S-100103", "matrix": "soil", "grams": 80.5}
+  ]
+}

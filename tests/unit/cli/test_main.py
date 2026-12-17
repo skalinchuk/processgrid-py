@@ -225,10 +225,32 @@ The command line of the ProcessGrid engine.
 positional arguments:
   COMMAND
     validate  validate package directories and manifest files together
+    run       run a process of a package inside the command
     version   show the versions of the engine and of the specification
 
 options:
   -h, --help  show this help message and exit
+""",
+    (
+        "run",
+    ): """usage: pg run [-h] --input FILE [--responses FILE] [--answers FILE] [--environment NAME]
+              PACKAGE PROCESS
+
+Run a process of a package inside the command, with recorded responses in place of models and of
+skills in other languages, and the answers of people from a file. The packages it depends on are
+read from the directories of their names beside it.
+
+positional arguments:
+  PACKAGE             the directory of the package
+  PROCESS             the name of the process, or name@version
+
+options:
+  -h, --help          show this help message and exit
+  --input FILE        the input of the process, JSON or YAML
+  --responses FILE    what models and skills of other runtimes answer
+  --answers FILE      what people answer and approve
+  --environment NAME  the environment of the package that the run has, when the package has
+                      several
 """,
     ("validate",): """usage: pg validate [-h] [--json] PATH [PATH ...]
 

@@ -1,0 +1,34 @@
+# The reply promises a date, and its guardrail does not let it pass.
+models:
+  - caller: request-classifier
+    output:
+      category: routine-analysis
+      reason: A heavy-metal screen of soil without any stated urgency.
+    usage: {inputTokens: 640, outputTokens: 32}
+  - caller: reply-writer
+    output:
+      subject: Your request LR-2026-00102
+      body: You will have the results on Friday.
+    usage: {inputTokens: 1390, outputTokens: 38, cost: {amount: 1, currency: EUR}}
+  - caller: check-reply
+    output: {pass: false, reason: The reply promises a date.}
+    usage: {inputTokens: 210, outputTokens: 18, cost: {amount: 1, currency: EUR}}
+skills:
+  - skill: lab-records/register-request
+    input:
+      portalId: R-000102
+      submitter: lab-requests@field.example
+      sampleIds: [S-100102, S-100103]
+    output: {requestNumber: LR-2026-00102}
+  - skill: check-sample-acceptance
+    input: {sampleId: S-100102, matrix: soil, grams: 300}
+    output: {sampleId: S-100102, accepted: true, reason: ""}
+  - skill: check-sample-acceptance
+    input: {sampleId: S-100103, matrix: soil, grams: 80.5}
+    output: {sampleId: S-100103, accepted: false, reason: At least 100 g of soil are needed.}
+  - skill: estimate-quote
+    output: {amount: 18000, currency: EUR}
+  - skill: lookup-methods
+    input: {matrices: [soil, soil]}
+    output:
+      methods: [{code: M-210, title: Heavy metals in soil by ICP-MS, turnaroundDays: 8}]

@@ -1,0 +1,6 @@
+{
+  "requestId": "R-000103",
+  "submitter": {"name": "Avery Field Services", "email": "lab-requests@field.example"},
+  "text": "Our supplier recalled a batch of flour this morning. We need to know by Friday whether our batch contains aflatoxin.",
+  "samples": [{"sampleId": "S-100104", "matrix": "food", "grams": 120}]
+}

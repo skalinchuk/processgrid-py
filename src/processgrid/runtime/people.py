@@ -21,6 +21,8 @@ class Task:
     """The run that waits for it: the one that was started, or one that it started."""
     id: str
     """The identifier of the task in its run: the activation of the step."""
+    step: str
+    """The step that created it."""
     title: str
     instructions: str | None
     form: JsonValue

@@ -1,0 +1,6 @@
+{
+  "requestId": "R-000104",
+  "submitter": {"name": "Avery Field Services", "email": "lab-requests@field.example"},
+  "text": "Could you tell us the market value of this painting?",
+  "samples": [{"sampleId": "S-100105", "matrix": "air-filter", "grams": 0}]
+}

@@ -744,6 +744,7 @@ class Executor:
                     Task(
                         run=each.id,
                         id=activation,
+                        step=parse_activation(activation).step,
                         title=task.created.title,
                         instructions=task.created.instructions,
                         form=_form(each, activation),
