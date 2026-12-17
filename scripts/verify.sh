@@ -10,6 +10,9 @@
 #                                     # mutation testing of the changed modules of the core (every
 #                                     # shard when none changed), of the changed modules only, of
 #                                     # every shard, or of the named shards
+#   scripts/verify.sh conformance [<spec-dir> <result-file>]
+#                                     # every case of the suite of the specification unpacked in
+#                                     # <spec-dir> passes; without arguments, of the pinned release
 #   scripts/verify.sh conformance-progress [--update]
 #                                     # the conformance cases listed as passing still pass; --update
 #                                     # adds the newly passing ones
@@ -31,7 +34,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-checks=(format lint types architecture tests compatibility property spec-data conformance-progress api build mutation benchmark)
+checks=(format lint types architecture tests compatibility property spec-data conformance conformance-progress api build mutation benchmark)
 
 run() { uv run --locked --quiet "$@"; }
 
@@ -85,14 +88,38 @@ check_spec_data() {
   run python scripts/generate_models.py examples "$archive"
 }
 
+# Conformance: the engine passes every case of the specification's suite. The runner writes the
+# result to the file named, and conformance/result.py, the judge that conformance/check.sh uses too,
+# fails unless it is complete and every case passed: one that failed, was skipped or ended in an
+# error fails the check.
+#
+# Without arguments, as in the run of every check, conformance/check.sh fetches the pinned release
+# (PROCESSGRID_SPEC_ARCHIVE names a local copy of its archive) and calls this check with it; the
+# result is then reports/conformance-suite-result.json.
+check_conformance() {
+  if [ $# -eq 0 ]; then
+    conformance/check.sh conformance reports/conformance-suite-result.json
+    return
+  fi
+  if [ $# -ne 2 ]; then
+    echo "usage: scripts/verify.sh conformance [<spec-dir> <result-file>]"
+    return 1
+  fi
+  local version
+  version="$(sed -n 's/^version=//p' conformance/spec-release.txt)" || return 1
+  run python scripts/conformance_runner.py "$1" "$2" || return 1
+  run python conformance/result.py "$2" "$version" "$1"
+}
+
 # Progress towards conformance: the specification pinned in conformance/spec-release.txt is
 # fetched (conformance/check.sh fetch, which uses PROCESSGRID_SPEC_ARCHIVE when it is set), the
 # runner writes reports/conformance-result.json with one entry for every case, and the gate fails
 # when conformance/passing.txt is empty, names a case that does not pass, an entry is an error, or
 # the cases of the suite, the entries and the release's results/schema-level.json disagree, or a
 # case listed in any commit of the history is no longer listed without a reason in
-# conformance/passing-removed.txt. "--update" adds the newly passing cases to the list; it never removes one. The
-# conformance check proper (100 % of the suite) stays inactive until the engine passes it all.
+# conformance/passing-removed.txt. "--update" adds the newly passing cases to the list; it never
+# removes one. Beside the conformance check, which judges one release, this one keeps a case that
+# passed once from being lost with a new release.
 check_conformance_progress() {
   local update=()
   case "${1:-}" in

@@ -40,9 +40,8 @@ def cancel_within(reaction: Reaction, activation: Activation | None, reason: Can
     They are cancelled in the order of their first ``step.scheduled``. ``None`` stands for the
     run, which holds the root scope instance.
     """
-    for inner in tuple(reaction.state.activations.values()):
-        if inner.active and inner.scope.holder is activation:
-            cancel(reaction, inner, reason)
+    for inner in reaction.state.held(activation):
+        cancel(reaction, inner, reason)
 
 
 def run_cancel_requested(reaction: Reaction, event: EventRunCancelRequested) -> None:

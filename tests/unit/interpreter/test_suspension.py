@@ -128,6 +128,29 @@ def test_what_an_activation_holds_is_cancelled_without_it() -> None:
     assert [a.id for a in it.state.activations.values() if a.active] == ["each#1"]
 
 
+def test_what_is_held_is_cancelled_in_the_order_of_its_scheduling_i_cancel_1() -> None:
+    """That is not the order of the scope instances when one of them has gone further."""
+    body = graph({"first": {**ASK, "next": "second"}, "second": ASK, "seen": END})
+    each: JsonObject = {"kind": "map", "items": "${ [1, 2] }", "body": body, "next": "done"}
+    run = Run(process({"each": each, "done": END}))
+
+    def schedule(activation: str, kind: str) -> None:
+        run.record("step.scheduled", cause=1, activation=activation, attempt=1, kind=kind)
+
+    schedule("each#1", "map")
+    schedule("each#1[0]/first#1", "human")
+    schedule("each#1[1]/first#1", "human")
+    run.record("step.completed", cause=1, activation="each#1[0]/first#1", attempt=1, output={})
+    schedule("each#1[0]/second#1", "human")
+    it = reaction(run)
+    cancel_within(it, it.state.activations["each#1"], "join")
+    found = [{k: v for k, v in command_json(c).items() if k != "cause"} for c in it.commands]
+    assert found == [
+        cancelled("each#1[1]/first#1", "join"),
+        cancelled("each#1[0]/second#1", "join"),
+    ]
+
+
 def test_the_run_holds_the_activations_of_the_root_scope_instance() -> None:
     whole, root = (reaction(running()) for _ in range(2))
     cancel(whole, whole.state.activations["each#1"], "run-cancelled")
