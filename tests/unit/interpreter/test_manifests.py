@@ -1,7 +1,7 @@
 """The manifests of a run: found by their pins, and every reference resolved through them."""
 
 import pytest
-from tests.unit.interpreter.runs import SCHEMAS, pin, process, skill, started, uses
+from tests.unit.interpreter.runs import SCHEMAS, manifest, pin, process, skill, started, uses
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.interpreter.events import EventRunStarted, RunPin, model_json, read_event
@@ -154,6 +154,61 @@ def test_a_child_run_has_the_pins_its_process_reaches_i_run_3() -> None:
     report = found.callee(found.steps["s0"]).pin
     assert [p.name for p in found.reached(report)] == ["store", "archive", "weigh"]
     assert [model_json(p) for p in found.reached(report)] == [pins[0], pins[2], pins[4]]
+
+
+def having(name: str, *effects: str) -> JsonObject:
+    """Return the skill ``name`` with ``effects``."""
+    value = skill(name)
+    spec = value["spec"]
+    assert isinstance(spec, dict)
+    return {**value, "spec": {**spec, "effects": list[JsonValue](effects)}}
+
+
+def test_the_effects_of_a_manifest_are_those_it_has_as_a_skill() -> None:
+    inner = manifest("Agent", "inner", {"skills": ["weigh@^1"], "policy": {"maxTurns": 1}})
+    outer = calling("inner@^1", kind="agent")
+    outer["metadata"] = {"name": "outer", "version": "1.0.0"}
+    manifests = [
+        ("lab", calling("outer@^1", kind="subprocess")),
+        *[("lab", each) for each in (outer, inner, having("weigh", "message.send"))],
+    ]
+    pins = [pin("outer", kind="Process"), pin("inner", kind="Agent"), pin("weigh")]
+    found = program(manifests, pins)
+    called = found.callee(found.steps["s0"]).manifest
+    assert found.effects(called) == {"model.invoke", "message.send"}
+    within = found.resolve(found.resolve(called, "/spec/steps/s0/uses").manifest, "/spec/skills/0")
+    assert found.effects(within.manifest) == {"message.send"}
+
+
+def test_the_effects_go_by_the_pins_and_not_by_a_range_i_run_2() -> None:
+    """Each package has a skill of one name, and only the one of ``soil`` sends messages."""
+    agent = manifest("Agent", "inner", {"skills": ["weigh@^1"], "policy": {"maxTurns": 1}})
+    silent, sending = having("weigh"), having("weigh", "message.send")
+    newer: JsonObject = {
+        **having("weigh", "secrets.read"),
+        "metadata": {"name": "weigh", "version": "1.1.0"},
+    }
+    manifests: list[tuple[str, JsonObject]] = [
+        ("lab", calling("inner@^1", kind="agent")),
+        ("lab", silent),
+        ("soil", agent),
+        ("soil", sending),
+        ("soil", newer),
+    ]
+    pins = [
+        pin("inner", kind="Agent", package="soil"),
+        pin("weigh"),
+        pin("weigh", package="soil", by="soil"),
+    ]
+    found = program(manifests, pins)
+    assert found.effects(found.callee(found.steps["s0"]).manifest) == {
+        "model.invoke",
+        "message.send",
+    }
+    lacking = program(manifests, pins[:2])
+    # A call that no pin resolves is refused, and its effects are not left out.
+    with pytest.raises(ValueError, match=r"^no pin resolves weigh@\^1 of .*inner"):
+        lacking.effects(lacking.callee(lacking.steps["s0"]).manifest)
 
 
 def test_the_types_of_the_manifests_admit_values() -> None:

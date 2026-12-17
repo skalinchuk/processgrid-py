@@ -32,11 +32,12 @@ from processgrid.core.interpreter.events import (
 )
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import SchemaSet
+from processgrid.core.validator.calls import effects_of
 from processgrid.core.validator.checked import Variables
 from processgrid.core.validator.context import Accepted, Context
 from processgrid.core.validator.graphs import Step
 from processgrid.core.validator.positions import Reference
-from processgrid.core.validator.resolve import Manifest
+from processgrid.core.validator.resolve import Manifest, Resolved
 from processgrid.core.validator.scope import ProcessScope, declared, signature
 from processgrid.core.validator.values import member, text
 from processgrid.core.validator.versions import Version
@@ -87,6 +88,9 @@ class _Pinned(Context):
     ) -> None:
         super().__init__(World(()), schemas, Accepted(tuple(manifests)))
         self._callees = callees
+
+    def resolve(self, manifest: Manifest, reference: Reference) -> Resolved:
+        return Resolved((self._callees.resolve(manifest, reference).manifest,))
 
     def target(self, manifest: Manifest, pointer: str) -> Manifest | None:
         return self.callee(manifest, pointer).manifest
@@ -181,6 +185,13 @@ class Program:
     def resolve(self, manifest: Manifest, pointer: str) -> Callee:
         """Return what the reference at ``pointer`` of ``manifest``, a pinned one, is pinned to."""
         return self._context.callee(manifest, pointer)
+
+    def effects(self, manifest: Manifest) -> frozenset[str]:
+        """Return the effects that ``manifest``, a pinned one, has as a skill.
+
+        Those of an agent or a process are the effects of what it calls, by the pins of the run.
+        """
+        return effects_of(self._context, manifest).effects
 
     def reached(self, process: RunPin) -> tuple[RunResolution, ...]:
         """Return the pins of a child run of ``process``, in the order of this run's (``I-RUN-3``).
