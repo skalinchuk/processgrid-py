@@ -1,0 +1,29 @@
+models:
+  - caller: request-classifier
+    output:
+      category: urgent-analysis
+      reason: A product recall sets a deadline of days.
+    usage: {inputTokens: 610, outputTokens: 30}
+  - caller: reply-writer
+    output:
+      subject: Your urgent request LR-2026-00103
+      body: >-
+        We registered your request as LR-2026-00103 and handle it as urgent. Your sample was
+        accepted. The quote, with the surcharge for urgent work, is EUR 187.50.
+    usage: {inputTokens: 1180, outputTokens: 84, cost: {amount: 2, currency: EUR}}
+  - caller: check-reply
+    output: {pass: true}
+    usage: {inputTokens: 240, outputTokens: 9, cost: {amount: 1, currency: EUR}}
+skills:
+  - skill: lab-records/register-request
+    output: {requestNumber: LR-2026-00103}
+  - skill: check-sample-acceptance
+    output: {sampleId: S-100104, accepted: true, reason: ""}
+  - skill: estimate-quote
+    input:
+      samples: [{sampleId: S-100104, matrix: food, grams: 120}]
+      urgent: true
+    output: {amount: 18750, currency: EUR}
+  - skill: lookup-methods
+    output:
+      methods: [{code: M-330, title: Aflatoxins in food by LC-MS/MS, turnaroundDays: 2}]

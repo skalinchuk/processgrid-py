@@ -1,0 +1,47 @@
+# The writer looks the methods up with its tool before it answers.
+models:
+  - caller: request-classifier
+    output:
+      category: routine-analysis
+      reason: A heavy-metal screen of soil without any stated urgency.
+    usage: {inputTokens: 640, outputTokens: 32}
+  - caller: reply-writer
+    turn: 1
+    toolCalls:
+      - name: lookup-methods
+        arguments: {matrices: [soil]}
+    usage: {inputTokens: 1210, outputTokens: 41, cost: {amount: 1, currency: EUR}}
+  - caller: reply-writer
+    turn: 2
+    output:
+      subject: Your request LR-2026-00102
+      body: >-
+        We registered your request as LR-2026-00102. Sample S-100103 is too small: at least 100 g
+        of soil are needed. Please send more of it. The quote for both samples is EUR 180.00.
+    usage: {inputTokens: 1460, outputTokens: 92, cost: {amount: 2, currency: EUR}}
+  - caller: check-reply
+    output: {pass: true}
+    usage: {inputTokens: 260, outputTokens: 9, cost: {amount: 1, currency: EUR}}
+skills:
+  - skill: lab-records/register-request
+    input:
+      portalId: R-000102
+      submitter: lab-requests@field.example
+      sampleIds: [S-100102, S-100103]
+    output: {requestNumber: LR-2026-00102}
+  - skill: check-sample-acceptance
+    input: {sampleId: S-100102, matrix: soil, grams: 300}
+    output: {sampleId: S-100102, accepted: true, reason: ""}
+  - skill: check-sample-acceptance
+    input: {sampleId: S-100103, matrix: soil, grams: 80.5}
+    output: {sampleId: S-100103, accepted: false, reason: At least 100 g of soil are needed.}
+  - skill: estimate-quote
+    output: {amount: 18000, currency: EUR}
+  - skill: lookup-methods
+    input: {matrices: [soil, soil]}
+    output:
+      methods: [{code: M-210, title: Heavy metals in soil by ICP-MS, turnaroundDays: 8}]
+  - skill: lookup-methods
+    input: {matrices: [soil]}
+    output:
+      methods: [{code: M-210, title: Heavy metals in soil by ICP-MS, turnaroundDays: 8}]

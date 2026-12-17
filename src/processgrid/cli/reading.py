@@ -30,61 +30,18 @@ file is named twice by a relative and an absolute path, or by a symbolic link an
 """
 
 import os
-import stat
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from processgrid.core.validator import Document, Link, World
+from processgrid.core.validator import Document, World
 from processgrid.core.validator.world import DESCRIPTOR, File
-
-
-class PathError(Exception):
-    """The paths cannot be validated; the message says why, for the person who named them."""
+from processgrid.runtime.directories import PathError, read_directory, read_file
 
 
 def name_of(path: str) -> str:
     """Return the name of the document or root reached by ``path``: ``/`` between segments."""
     name = Path(os.path.normpath(path)).as_posix()
     return "" if name == "." else name
-
-
-def read_directory(directory: Path) -> tuple[dict[str, File], frozenset[str]]:
-    """Return every file under ``directory`` by its path from it, and the paths of its directories.
-
-    A path has ``/`` between its segments. A directory is returned whether or not it holds a file.
-    A hidden entry, whose name begins with ``.``, is left out with everything under it.
-    """
-    files: dict[str, File] = {}
-    directories: set[str] = set()
-    pending = [(directory, "")]
-    while pending:
-        folder, prefix = pending.pop()
-        try:
-            entries = list(folder.iterdir())
-        except OSError as error:
-            raise PathError(f"cannot read the directory {folder}: {error.strerror}") from error
-        for path in entries:
-            if path.name.startswith("."):
-                continue
-            relative = prefix + path.name
-            mode = path.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                # Path.readlink would drop a leading ./ of the target, which is kept as written.
-                files[relative] = Link(os.readlink(path))  # noqa: PTH115
-            elif stat.S_ISDIR(mode):
-                directories.add(relative)
-                pending.append((path, relative + "/"))
-            elif stat.S_ISREG(mode):
-                files[relative] = read_file(path)
-    return files, frozenset(directories)
-
-
-def read_file(path: Path) -> bytes:
-    """Return the bytes of the file at ``path``."""
-    try:
-        return path.read_bytes()
-    except OSError as error:
-        raise PathError(f"cannot read the file {path}: {error.strerror}") from error
 
 
 class _Once:
@@ -140,3 +97,6 @@ def read_world(paths: Iterable[str]) -> World:
         return World.from_packages(packages, outside=documents, directories=directories)
     except ValueError as error:
         raise PathError(str(error)) from error
+
+
+__all__ = ["PathError", "name_of", "read_directory", "read_file", "read_world"]

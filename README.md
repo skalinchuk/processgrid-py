@@ -6,7 +6,148 @@ Behaviour is defined by the specification and its conformance suite, never by th
 
 ## Status
 
-Pre-alpha. Nothing has been released and nothing is published to a package index. The package layout, the import rules and the quality checks are in place. The core reads manifest documents, writes canonical JSON, validates manifests against the schemas of the specification and the rules of its type profile, decides the assignability of types, and type-checks and evaluates expressions; its interpreter has the rules that every step shares and the `end` step. The other kinds of step, the runtime and the adapters are still to be written.
+Pre-alpha. Nothing has been released and nothing is published to a package index. The engine reads and validates manifests, and runs every kind of step of a process inside a Python program or the command `pg`. What it does not do yet is listed under [limits](#limits).
+
+## Running a process in a program
+
+A package is a directory of manifests. This is the process of [`examples/quotes/package`](examples/quotes/package), which prices each sample of a request and gives a discount for three samples or more:
+
+```yaml
+apiVersion: processgrid/v1alpha1
+kind: Process
+metadata:
+  name: quote
+  version: 1.0.0
+  description: Price every sample, and give a discount for three samples or more.
+spec:
+  input:
+    type: object
+    properties:
+      samples:
+        type: array
+        items:
+          type: object
+          properties:
+            id: {type: string}
+            tests: {type: integer}
+          required: [id, tests]
+          additionalProperties: false
+    required: [samples]
+    additionalProperties: false
+  output:
+    type: object
+    properties:
+      prices:
+        type: array
+        items: {type: integer}
+      discount: {type: boolean}
+    required: [prices, discount]
+    additionalProperties: false
+  start: prices
+  steps:
+    prices:
+      kind: map
+      items: ${ input.samples }
+      concurrency: 2
+      body:
+        start: price
+        steps:
+          price:
+            kind: skill
+            uses: price-sample@^1
+            with: ${ item }
+            next: priced
+          priced:
+            kind: end
+            output: ${ steps.price.output }
+      next: size
+    size:
+      kind: branch
+      cases:
+        - when: ${ size(input.samples) >= 3 }
+          next: large
+      default: small
+    large:
+      kind: end
+      output:
+        prices: ${ steps.prices.output }
+        discount: true
+    small:
+      kind: end
+      output:
+        prices: ${ steps.prices.output }
+        discount: false
+```
+
+The skill `price-sample` that it uses is a Python function. `@skill` derives the types of its input and output from the annotations, with Pydantic. The program loads the package with the skill, runs the process and prints `{'discount': False, 'prices': [75, 25]}`:
+
+```python
+"""Run the process ``quote`` with a skill written here."""
+
+import asyncio
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from processgrid import Engine, skill
+
+
+class Sample(BaseModel):
+    id: str
+    tests: int
+
+
+@skill(effects=[])
+def price_sample(sample: Sample) -> int:
+    """Price the tests of one sample in euros."""
+    return 25 * sample.tests
+
+
+async def main() -> None:
+    async with Engine() as engine:
+        await engine.load(Path(__file__).parent / "package", skills=[price_sample])
+        samples = [{"id": "S-1", "tests": 3}, {"id": "S-2", "tests": 1}]
+        run = await engine.start("quote", {"samples": samples})
+        print(await engine.result(run))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`processgrid.sync.Engine` has the same methods for a program without an event loop ([`examples/quotes/quote_sync.py`](examples/quotes/quote_sync.py)); it also works in a thread where an event loop runs, which it blocks while it waits.
+
+- `load` validates the package and refuses it with its diagnostics (`InvalidPackageError`) before anything of it runs. The packages that it depends on are read from the directories of their names beside it.
+- `result` returns the output of the process, or raises `RunFailedError` with the typed error of the process. A number with a fraction is a `decimal.Decimal`.
+- A human step waits until `answer_task` answers one of the `tasks`; an agent's call that needs an approval waits for `decide_approval`; `signal` sends a signal.
+- A model is called through a `ModelProvider` given to `Engine(models=...)`. `processgrid.adapters.memory.ScriptedModels` replays recorded responses.
+- A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports.
+
+## Running a process from the command line
+
+```sh
+pg validate packages/sample-reception packages/lab-records
+pg run packages/sample-reception sample-request \
+  --input tests/data/worked/urgent.input.json \
+  --responses tests/data/worked/urgent.responses.yaml \
+  --answers tests/data/worked/urgent.answers.yaml
+```
+
+`packages` is the directory `examples/packages` of the specification release. `pg run` never calls a model or waits for a person: `--responses` holds what models answered and what skills written for another runtime returned, and `--answers` what people decide. A skill that the engine cannot run itself needs a recording even when the run does not reach it. The files are described in [`processgrid.cli.recordings`](src/processgrid/cli/recordings.py). An answer that is missing ends the run.
+
+| Code | Standard output | Meaning |
+|---|---|---|
+| 0 | the output of the process, as JSON | the process completed |
+| 1 | `{"error": {"type": ..., "message": ..., "payload": ...}}`, or nothing | the run failed or was cancelled; or the package or the process is not valid, with the diagnostics on standard error |
+| 2 | nothing | nothing was run: a file cannot be read, the process does not exist or the input is not of its type, with the reason on standard error |
+
+## Limits
+
+- Runs live in the memory of the program. There is no durable store: a run ends with the program, and nothing is taken up again after a restart.
+- Triggers are validated and never fire. A program starts each run.
+- No adapter to a model vendor is included, and no routing between models. A program implements `ModelProvider`.
+- The code of a skill runs in the program itself, without isolation, and its effects are declared but not enforced. Only Python skills with their source in the package, or given with `@skill`, run; wheels, remote skills and skills of other runtimes are refused unless a `SkillExecutor` runs them.
+- A value whose type comes from a schema file is checked when the process runs. Static validation does not compare such a type with the type that receives it.
 
 ## Package layout
 
@@ -22,11 +163,12 @@ Pre-alpha. Nothing has been released and nothing is published to a package index
 | `processgrid.core.cel` | The expression language: parser, type checker and evaluator of the restricted CEL profile |
 | `processgrid.core.validator` | Static validation: every rule of the specification's static catalogue |
 | `processgrid.core.interpreter` | The interpreter: a pure function from the pinned manifests and the history of a run to the next commands |
-| `processgrid.ports` | The protocols through which the runtime reaches stores, model providers and clocks |
-| `processgrid.adapters` | Implementations of the ports: files, networks and other infrastructure |
+| `processgrid.ports` | The protocols through which the runtime reaches stores, timers, models, skills, secrets and telemetry |
+| `processgrid.adapters` | Implementations of the ports, so far in memory: a store, timers, recorded models and skills |
 | `processgrid.runtime` | The embedded runtime: executes runs in-process through the ports |
 | `processgrid.authoring` | Authoring in Python: the `@skill` decorator and type derivation |
-| `processgrid.cli` | The command line: `pg validate` and `pg run` |
+| `processgrid.engine`, `processgrid.sync` | The embedded engine as a program uses it, with and without an event loop |
+| `processgrid.cli` | The command line: `pg validate`, `pg run` and `pg version` |
 
 How the layers fit together and which may import which: [docs/architecture.md](docs/architecture.md). The rules every change follows: [docs/conventions.md](docs/conventions.md).
 
@@ -35,6 +177,7 @@ How the layers fit together and which may import which: [docs/architecture.md](d
 | Path | Content |
 |---|---|
 | `src/processgrid/` | The package |
+| `examples/` | Programs that run a process, held by the tests |
 | `tests/unit/` | Unit tests; the coverage gate applies to them |
 | `tests/property/` | Property-based tests (Hypothesis) |
 | `tests/scripts/` | Tests of the gate scripts in `scripts/` |

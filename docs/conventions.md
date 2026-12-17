@@ -4,7 +4,7 @@ The rules every change to this repository follows, whoever writes it. Most are e
 
 ## Typing
 
-- The code is checked by pyright and by mypy, both in strict mode, over `src/`, `tests/` and `scripts/`. Each reports zero findings.
+- The code is checked by pyright and by mypy, both in strict mode, over `src/`, `tests/`, `scripts/` and `examples/`. Each reports zero findings.
 - No `Any`, no `typing.cast` and no `# type: ignore` without a comment on the same or the preceding line that says why it is needed and why it is safe. Explicit `Any` is an error of both checkers and a lint finding in annotations; an ignore that is no longer needed is an error.
 - The package ships `py.typed`: its types are part of its public API.
 

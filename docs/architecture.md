@@ -2,7 +2,7 @@
 
 How the engine is built: its layers, which may depend on which, and where the conformance suite and the quality controls fit. The rules that enforce the layering are in [conventions.md](conventions.md#the-purity-of-the-core-and-the-import-rules).
 
-This document describes the structure as it is laid out today. The core reads documents, writes canonical JSON, validates manifests against their schemas and the type profile, decides assignability, checks and evaluates expressions, and has the part of the interpreter that every kind of step shares; the other packages are still empty: each has a docstring that states what it is for, and the import rules already apply to it.
+This document describes the structure as it is today: the core is complete for the pinned specification, and the engine runs inside one program, in memory. Its limits are in the [README](../README.md#limits).
 
 ## The layers
 
@@ -26,28 +26,53 @@ Because it is pure, the core is deterministic and can be tested exhaustively: th
 
 ### Ports: `processgrid.ports`
 
-The protocols (`typing.Protocol`) through which the runtime reaches what the core may not: stores for runs and their history, model providers, tools, clocks. A port is stated in the core's terms and imports only the core, so that it says what the engine needs without saying how it is provided.
+The asynchronous protocols (`typing.Protocol`) through which the runtime reaches what the core may not. A port is stated in the core's terms and imports only the core, so that it says what the engine needs without saying how it is provided.
+
+| Port | What it is for |
+|---|---|
+| `StateStore` | Keeping the history of each run: events are appended, read, and replaced once by their reduced form |
+| `Timers` | The time, and being called when a time is reached |
+| `ModelProvider` | One call of a model: the conversation in, an output or tool calls out |
+| `SkillExecutor` | Running a skill whose code the engine does not run itself |
+| `SecretStore` | The value of a secret by its name |
+| `Telemetry` | What happened in a run, for whoever watches it |
 
 ### Adapters: `processgrid.adapters`
 
-Implementations of the ports: files, networks and other infrastructure. In-memory adapters come first, for every port, so that the runtime can be run and tested end to end without any external system; adapters to real stores and providers follow behind the same protocols.
+Implementations of the ports. `processgrid.adapters.memory` has one for every port, none of which reaches a network or a disk: a store of histories, timers driven by a clock that is passed in, secrets from environment variables, a telemetry that collects, and the scripted `ModelProvider` and `SkillExecutor`, which replay recorded answers and fail a request that they do not expect. Adapters to durable stores and to model vendors do not exist yet.
 
 ### The embedded runtime: `processgrid.runtime`
 
-Executes runs in-process. It feeds events to the interpreter, carries out the decisions it returns through the ports, and records what happened. It is the only layer that drives the core in a loop. It works against the ports; the adapters behind them are chosen by whoever embeds it, the command line or an application.
+Executes runs in-process. It is the only layer that drives the core in a loop: it gives the history of a run to the interpreter, records the commands that come back, carries them out through the ports, and records each result once. It works against the ports; the adapters behind them are chosen by whoever embeds it.
+
+| Module | What it is for |
+|---|---|
+| `directories`, `bundling`, `deployment` | Reading a package and those beside it, validating them, and pinning every manifest by its digest |
+| `executor`, `ledger` | The loop of a run: commands, deliveries with their idempotency keys, timers, results, and the runs that a run starts |
+| `skills`, `code`, `functions`, `conversation`, `called` | Running a skill by its implementation, and the conversation that the model of an agent is given |
+| `people` | Tasks and approvals: who may answer them, and with what |
+| `capture`, `redaction` | Reducing payloads as the environment says, and replacing the values of secrets |
+
+A run ends in one final event, whatever user code does: an exception, an output of the wrong type and a timeout are typed failures, and a result that arrives after its step was given up is dropped. The values of secrets are replaced before anything is recorded, so that no history, error or telemetry holds one.
 
 ### Authoring in Python: `processgrid.authoring`
 
-Lets a skill be written as a Python function: the `@skill` decorator and the derivation of a skill's input and output types from the function's annotations.
+`@skill` makes a Python function a skill. The types of its input and output are derived from the annotations by Pydantic and brought into the type profile by the normalisation rules of the specification; a type that the profile cannot express is refused with its diagnostic code. The digest of the skill covers the source file of the function and the files that `include` names.
+
+### The embedded engine: `processgrid.Engine`
+
+`processgrid.engine` is the API of a program: it joins the runtime to the adapters, in memory unless others are given, and turns packages, runs and tasks into plain Python values. `processgrid.sync` has the same engine for a program without an event loop; it runs the asynchronous one in a thread of its own. The public API is what `processgrid` exports, each name loaded when it is first used, and these two modules.
 
 ### The command line: `processgrid.cli`
 
-The `pg` command: `pg validate` checks manifests without running them, and `pg run` runs them through the embedded runtime. It sits on top of everything else, and nothing else imports it.
+The `pg` command: `pg validate` checks manifests without running them, and `pg run` runs a process with the embedded engine, with recorded answers in place of models and people. It sits on top of everything else, and nothing else imports it.
 
 ## Dependency direction
 
 ```text
             cli
+             |
+       engine, sync
              |
    +---------+----------+
    |         |          |

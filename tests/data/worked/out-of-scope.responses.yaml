@@ -1,0 +1,17 @@
+models:
+  - caller: request-classifier
+    output:
+      category: out-of-scope
+      reason: The request asks for a valuation, not for an analysis.
+    usage: {inputTokens: 590, outputTokens: 28}
+skills:
+  - skill: lab-records/register-request
+    output: {requestNumber: LR-2026-00104}
+  # The process can reach these and this run does not: a skill that the engine cannot run itself
+  # needs a recording before the process is started.
+  - skill: check-sample-acceptance
+    output: {sampleId: S-100105, accepted: true, reason: ""}
+  - skill: estimate-quote
+    output: {amount: 0, currency: EUR}
+  - skill: lookup-methods
+    output: {methods: []}

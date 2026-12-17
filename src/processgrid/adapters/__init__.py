@@ -1,1 +1,1 @@
-"""Adapters: connect the core to files, networks and other infrastructure."""
+"""Implementations of the ports (``processgrid.ports``); ``memory`` needs no other system."""
