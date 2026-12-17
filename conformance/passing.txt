@@ -1,6 +1,27 @@
 # The conformance cases that pass, one id per line, sorted. scripts/verify.sh
 # conformance-progress fails when one of them does not pass; `--update` adds the cases that
 # newly pass and never removes one.
+decide-agent-approval-granted-calls-the-tool
+decide-agent-budget-stops-the-next-model-call
+decide-agent-entry-calls-the-input-guardrail
+decide-agent-every-tool-call-rejected-begins-the-next-turn
+decide-agent-guardrail-approval-denied-fails-the-step
+decide-agent-guardrail-empty-reason-gives-no-message
+decide-agent-guardrail-verdict-fails-the-step
+decide-agent-guardrail-without-verdict-fails-the-step
+decide-agent-input-guardrail-passes-and-turn-one-begins
+decide-agent-invalid-output-fails-without-retry
+decide-agent-model-call-failure-is-retried
+decide-agent-model-retry-timer-calls-the-model-again
+decide-agent-output-goes-to-the-output-guardrail
+decide-agent-output-guardrail-needs-an-approval
+decide-agent-output-guardrail-passes-and-the-step-completes
+decide-agent-resumes-without-repeating-tool-calls
+decide-agent-timeout-while-a-model-call-waits-for-retry
+decide-agent-tool-calls-of-a-turn
+decide-agent-tool-result-while-an-approval-waits
+decide-agent-tools-in-the-last-turn-exceed-max-turns
+decide-agent-tools-of-two-packages-resolve-a-private-name-apart
 decide-branch-condition-evaluation-fails
 decide-branch-default-to-end-with-failure
 decide-cancellation-cancels-every-activation-depth-first
