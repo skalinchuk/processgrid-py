@@ -36,6 +36,15 @@ decide-map-timeout-cancels-running-items
 decide-map-unbounded-starts-every-item
 decide-on-error-message-is-cut-to-its-bound
 decide-on-error-typed-failure-fails-the-scope
+decide-parallel-all-branches-end-in-the-entry
+decide-parallel-all-completes-with-every-branch
+decide-parallel-all-fails-at-the-first-failed-branch
+decide-parallel-first-completes-with-the-first-branch
+decide-parallel-first-every-branch-completes-in-the-entry
+decide-parallel-first-every-branch-fails-in-the-entry
+decide-parallel-first-fails-when-every-branch-failed
+decide-parallel-first-ignores-a-failure-while-a-branch-runs
+decide-parallel-timeout-cancels-every-branch
 decide-retry-backoff-is-capped-by-max-delay
 decide-retry-backoff-rounds-down
 decide-retry-exhausted-fails-the-run
