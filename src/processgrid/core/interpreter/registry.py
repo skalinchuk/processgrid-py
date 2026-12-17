@@ -32,6 +32,16 @@ history. The kind of a step that only waits for a length of time, for example::
   ``reaction.cancel_timers`` for its running timers;
 - ``policy.admits_retry`` and ``retry.delay`` for the model calls of an agent.
 
+**A step that holds scope instances** joins them from ``activation.scopes``. An item or a branch has
+the status ``completed`` or ``failed`` from the reaction to the event that ends it, which is the
+call of ``scope_completed`` or ``scope_failed``; one whose end is still in the queue is ``active``.
+A join counts every one that neither completed nor failed as cancelled, also one that was never
+entered. When the step ends, the state cancels those that still run, and none of them is heard of
+again; their active activations are for the kind to cancel before that, with ``cancel_within``.
+
+**An entry that completes or fails the step at once** starts no timer: after ``begin`` it emits
+``complete_step``, or it is ``fail_at_entry``; ``start_timeout`` is for the other entries.
+
 **What a method must not do**, because the shared rules do it for every kind, in reaction to the
 commands the kind emits:
 
@@ -43,7 +53,8 @@ commands the kind emits:
   (``timeouts``);
 - cancel itself: cancelling is the same for every kind, its task, child run and scope instances
   included (``suspension``), and so has no method here;
-- end a scope instance or the run (``final``);
+- end a scope instance or the run (``final``), or ask whether the scope instance of its activation
+  still runs (``routing``);
 - check whether an external event is effective (``state``), or compare an identifier with its
   bound or an entry with the loop limit (``reaction``).
 

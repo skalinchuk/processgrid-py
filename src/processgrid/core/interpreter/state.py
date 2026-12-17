@@ -13,13 +13,21 @@ The rules read the state through the objects here and never change them; only ``
   run, the fan-out of a map or parallel step, and the calls of an agent step;
 - ``Scope``: a scope instance, with the results of its steps.
 
-A scope instance ends in the state with the event that ends its last step (``I-STATE-3``): it
-completes with the ``step.completed`` of an ``end`` step, and fails with the ``step.failed`` of one
-or with a final failure that no step handles. The reaction to that event then applies the rules of
-its end.
+The scope instance of an item or a branch is running from the entry of its first step until the
+interpreter **reacts** to the event that ends it (``I-STATE-3``): the ``step.completed`` of an
+``end`` step, with which it completes, or the ``step.failed`` of one or a final failure that no step
+handles, with which it fails. While that event waits in the queue of a call, the scope instance is
+running although no activation in it is active. One that is running when the map or parallel
+activation that holds it ends is **cancelled**, and so is one whose activation is cancelled.
+
+``State.react_to`` says how far the interpreter has reacted. The history says it too: an event that
+a command recorded names in ``cause`` the event reacted to, and an event from outside comes after
+every reaction to the events before it. So the state is a fold of the history; only the end that its
+last event brings is still to be reacted to.
 """
 
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -64,8 +72,8 @@ from processgrid.core.interpreter.events import (
     EventTimerFired,
     EventTimerStarted,
     RunGuardrail,
+    cause_of,
     given,
-    is_external,
     model_json,
 )
 from processgrid.core.interpreter.identifiers import (
@@ -185,6 +193,7 @@ class Scope:
     branch: str | None = None
     """The name of its branch, in a parallel step."""
     status: Status = "active"
+    """Running or how it ended; ``active`` while the event that ends it is still queued."""
     output: JsonValue | Absent = ABSENT
     """Its output, once it completed."""
     visits: dict[str, int] = field(default_factory=dict[str, int])
@@ -249,6 +258,23 @@ def call_name(event: CallRequest | CallResult) -> str:
             return approval_name(_about(event.turn, event.index, event.guardrail))
 
 
+@dataclass(frozen=True, slots=True)
+class _Ending:
+    """The end of a scope instance, which happens in the reaction to an event."""
+
+    sequence: int
+    """The sequence of the event."""
+    scope: Scope
+    status: Status
+    output: JsonValue | Absent
+
+
+def _cancel_running(scopes: Iterable[Scope]) -> None:
+    for scope in scopes:
+        if scope.status == "active":
+            scope.status = "cancelled"
+
+
 class State:
     """The state of a run (see the module)."""
 
@@ -271,6 +297,7 @@ class State:
         """The sequences of the signals that a wait step consumed."""
         self._steps = steps
         self._children = 0
+        self._endings: deque[_Ending] = deque()
 
     @property
     def run(self) -> str:
@@ -312,10 +339,25 @@ class State:
 
     def apply(self, event: Event) -> bool:
         """Add ``event``, and return whether it is effective; a stale event changes nothing."""
-        if is_external(event) and not self._effective(event):
+        cause = cause_of(event)
+        # Nothing before an event from outside is in a queue any more.
+        self.react_to(event.sequence if cause is None else cause)
+        if cause is None and not self._effective(event):
             return False
         self._fold(event)
         return True
+
+    def react_to(self, sequence: int) -> None:
+        """End the scope instances that the events up to ``sequence`` end.
+
+        The interpreter reacts to the event ``sequence``, and has reacted to those before it. A
+        scope instance that was cancelled in the meantime stays cancelled.
+        """
+        while self._endings and self._endings[0].sequence <= sequence:
+            ending = self._endings.popleft()
+            if ending.scope.status == "active":
+                ending.scope.status = ending.status
+                ending.scope.output = ending.output
 
     def _effective(self, event: Event) -> bool:  # noqa: PLR0911 - one return for each row
         """Whether what the external ``event`` is about is outstanding (``I-STATE-4``)."""
@@ -374,7 +416,7 @@ class State:
             case EventStepCancelled():
                 activation = self.activations[event.activation]
                 activation.status = "cancelled"
-                activation.scope.status = "cancelled"
+                _cancel_running([activation.scope, *activation.scopes])
             case EventStepRetryScheduled():
                 self.activations[event.activation].timers.append(event.timer)
             case EventTimerStarted():
@@ -458,6 +500,7 @@ class State:
     def _completed(self, event: EventStepCompleted) -> None:
         activation = self.activations[event.activation]
         activation.status = "completed"
+        _cancel_running(activation.scopes)
         scope = activation.scope
         output = given(event, "output")
         if output is not ABSENT:
@@ -468,8 +511,7 @@ class State:
         if event.signal is not None:
             self.consumed.add(event.signal)
         if activation.kind == END:
-            scope.status = "completed"
-            scope.output = output
+            self._endings.append(_Ending(event.sequence, scope, "completed", output))
 
     def _failed(self, event: EventStepFailed) -> None:
         activation = self.activations[event.activation]
@@ -482,7 +524,8 @@ class State:
             # The failure is retried (I-RETRY-2): the activation stays active.
             return
         activation.status = "failed"
+        _cancel_running(activation.scopes)
         scope = activation.scope
         scope.results[activation.step.id] = {"error": model_json(event.error)}
         if handler(activation.step) is None:
-            scope.status = "failed"
+            self._endings.append(_Ending(event.sequence, scope, "failed", ABSENT))

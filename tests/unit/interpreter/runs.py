@@ -226,8 +226,11 @@ class Run:
         assert isinstance(first, EventRunStarted)
         return self.manifests.program(first)
 
-    def state(self) -> State:
-        """Return the state folded from the history."""
+    def state(self, *, reacted: int | None = None) -> State:
+        """Return the state folded from the history.
+
+        Its events up to the sequence ``reacted`` are reacted to, by default all of them.
+        """
         first, *rest = read_history(self.history)
         assert isinstance(first, EventRunStarted)
         initial = initial_state(self.program, first)
@@ -235,6 +238,7 @@ class Run:
         state = State(first, self.program.steps, initial)
         for event in rest:
             state.apply(event)
+        state.react_to(len(self.history) if reacted is None else reacted)
         return state
 
     def record(self, kind: str, /, **members: JsonValue) -> None:

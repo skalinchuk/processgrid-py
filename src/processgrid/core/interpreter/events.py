@@ -111,9 +111,15 @@ def given(model: BaseModel, member: str) -> JsonValue | Absent:
     return found
 
 
+def cause_of(event: Event) -> int | None:
+    """Return the sequence of the event whose reaction recorded ``event``, ``None`` for no such."""
+    cause: int | None = getattr(event, "cause", None)
+    return cause
+
+
 def is_external(event: Event) -> bool:
     """Whether ``event`` came from outside: an event that a command recorded has a ``cause``."""
-    return getattr(event, "cause", None) is None
+    return cause_of(event) is None
 
 
 __all__ = [
@@ -160,6 +166,7 @@ __all__ = [
     "RunPin",
     "RunProcessPin",
     "RunResolution",
+    "cause_of",
     "event_json",
     "given",
     "is_external",

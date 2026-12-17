@@ -1,7 +1,8 @@
 """The end of a scope instance, and of the run (``I-SCOPE``, ``I-FINAL``).
 
 The run ends with the root scope instance. The end of an item or a branch is a matter of the map or
-parallel step that holds it, which is asked only while its activation is active.
+parallel step that holds it. That step is active then: its end would have cancelled the scope
+instance, and the rules of ``routing`` end only one that is running.
 """
 
 from processgrid.core.diagnostics import ABSENT
@@ -16,8 +17,7 @@ def scope_completed(reaction: Reaction, scope: Scope) -> None:
     """Apply the rules for ``scope``, which completed with its output (``I-SCOPE-1``)."""
     holder = scope.holder
     if holder is not None:
-        if holder.active:
-            reaction.kinds.of(holder.kind).scope_completed(reaction, holder, scope)
+        reaction.kinds.of(holder.kind).scope_completed(reaction, holder, scope)
         return
     output = scope.output
     # An end step completes with an output (I-END-1).
@@ -34,5 +34,5 @@ def scope_failed(reaction: Reaction, scope: Scope, error: RunError) -> None:
     holder = scope.holder
     if holder is None:
         reaction.emit(fail_run(error))
-    elif holder.active:
+    else:
         reaction.kinds.of(holder.kind).scope_failed(reaction, holder, scope, error)

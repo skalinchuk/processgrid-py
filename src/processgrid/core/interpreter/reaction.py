@@ -70,11 +70,14 @@ class Reaction:
     def next_event(self) -> Event | None:
         """Return the next event to react to, the cause of what is emitted from now on.
 
+        The scope instance that the event ends, if it is running, ends now.
+
         ``None`` when the queue is empty or the run has ended (``I-REACT-4``).
         """
         if not self._queue or self.state.ended:
             return None
         event = self._queue.popleft()
+        self.state.react_to(event.sequence)
         self._cause = event.sequence
         return event
 

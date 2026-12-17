@@ -271,6 +271,52 @@ def test_a_scope_instance_ends_with_its_last_step_i_state_3() -> None:
     assert state.root.status == "active"
 
 
+def test_a_scope_instance_runs_until_its_end_is_reacted_to_i_state_3() -> None:
+    it = mapped()
+    schedule(it, "each#1[1]/out#1", "end")
+    it.record("step.completed", cause=1, activation="each#1[1]/out#1", attempt=1, output=7)
+    last = len(it.history)
+    state = it.state(reacted=last - 1)
+    inner = state.scopes["each#1[1]"]
+    assert (inner.status, inner.output, inner.active) == ("active", ABSENT, None)
+    state.react_to(last)
+    assert (inner.status, inner.output) == ("completed", 7)
+    # The history says that it was reacted to: by the cause of a command, or by what came from
+    # outside, effective or not, after it.
+    after: list[tuple[str, JsonObject, str]] = [
+        ("timer.started", {"cause": last - 1, "timer": "each#1/timeout", "fireAt": TIME}, "active"),
+        ("timer.started", {"cause": last, "timer": "each#1/timeout", "fireAt": TIME}, "completed"),
+        ("signal.received", {"name": "go"}, "completed"),
+        ("timer.fired", {"timer": "each#1/due"}, "completed"),
+    ]
+    for kind, members, status in after:
+        it.record(kind, **members)
+        assert it.state(reacted=0).scopes["each#1[1]"].status == status
+        it.history.pop()
+
+
+@pytest.mark.parametrize(
+    ("kind", "members"),
+    [
+        ("step.completed", {"attempt": 1, "output": []}),
+        ("step.failed", {"attempt": 1, "error": ERROR}),
+        ("step.cancelled", {"reason": "run-cancelled"}),
+    ],
+)
+def test_the_end_of_a_map_cancels_the_items_that_run_i_state_3(
+    kind: str, members: JsonObject
+) -> None:
+    it = mapped()
+    schedule(it, "each#1[1]/out#1", "end")
+    it.record("step.completed", cause=1, activation="each#1[1]/out#1", attempt=1, output=7)
+    it.record("step.failed", cause=1, activation="each#1[0]/titrate#1", attempt=1, error=ERROR)
+    queued = len(it.history) - 1
+    it.record(kind, cause=queued, activation="each#1", **members)
+    scopes = it.state().scopes
+    assert [scopes[f"each#1[{index}]"].status for index in (1, 0)] == ["completed", "cancelled"]
+    assert [scopes[f"each#1[{index}]"].output for index in (1, 0)] == [7, ABSENT]
+
+
 def test_a_scope_instance_is_cancelled_with_its_activation_i_state_3() -> None:
     it = mapped()
     it.record("step.cancelled", cause=1, activation="each#1[0]/titrate#1", reason="join")

@@ -3,6 +3,11 @@
 A completion leads to the next step, a failure to another attempt, to the step that ``onError``
 names or to the end of the scope instance; the end of an ``end`` step is the end of its scope
 instance either way.
+
+None of that happens when the scope instance was cancelled while the event was in the queue: nothing
+is entered, retried or ended there, and only the timers of the activation that still run are
+cancelled. An enclosing scope instance needs no look of its own, since whatever ends it cancels the
+scope instances inside it (``state``).
 """
 
 from processgrid.core.diagnostics import ABSENT
@@ -20,15 +25,21 @@ WAIT = "wait"
 
 
 def step_completed(reaction: Reaction, event: EventStepCompleted) -> None:
-    """Enter the target of a step that completed, or end its scope instance."""
+    """Enter the target of a step that completed, or end its scope instance.
+
+    A new state of the run is shown to the waits also when the scope instance was cancelled.
+    """
     activation = reaction.state.activations[event.activation]
-    if activation.kind == END:
-        scope_completed(reaction, activation.scope)
-        return
+    scope = activation.scope
     reaction.cancel_timers(activation)
-    # The event has a target for a branch step, which has no next of its own.
-    target = event.next if event.next is not None else str(activation.step.value["next"])
-    enter(reaction, target, activation.scope)
+    if scope.status == "cancelled":
+        pass
+    elif activation.kind == END:
+        scope_completed(reaction, scope)
+    else:
+        # The event has a target for a branch step, which has no next of its own.
+        target = event.next if event.next is not None else str(activation.step.value["next"])
+        enter(reaction, target, scope)
     if given(event, "state") is not ABSENT and reaction.state.active(WAIT):
         reaction.kinds.of(WAIT).state_changed(reaction)
 
@@ -38,6 +49,9 @@ def step_failed(reaction: Reaction, event: EventStepFailed) -> None:
     state = reaction.state
     activation = state.activations[event.activation]
     step, scope = activation.step, activation.scope
+    if scope.status == "cancelled":
+        reaction.cancel_timers(activation)
+        return
     if activation.active:
         # The state has decided that the failure is retried (I-RETRY-2).
         schedule_next_attempt(reaction, activation)
