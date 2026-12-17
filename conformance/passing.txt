@@ -1,11 +1,14 @@
 # The conformance cases that pass, one id per line, sorted. scripts/verify.sh
 # conformance-progress fails when one of them does not pass; `--update` adds the cases that
 # newly pass and never removes one.
+decide-branch-condition-evaluation-fails
+decide-branch-default-to-end-with-failure
 decide-cancellation-cancels-every-activation-depth-first
 decide-cancellation-leaves-a-detached-child-running
 decide-empty-history-emits-nothing
 decide-end-evaluation-follows-the-order-of-names
 decide-end-failure-with-an-empty-message
+decide-entry-input-evaluation-fails
 decide-human-claim-and-delegation-emit-nothing
 decide-last-event-with-cause-emits-nothing
 decide-map-cancellation-during-the-fan-out
@@ -15,12 +18,24 @@ decide-retry-backoff-is-capped-by-max-delay
 decide-retry-backoff-rounds-down
 decide-retry-exhausted-fails-the-run
 decide-retry-first-failure-is-retried
+decide-retry-on-unlisted-error-routes-to-on-error
 decide-retry-timer-schedules-the-next-attempt
 decide-retry-without-backoff-has-no-delay
+decide-run-start-enters-the-start-step
 decide-run-start-initial-state-expression-error
+decide-run-start-initial-state-set-and-end
+decide-run-start-uses-the-pinned-version
+decide-set-adds-a-member-from-a-step-output
+decide-set-assignment-evaluation-fails
+decide-set-assignment-from-an-absent-value
+decide-set-assignments-read-the-state-before-the-step
 decide-signal-before-its-wait-stays-available
+decide-skill-completed-routes-through-a-branch
 decide-skill-started-emits-nothing
 decide-stale-result-after-timeout-emits-nothing
+decide-subprocess-child-uses-the-resolution-of-its-package
+decide-timeout-of-a-running-skill-routes-to-on-error
+decide-timeout-while-waiting-for-a-retry
 expression-absent-last-field-of-a-present-object
 expression-absent-not-for-a-larger-expression
 expression-absent-not-in-a-template
