@@ -6,18 +6,22 @@ import sys
 from pathlib import Path
 
 import pytest
-from tests.unit.interpreter.runs import Run, command, process, scripted
+from tests.unit.interpreter.runs import Run, command, pin, process, scripted, uses
 
 from processgrid.core._json import JsonObject
 from processgrid.core.interpreter import Kinds, Unbuilt, command_json, decide, read_history
 from processgrid.core.interpreter.commands import (
     complete_run,
+    reject_tool_call,
     schedule_step,
     start_timer,
 )
 from processgrid.core.interpreter.entry import enter
+from processgrid.core.interpreter.errors import core_error
+from processgrid.core.interpreter.events import Event
 from processgrid.core.interpreter.reaction import Reaction
 from processgrid.core.interpreter.registry import Entry
+from processgrid.core.interpreter.state import Activation
 
 END: JsonObject = {"kind": "end", "output": {}}
 HOLD: JsonObject = {"kind": "wait", "until": {"type": "signal", "signal": "go"}, "next": "done"}
@@ -40,6 +44,9 @@ def test_an_empty_history_is_answered_by_nothing_i_react_1() -> None:
 def test_an_event_that_a_command_recorded_is_answered_by_nothing_i_react_1() -> None:
     run = holding("wait")
     assert len(run.start()) == 1
+    assert run.decide() == ()
+    # Not even when the event would trigger a rule.
+    run.record("step.completed", cause=1, activation="hold#1", attempt=1, output={})
     assert run.decide() == ()
 
 
@@ -71,14 +78,6 @@ def test_an_event_that_triggers_no_rule_is_answered_by_nothing(
     run = holding("wait")
     run.start()
     assert run.send(kind, **members) == []
-
-
-def test_an_event_whose_rules_are_missing_gives_no_decision() -> None:
-    run = holding("wait")
-    run.start()
-    run.record("run.cancel-requested")
-    found = run.decide()
-    assert found == Unbuilt("the reaction to run.cancel-requested")
 
 
 def test_a_kind_without_a_module_gives_no_decision() -> None:
@@ -166,3 +165,79 @@ def test_the_answers_do_not_depend_on_the_order_of_a_set_i_decide_2() -> None:
     }
     assert len(found) == 1
     assert len(found.pop()) > 100
+
+
+# --- which rules an event triggers ---------------------------------------------------------------
+
+ERROR: JsonObject = {"type": "unavailable"}
+TURN: JsonObject = {"turn": 1}
+TOOL: JsonObject = {**TURN, "index": 0}
+GUARD: JsonObject = {"guardrail": {"check": "input", "index": 0}}
+KEY: JsonObject = {"idempotencyKey": "run-1/hold#1/model-1"}
+SKILL: JsonObject = uses(pin("weigh"))
+APPROVAL: JsonObject = {"skill": SKILL, "effects": ["message.send"], "arguments": {}}
+BY: JsonObject = {"by": "user:kim"}
+USAGE: JsonObject = {"inputTokens": 1, "outputTokens": 1}
+REQUESTED: list[tuple[str, JsonObject]] = [
+    ("human-task.created", {"title": "Look", "assignees": ["user:kim"]}),
+    ("agent.model-call-requested", {**TURN, "attempt": 1, **KEY}),
+    ("agent.tool-call-requested", {**TOOL, **KEY, "skill": SKILL, "arguments": {}}),
+    ("agent.guardrail-requested", {**GUARD, **KEY, "skill": SKILL, "value": {}}),
+    ("agent.approval-requested", {**TOOL, **APPROVAL}),
+    (
+        "subprocess.started",
+        {"attempt": 1, "process": {**SKILL, "kind": "Process"}, "mode": "sync", "runId": "run-1~1"},
+    ),
+]
+RECEIVED: list[tuple[str, JsonObject]] = [
+    ("human-task.answered", {"answer": {}, **BY}),
+    ("agent.model-call-completed", {**TURN, "attempt": 1, "output": {}, "usage": USAGE}),
+    ("agent.model-call-failed", {**TURN, "attempt": 1, "error": ERROR}),
+    ("agent.tool-call-completed", {**TOOL, "output": {}}),
+    ("agent.tool-call-failed", {**TOOL, "error": ERROR}),
+    ("agent.guardrail-completed", {**GUARD, "verdict": {"pass": True}}),
+    ("agent.guardrail-failed", {**GUARD, "error": ERROR}),
+    ("agent.approval-granted", {**TOOL, **BY}),
+    ("agent.approval-denied", {**TOOL, **BY}),
+    ("subprocess.completed", {"attempt": 1, "runId": "run-1~1", "output": {}}),
+    ("subprocess.failed", {"attempt": 1, "runId": "run-1~1", "error": ERROR}),
+]
+
+
+@pytest.mark.parametrize(("kind", "members"), RECEIVED, ids=[kind for kind, _ in RECEIVED])
+def test_an_answer_from_outside_is_given_to_the_kind_of_its_step(
+    kind: str, members: JsonObject
+) -> None:
+    received: list[tuple[str, str]] = []
+
+    def noting(reaction: Reaction, activation: Activation, event: Event) -> None:
+        received.append((activation.id, event.type))
+        assert len(received) == 1
+        # A tool call that the interpreter rejects is recorded with a cause, and reacted to by none.
+        error = core_error("tool-not-allowed")
+        reaction.emit(reject_tool_call(activation.id, turn=1, index=7, error=error))
+
+    run = holding("wait")
+    run.start()
+    for requested, request in REQUESTED:
+        run.record(requested, cause=1, activation="hold#1", **request)
+    run.kinds = Kinds([scripted("wait", scheduling, received=noting)])
+    found = run.send(kind, activation="hold#1", **members)
+    assert [each["type"] for each in found] == ["reject-tool-call"]
+    assert received == [("hold#1", kind)]
+    assert run.send(kind, activation="hold#1", **members) == []
+
+
+def test_a_signal_without_an_active_wait_is_answered_by_nothing_i_wait_6() -> None:
+    run = Run(process({"ask": {**HOLD, "kind": "human"}, "hold": HOLD, "done": END}))
+    run.kinds = Kinds([scripted("human", scheduling)])
+    run.start()
+    assert run.send("signal.received", name="go") == []
+
+
+def test_a_signal_and_a_new_state_need_the_kind_only_while_a_wait_is_active() -> None:
+    run = holding("wait")
+    run.start()
+    run.kinds = Kinds([])
+    run.record("signal.received", name="go")
+    assert run.decide() == Unbuilt("the step kind 'wait'")

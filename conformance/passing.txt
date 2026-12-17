@@ -1,10 +1,21 @@
 # The conformance cases that pass, one id per line, sorted. scripts/verify.sh
 # conformance-progress fails when one of them does not pass; `--update` adds the cases that
 # newly pass and never removes one.
+decide-cancellation-cancels-every-activation-depth-first
+decide-cancellation-leaves-a-detached-child-running
 decide-empty-history-emits-nothing
 decide-human-claim-and-delegation-emit-nothing
 decide-last-event-with-cause-emits-nothing
+decide-map-cancellation-during-the-fan-out
+decide-on-error-typed-failure-fails-the-scope
+decide-retry-backoff-is-capped-by-max-delay
+decide-retry-backoff-rounds-down
+decide-retry-exhausted-fails-the-run
+decide-retry-first-failure-is-retried
+decide-retry-timer-schedules-the-next-attempt
+decide-retry-without-backoff-has-no-delay
 decide-run-start-initial-state-expression-error
+decide-signal-before-its-wait-stays-available
 decide-skill-started-emits-nothing
 decide-stale-result-after-timeout-emits-nothing
 expression-absent-last-field-of-a-present-object

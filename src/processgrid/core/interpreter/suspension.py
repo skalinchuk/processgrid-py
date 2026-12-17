@@ -9,12 +9,15 @@ the history in every call and keeps no object of a call, so there is no code for
 (``I-SUSPEND-2``).
 """
 
+from processgrid.core.diagnostics import ABSENT
 from processgrid.core.interpreter.commands import (
     CancelReason,
     cancel_human_task,
+    cancel_run,
     cancel_step,
     cancel_subprocess,
 )
+from processgrid.core.interpreter.events import EventRunCancelRequested
 from processgrid.core.interpreter.reaction import Reaction
 from processgrid.core.interpreter.state import Activation
 
@@ -40,3 +43,9 @@ def cancel_within(reaction: Reaction, activation: Activation | None, reason: Can
     for inner in tuple(reaction.state.activations.values()):
         if inner.active and inner.scope.holder is activation:
             cancel(reaction, inner, reason)
+
+
+def run_cancel_requested(reaction: Reaction, event: EventRunCancelRequested) -> None:
+    """Cancel the run with everything it holds (``I-CANCEL-2``)."""
+    cancel_within(reaction, None, "run-cancelled")
+    reaction.emit(cancel_run(ABSENT if event.reason is None else event.reason))

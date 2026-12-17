@@ -112,7 +112,7 @@ def describe(state: State) -> str:
 )
 def test_a_run_is_running_until_a_final_event_i_state_1(kind: str, members: JsonObject) -> None:
     it = run()
-    assert not it.state().ended
+    assert it.state().ended is False
     assert effective(it, "run.cancel-requested")
     assert effective(it, "signal.received", name="go")
     it.record(kind, cause=1, **members)
@@ -373,7 +373,7 @@ def test_a_task_is_open_until_it_is_closed_i_state_6(kind: str, members: JsonObj
     assert it.state().activations["ask#1"].task_open
     assert effective(it, "human-task.answered", **answer)
     it.record(kind, activation="ask#1", **members)
-    assert not it.state().activations["ask#1"].task_open
+    assert it.state().activations["ask#1"].task_open is False
     assert not effective(it, "human-task.answered", **answer)
 
 
@@ -430,7 +430,7 @@ def test_a_child_run_is_running_until_it_ends_i_state_7(kind: str, members: Json
     it.record(kind, activation="child#1", attempt=1, runId="run-1~1", **members)
     found = it.state().activations["child#1"].child
     assert found is not None
-    assert not found.running
+    assert found.running is False
     assert ends(it) == {False}
 
 
@@ -443,6 +443,14 @@ def test_an_attempt_whose_child_run_started_was_delivered_i_retry_2() -> None:
     schedule(it, "child#1", "subprocess", 2)
     it.record("step.failed", cause=1, activation="child#1", attempt=2, error=ERROR)
     assert it.state().activations["child#1"].status == "failed"
+
+
+def test_the_child_runs_of_a_run_are_counted_e_id_2() -> None:
+    it = run()
+    for attempt in (1, 2, 3):
+        assert it.state().next_child == f"run-1~{attempt}"
+        child(it, attempt)
+    assert it.state().next_child == "run-1~4"
 
 
 def test_a_detached_child_run_is_not_waited_for_i_state_7() -> None:

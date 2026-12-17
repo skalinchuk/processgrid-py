@@ -5,7 +5,47 @@
 edited. Its methods are the rules of its chapter. Each is given the ``Reaction`` of the call, reads
 ``reaction.state`` and emits commands with ``reaction.emit``; it returns nothing, keeps nothing and
 changes no object it is given. A kind has no state of its own: what it needs to remember is in the
-history.
+history. The kind of a step that only waits for a length of time, for example::
+
+    class Pause(StepKind):
+        name = "wait"
+
+        def enter(self, reaction: Reaction, entry: Entry) -> None:
+            begin(reaction, entry)
+            start_timeout(reaction, entry)
+            reaction.emit(start_timer(wait_timer(entry.activation), duration=1000))
+
+        def timer_fired(self, reaction: Reaction, activation: Activation, timer: TimerName) -> None:
+            reaction.emit(complete_step(activation.id, output={}))
+
+**What a method calls**, each documented where it is defined:
+
+- ``entry.begin``, ``entry.prepare``, ``entry.start_timeout`` and ``entry.fail_at_entry`` for the
+  entry of a step, and ``entry.enter`` for the first step of an item or a branch;
+- ``values.evaluate`` for what the step writes, in the scope instance of its activation;
+- ``errors.core_error``, ``errors.expression_error`` and ``errors.typed_failure`` for an error;
+- ``commands`` for the command to emit, and ``identifiers`` for the names in it;
+- ``program.callee`` and ``program.resolve`` for what a reference is pinned to, and
+  ``program.admits_input``, ``admits_output``, ``admits_state`` and ``admits_at`` for a value
+  against a type, where ``program`` is ``reaction.program``;
+- ``suspension.cancel_within`` for the active activations in the scope instances it holds, and
+  ``reaction.cancel_timers`` for its running timers;
+- ``policy.admits_retry`` and ``retry.delay`` for the model calls of an agent.
+
+**What a method must not do**, because the shared rules do it for every kind, in reaction to the
+commands the kind emits:
+
+- route a completion, or cancel the timers of an activation that it completes or fails
+  (``routing``);
+- handle a failure: decide on a retry, schedule one or go to ``onError`` (``state``, ``routing``,
+  ``retry``). A kind emits ``fail-step`` and is done;
+- emit the ``schedule-step`` of a later attempt (``retry``), or the ``fail-step`` of a timeout
+  (``timeouts``);
+- cancel itself: cancelling is the same for every kind, its task, child run and scope instances
+  included (``suspension``), and so has no method here;
+- end a scope instance or the run (``final``);
+- check whether an external event is effective (``state``), or compare an identifier with its
+  bound or an entry with the loop limit (``reaction``).
 
 **A kind without a module** gives no decision: ``decide`` returns ``Unbuilt``, which names it, and
 none of the commands of the call.

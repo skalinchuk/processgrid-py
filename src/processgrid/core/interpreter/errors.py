@@ -1,12 +1,20 @@
-"""The errors the interpreter creates (``I-ERROR-3``, ``E-ERR-1``).
+"""The errors the interpreter creates (``I-ERROR-3``, ``E-ERR-1``), and the typed failures.
 
 An error that an event brings is passed on unchanged, as the ``RunError`` it is.
 """
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+from processgrid.core.diagnostics import ABSENT
 from processgrid.core.interpreter.events import RunError
-from processgrid.core.interpreter.values import EvaluationError
+from processgrid.core.interpreter.manifests import Program
+from processgrid.core.interpreter.state import Scope, State
+from processgrid.core.interpreter.values import EvaluationError, evaluate
+from processgrid.core.validator.graphs import Step
+from processgrid.core.validator.values import member, text
+
+if TYPE_CHECKING:
+    from processgrid.core._json import JsonObject
 
 type CoreError = Literal[
     "timeout",
@@ -35,3 +43,23 @@ def core_error(error_type: CoreError) -> RunError:
 def expression_error(failure: EvaluationError) -> RunError:
     """Return the error of an evaluation that failed, with its code."""
     return RunError(type="expression-error", payload={"code": failure.code})
+
+
+def typed_failure(
+    program: Program, state: State, step: Step, scope: Scope, at: Literal["fail", "onError"]
+) -> RunError:
+    """Return the error of the typed failure that ``step`` writes at the member ``at``.
+
+    Its ``type`` is the ``error`` of the failure. The ``message`` is evaluated before the
+    ``payload``, each when the failure has it, and the first evaluation that fails gives an
+    ``expression-error`` instead. A failure of ``onError`` reads the error of the step itself
+    (``I-ERROR-1``), one of an ``end`` step what the step reads (``I-END-2``).
+    """
+    found: JsonObject = {"type": text(member(step.value, at), "error")}
+    for name in ("message", "payload"):
+        value = evaluate(program, state, step, scope, at, name, failed=at == "onError")
+        if isinstance(value, EvaluationError):
+            return expression_error(value)
+        if value is not ABSENT:
+            found[name] = value
+    return RunError.model_validate(found)

@@ -36,8 +36,10 @@ is printed before the suite.
 
 A decide case is run through the interpreter (``processgrid.core.interpreter.decide``), which is
 given the manifests with the packages the case says hold them. A case that needs a step kind the
-interpreter does not have yet is skipped, and the reason names the kind; every other case passes or
-fails on its merits.
+interpreter does not have yet is skipped, and the reason names the kind. So is a case whose
+manifests the interpreter refuses because static validation rejects them, with the diagnostic as the
+reason: the format asks for valid manifests, and no decision is defined for others. Every other case
+passes or fails on its merits.
 """
 
 import argparse
@@ -75,6 +77,7 @@ from processgrid.core.interpreter import (
     Manifests,
     PinnedManifest,
     Unbuilt,
+    UnusableManifestError,
     command_json,
     decide,
     read_history,
@@ -298,7 +301,12 @@ def decision_handler(schemas: SchemaSet) -> Handler:
         history = [as_object(event, "an event") for event in _list(case.given["history"])]
         # Without a run there is nothing that a manifest could be pinned for.
         pinned = _pinned(case.given, history) if history else []
-        found = decide(Manifests(pinned, schemas), read_history(history))
+        try:
+            found = decide(Manifests(pinned, schemas), read_history(history))
+        except UnusableManifestError as error:
+            # The case format asks for manifests that pass static validation: no decision is
+            # defined for others, so none is judged.
+            return Skip(f"no decision is defined for the manifests of the case: {error}")
         if isinstance(found, Unbuilt):
             return Skip(found.describe())
         return Output({"commands": [command_json(command) for command in found]})

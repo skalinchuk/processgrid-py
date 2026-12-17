@@ -12,41 +12,37 @@ from processgrid.core.interpreter.commands import Command, fail_run
 from processgrid.core.interpreter.errors import core_error
 from processgrid.core.interpreter.events import (
     Event,
+    EventAgentApprovalDenied,
+    EventAgentApprovalGranted,
+    EventAgentGuardrailCompleted,
+    EventAgentGuardrailFailed,
+    EventAgentModelCallCompleted,
+    EventAgentModelCallFailed,
+    EventAgentToolCallCompleted,
+    EventAgentToolCallFailed,
+    EventHumanTaskAnswered,
+    EventRunCancelRequested,
     EventRunStarted,
+    EventSignalReceived,
+    EventStepCompleted,
+    EventStepFailed,
+    EventSubprocessCompleted,
+    EventSubprocessFailed,
+    EventTimerFired,
     RunError,
     is_external,
 )
 from processgrid.core.interpreter.manifests import Manifests
 from processgrid.core.interpreter.reaction import Reaction, Stopped
 from processgrid.core.interpreter.registry import Kinds, Unbuilt, UnbuiltError, discover
+from processgrid.core.interpreter.routing import WAIT, step_completed, step_failed
 from processgrid.core.interpreter.start import initial_state, run_started
 from processgrid.core.interpreter.state import State
-from processgrid.core.interpreter.suspension import cancel_within
+from processgrid.core.interpreter.suspension import cancel_within, run_cancel_requested
+from processgrid.core.interpreter.timeouts import timer_fired
 
 _discovered = functools.cache(discover)
 """The step kinds of this engine, found once: they are code, not input."""
-
-_PENDING = frozenset(
-    {
-        "run.cancel-requested",
-        "step.completed",
-        "step.failed",
-        "timer.fired",
-        "signal.received",
-        "human-task.answered",
-        "agent.model-call-completed",
-        "agent.model-call-failed",
-        "agent.tool-call-completed",
-        "agent.tool-call-failed",
-        "agent.guardrail-completed",
-        "agent.guardrail-failed",
-        "agent.approval-granted",
-        "agent.approval-denied",
-        "subprocess.completed",
-        "subprocess.failed",
-    }
-)
-"""The events whose rules are not implemented yet."""
 
 
 def decide(
@@ -61,7 +57,8 @@ def decide(
     ``processgrid.core.interpreter.steps``.
 
     A history that does not begin with ``run.started``, and manifests that lack a pinned one, are
-    refused with ``ValueError``.
+    refused with ``ValueError``; so is, as ``UnusableManifestError``, a manifest that the reaction
+    cannot use because it is not valid or because its types refer to a schema file.
     """
     if not history or not is_external(history[-1]):
         return ()
@@ -70,7 +67,9 @@ def decide(
         raise ValueError(f"a history begins with run.started, not with {started.type}")
     program = manifests.program(started)
     initial = initial_state(program, started)
-    state = State(started, program.steps, ABSENT if isinstance(initial, RunError) else initial)
+    # A run whose initial state fails ends before any rule reads the state.
+    value = ABSENT if isinstance(initial, RunError) else initial  # pragma: no mutate - see above
+    state = State(started, program.steps, value)
     # The state holds run.started already, which is effective.
     if not [True, *map(state.apply, history[1:])][-1]:
         return ()
@@ -98,8 +97,31 @@ def _react(reaction: Reaction, event: Event) -> None:
     match event:
         case EventRunStarted():
             run_started(reaction)
-        case _ if event.type in _PENDING:
-            raise UnbuiltError(f"the reaction to {event.type}")
-        case _:
-            # No rule reacts to any other event.
+        case EventRunCancelRequested():
+            run_cancel_requested(reaction, event)
+        case EventStepCompleted():
+            step_completed(reaction, event)
+        case EventStepFailed():
+            step_failed(reaction, event)
+        case EventTimerFired():
+            timer_fired(reaction, event)
+        case EventSignalReceived() if reaction.state.active(WAIT):
+            reaction.kinds.of(WAIT).signal_received(reaction, event)
+        case (
+            EventHumanTaskAnswered()
+            | EventAgentModelCallCompleted()
+            | EventAgentModelCallFailed()
+            | EventAgentToolCallCompleted()
+            | EventAgentToolCallFailed()
+            | EventAgentGuardrailCompleted()
+            | EventAgentGuardrailFailed()
+            | EventAgentApprovalGranted()
+            | EventAgentApprovalDenied()
+            | EventSubprocessCompleted()
+            | EventSubprocessFailed()
+        ) if is_external(event):
+            # A tool call that the interpreter itself rejected, with a cause, triggers no rule.
+            activation = reaction.state.activations[event.activation]
+            reaction.kinds.of(activation.kind).received(reaction, activation, event)
+        case _:  # pragma: no mutate - no rule reacts to any other event
             pass

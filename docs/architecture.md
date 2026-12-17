@@ -2,13 +2,13 @@
 
 How the engine is built: its layers, which may depend on which, and where the conformance suite and the quality controls fit. The rules that enforce the layering are in [conventions.md](conventions.md#the-purity-of-the-core-and-the-import-rules).
 
-This document describes the structure as it is laid out today. The core reads documents, writes canonical JSON, validates manifests against their schemas and the type profile, decides assignability, and checks and evaluates expressions; the other packages are still empty: each has a docstring that states what it is for, and the import rules already apply to it.
+This document describes the structure as it is laid out today. The core reads documents, writes canonical JSON, validates manifests against their schemas and the type profile, decides assignability, checks and evaluates expressions, and has the part of the interpreter that every kind of step shares; the other packages are still empty: each has a docstring that states what it is for, and the import rules already apply to it.
 
 ## The layers
 
 ### The pure core: `processgrid.core`
 
-The core is a function from documents and state to results and decisions. It reads manifest documents, validates them, and, given the state of a run and an event, decides what happens next. It never carries out a decision itself: it does no I/O, reads no clock, draws no random number, starts no process, thread or event loop. Whatever it needs from the world (the content of a file, the current time, the reply of a model) comes in as an argument, and whatever it wants done goes out as a value.
+The core is a function from documents and state to results and decisions. It reads manifest documents, validates them, and, given the history of a run, decides what happens next. It never carries out a decision itself: it does no I/O, reads no clock, draws no random number, starts no process, thread or event loop. Whatever it needs from the world (the content of a file, the current time, the reply of a model) comes in as an argument, and whatever it wants done goes out as a value.
 
 Because it is pure, the core is deterministic and can be tested exhaustively: the same inputs give the same results, on any machine, which is what the coverage, property and mutation gates rely on. It is also where the specification is implemented; the layers around it add no behaviour the specification defines.
 
@@ -22,7 +22,7 @@ Because it is pure, the core is deterministic and can be tested exhaustively: th
 | `core.schema` | The type profile: schema validation, normalisation and assignability |
 | `core.cel` | The expression language: parser, type checker and evaluator of the restricted CEL profile |
 | `core.validator` | Static validation: every rule of the specification's static catalogue |
-| `core.interpreter` | The interpreter: a pure function from a run's state and an event to the next decisions |
+| `core.interpreter` | The interpreter: a pure function from the pinned manifests and the history of a run to the next commands |
 
 ### Ports: `processgrid.ports`
 

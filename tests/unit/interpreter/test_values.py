@@ -7,6 +7,7 @@ from tests.unit.interpreter.runs import Run, graph, pin, process, skill
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import ABSENT
+from processgrid.core.interpreter import UnusableManifestError
 from processgrid.core.interpreter.values import (
     Evaluated,
     EvaluationError,
@@ -115,8 +116,19 @@ def test_a_value_is_found_by_the_path_to_it() -> None:
 
 
 def test_an_expression_without_a_type_is_refused() -> None:
-    with pytest.raises(ValueError, match=r"^the expression at /spec/steps/done/output of .*analy"):
+    where = r"^the expression at /spec/steps/done/output of .*analysis.* cannot be used: "
+    with pytest.raises(UnusableManifestError, match=where + r"PGX\d{3}: \S"):
         output_of(ending("${ input.nothing }"))
+    with pytest.raises(UnusableManifestError, match=r"^the expression at /spec/initialState/n of "):
+        initial(ending({}, {"state": COUNT, "initialState": {"n": "${ input.nothing }"}}))
+    unknown = process(
+        {"done": {"kind": "end", "output": "${ input }"}},
+        input_type={"$ref": "../schemas/sample.json"},
+    )
+    with pytest.raises(
+        UnusableManifestError, match=where + r"it reads a value whose type is not k"
+    ):
+        output_of(Run(unknown))
 
 
 # --- the scopes ----------------------------------------------------------------------------------

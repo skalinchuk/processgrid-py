@@ -15,7 +15,8 @@ the process reaches, by the pins of its ``run.started``:
 
 Manifests that do not pass static validation, and pins that do not match the manifests, are outside
 the contract (``I-DECIDE-6``): where that is noticed, the answer is ``ValueError``, never a
-decision. So is a type that refers to a schema file, which the interpreter is not given.
+decision. It is ``UnusableManifestError`` for a type or an expression that cannot be used; that is
+also the answer for a type that refers to a schema file, which the interpreter is not given.
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -69,6 +70,13 @@ def _identity(pinned: PinnedManifest) -> _Identity:
         str(text(metadata, "name")),
         str(text(metadata, "version")),
     )
+
+
+class UnusableManifestError(ValueError):
+    """A pinned manifest has a type or an expression that the interpreter cannot use.
+
+    Static validation rejects the manifest, or the type refers to a schema file.
+    """
 
 
 class _Pinned(Context):
@@ -179,14 +187,18 @@ class Program:
 
         They are the resolutions that the process reaches, each unchanged.
         """
-        pending = [self._callees.manifest(process.kind, process)]
         found: list[RunResolution] = []
-        for manifest in pending:
+
+        def add(manifest: Manifest) -> None:
             for reference in self._context.references(manifest):
                 resolution = self._callees.find(manifest, reference)
                 if resolution not in found:
                     found.append(resolution)
-                    pending.append(self._callees.manifest(resolution.kind, resolution))
+
+        add(self._callees.manifest(process.kind, process))
+        # The list grows while it is gone through, until nothing new is reached.
+        for resolution in found:
+            add(self._callees.manifest(resolution.kind, resolution))
         return tuple(pin for pin in self._callees.pins.values() if pin in found)
 
     # --- Types -----------------------------------------------------------------------------------
@@ -220,7 +232,7 @@ class Program:
         def compute() -> Declared:
             found = find()
             if found is None:
-                raise ValueError(
+                raise UnusableManifestError(
                     f"the type at {pointer} of {manifest.describe()} cannot be used: it is not a"
                     " schema of the type profile, or it refers to a schema file"
                 )

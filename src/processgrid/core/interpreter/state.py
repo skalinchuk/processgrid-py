@@ -138,8 +138,8 @@ class Activation:
     scope: "Scope"
     scheduled: EventStepScheduled
     """The first ``step.scheduled``: its ``input`` and ``uses`` are those of every attempt."""
-    attempt: int
-    """The current attempt."""
+    attempt: int = 0
+    """The current attempt, that of the latest ``step.scheduled``."""
     status: Status = "active"
     delivered: bool = False
     """Whether the current attempt was delivered: an invocation, or a child run that started."""
@@ -434,7 +434,7 @@ class State:
             ):
                 calls = self.activations[event.activation].calls
                 calls.setdefault(call_name(event), Call(None)).result = event
-            case _:
+            case _:  # pragma: no mutate - no other event changes the state
                 pass
 
     def _scheduled(self, event: EventStepScheduled) -> None:
@@ -447,9 +447,7 @@ class State:
                 assert scope.holder is not None  # noqa: S101 - see above
                 scope.holder.scopes.append(scope)
                 self.scopes[scope.id] = scope
-            known = Activation(
-                event.activation, self._steps[frame.step], scope, event, event.attempt
-            )
+            known = Activation(event.activation, self._steps[frame.step], scope, event)
             scope.visits[frame.step] = frame.visit
             scope.current = known
             self.activations[event.activation] = known

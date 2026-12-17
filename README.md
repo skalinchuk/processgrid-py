@@ -6,7 +6,7 @@ Behaviour is defined by the specification and its conformance suite, never by th
 
 ## Status
 
-Pre-alpha. Nothing has been released and nothing is published to a package index. The package layout, the import rules and the quality checks are in place. The core reads manifest documents, writes canonical JSON, validates manifests against the schemas of the specification and the rules of its type profile, decides the assignability of types, and type-checks and evaluates expressions; static validation beyond that, the interpreter, the runtime and the command line are still to be written.
+Pre-alpha. Nothing has been released and nothing is published to a package index. The package layout, the import rules and the quality checks are in place. The core reads manifest documents, writes canonical JSON, validates manifests against the schemas of the specification and the rules of its type profile, decides the assignability of types, and type-checks and evaluates expressions; its interpreter has the rules that every step shares and the `end` step. The other kinds of step, the runtime and the adapters are still to be written.
 
 ## Package layout
 
@@ -21,7 +21,7 @@ Pre-alpha. Nothing has been released and nothing is published to a package index
 | `processgrid.core.schema` | The type profile: schema validation, normalisation and assignability |
 | `processgrid.core.cel` | The expression language: parser, type checker and evaluator of the restricted CEL profile |
 | `processgrid.core.validator` | Static validation: every rule of the specification's static catalogue |
-| `processgrid.core.interpreter` | The interpreter: a pure function from a run's state and an event to the next decisions |
+| `processgrid.core.interpreter` | The interpreter: a pure function from the pinned manifests and the history of a run to the next commands |
 | `processgrid.ports` | The protocols through which the runtime reaches stores, model providers and clocks |
 | `processgrid.adapters` | Implementations of the ports: files, networks and other infrastructure |
 | `processgrid.runtime` | The embedded runtime: executes runs in-process through the ports |

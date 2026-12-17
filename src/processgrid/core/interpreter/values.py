@@ -18,7 +18,7 @@ from processgrid.core.cel import evaluate as evaluate_expression
 from processgrid.core.cel.templates import Form
 from processgrid.core.diagnostics import ABSENT, Absent, child
 from processgrid.core.interpreter.events import EventRunStarted
-from processgrid.core.interpreter.manifests import Program
+from processgrid.core.interpreter.manifests import Program, UnusableManifestError
 from processgrid.core.interpreter.state import Scope, State
 from processgrid.core.validator.checked import PLAIN, STEPS, Variables, check_string
 from processgrid.core.validator.graphs import Step
@@ -39,7 +39,6 @@ type Evaluated = JsonValue | Absent | EvaluationError
 
 class _Failure(Exception):  # noqa: N818 - a signal inside this module, not an error
     def __init__(self, code: str) -> None:
-        super().__init__(code)
         self.code = code
 
 
@@ -53,7 +52,8 @@ class _Place:
 
     def evaluate(self, value: JsonValue, pointer: str) -> Evaluated:
         try:
-            return self._value(value, pointer, PLAIN)
+            # Only the forms member and expression read differently from a manifest string.
+            return self._value(value, pointer, PLAIN)  # pragma: no mutate - see above
         except _Failure as failure:
             return EvaluationError(failure.code)
 
@@ -73,7 +73,8 @@ class _Place:
                 return value
 
     def _item(self, value: JsonValue, at: str) -> JsonValue:
-        found = self._value(value, at, PLAIN)
+        # Only the forms member and expression read differently from a manifest string.
+        found = self._value(value, at, PLAIN)  # pragma: no mutate - see above
         # Only the value of a member may be left out.
         assert found is not ABSENT  # noqa: S101 - see above
         return found
@@ -82,7 +83,11 @@ class _Place:
         program = self.program
         checked = check_string(program.context, program.process, at, text, form, self.variables)
         if not isinstance(checked, Checked):
-            raise ValueError(f"the expression at {at} of {program.process.describe()} has no type")
+            where = f"the expression at {at} of {program.process.describe()} cannot be used: "
+            if checked is None:
+                raise UnusableManifestError(where + "it reads a value whose type is not known")
+            problem = checked.diagnostics[0]
+            raise UnusableManifestError(f"{where}{problem.code}: {problem.message}")
         found = evaluate_expression(checked, self.values)
         if isinstance(found, Failed):
             raise _Failure(found.diagnostics[0].code)

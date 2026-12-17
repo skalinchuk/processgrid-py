@@ -5,7 +5,12 @@ from tests.unit.interpreter.runs import SCHEMAS, pin, process, skill, started, u
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.interpreter.events import EventRunStarted, RunPin, model_json, read_event
-from processgrid.core.interpreter.manifests import Manifests, PinnedManifest, Program
+from processgrid.core.interpreter.manifests import (
+    Manifests,
+    PinnedManifest,
+    Program,
+    UnusableManifestError,
+)
 
 END: JsonObject = {"kind": "end", "output": {}}
 NUMBER: JsonObject = {"type": "number"}
@@ -156,10 +161,20 @@ def test_the_types_of_the_manifests_admit_values() -> None:
     wait: JsonObject = {
         "kind": "wait",
         "until": {"type": "signal", "signal": "go", "payload": TEXT},
+        "next": "count",
+    }
+    count: JsonObject = {
+        "kind": "wait",
+        "until": {"type": "signal", "signal": "count", "payload": NUMBER},
         "next": "done",
     }
     analysis = process(
-        {"s0": {"kind": "skill", "uses": "weigh@^1", "next": "hold"}, "hold": wait, "done": END},
+        {
+            "s0": {"kind": "skill", "uses": "weigh@^1", "next": "hold"},
+            "hold": wait,
+            "count": count,
+            "done": END,
+        },
         {"state": {"type": "boolean"}, "initialState": True},
         input_type=NUMBER,
         output_type=TEXT,
@@ -173,6 +188,7 @@ def test_the_types_of_the_manifests_admit_values() -> None:
     assert [found.admits_state(v) for v in (True, 1)] == [True, False]
     at = "/spec/steps/hold/until/payload"
     assert [found.admits_at(at, v) for v in ("a", 1)] == [True, False]
+    assert [found.admits_at(at.replace("hold", "count"), v) for v in ("a", 1)] == [False, True]
     assert found.stateful
 
 
@@ -191,7 +207,11 @@ def test_a_manifest_without_an_input_type_takes_the_empty_object() -> None:
 def test_a_type_that_refers_to_a_file_is_refused() -> None:
     analysis = process({"done": END}, output_type={"$ref": "../schemas/report.json"})
     found = program([("lab", analysis)], [])
-    with pytest.raises(ValueError, match=r"^the type at /spec/output of .*analysis.* cannot be us"):
+    message = (
+        r"^the type at /spec/output of Process 'analysis' 1\.0\.0 in Process lab analysis 1\.0\.0 "
+        r"cannot be used: it is not a schema of the type profile, or it refers to a schema file$"
+    )
+    with pytest.raises(UnusableManifestError, match=message):
         found.admits_output(found.process, {})
 
 
@@ -217,6 +237,9 @@ def test_the_variables_of_a_step_are_those_of_static_validation() -> None:
         return record["required"]
 
     assert steps("weigh") == []
+    assert found.variables(found.steps["weigh"]) is found.variables(
+        found.steps["weigh"], failed=False
+    )
     assert steps("weigh", failed=True) == ["weigh"]
     assert steps("done") == ["weigh"]
     assert set(found.initial_variables().types) == {"input"}

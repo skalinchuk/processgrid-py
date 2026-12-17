@@ -287,7 +287,7 @@ def decide_case(case_id: str, kind: str, initial: JsonValue, **given: JsonValue)
     )
 
 
-def test_every_case_runs_but_those_that_need_a_missing_step_kind(
+def test_every_case_runs_but_those_the_interpreter_cannot_decide(
     spec: Path, tmp_path: Path
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
@@ -316,6 +316,7 @@ def test_every_case_runs_but_those_that_need_a_missing_step_kind(
     write_case(spec, decide_case("decide-one-package", "nothing", "x"))
     packages: JsonObject = {"other": ["a.yaml"], "labels": ["a.yaml"]}
     write_case(spec, decide_case("decide-packages", "nothing", "x", packages=packages))
+    write_case(spec, decide_case("decide-unusable", "nothing", "${ input.sample }"))
     wrong = decide_case("decide-wrong", "nothing", "x")
     wrong["expect"] = {"commands": [], "order": "ordered"}
     write_case(spec, wrong)
@@ -325,18 +326,20 @@ def test_every_case_runs_but_those_that_need_a_missing_step_kind(
         "decide-kind": "skip",
         "decide-one-package": "pass",
         "decide-packages": "pass",
+        "decide-unusable": "skip",
         "decide-wrong": "fail",
         "expression-one": "pass",
         "validation-other": "pass",
         "validation-reading-two": "pass",
         VALID_ALONE: "pass",
     }
-    assert data["totals"] == {"cases": 9, "pass": 7, "fail": 1, "skip": 1, "error": 0}
+    assert data["totals"] == {"cases": 10, "pass": 7, "fail": 1, "skip": 2, "error": 0}
     assert data["specVersion"] == "0.2.0"
     cases = data["cases"]
     assert isinstance(cases, list)
     reasons = [at(c, "reason") for c in cases if at(c, "outcome") == "skip"]
-    assert reasons == ["the step kind 'nothing' is not implemented yet"]
+    assert reasons[0] == "the step kind 'nothing' is not implemented yet"
+    assert "the expression at /spec/initialState" in str(reasons[1])
 
 
 def test_reading_that_gives_another_diagnostic_fails_with_its_output(

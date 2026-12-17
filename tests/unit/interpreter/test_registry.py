@@ -2,13 +2,14 @@
 
 import importlib
 import sys
+import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from tests.unit.interpreter.runs import TIME, Run, process, reaction, scripted
 
-from processgrid.core.interpreter import Kinds, Unbuilt, discover
+from processgrid.core.interpreter import Kinds, Unbuilt, discover, registry
 from processgrid.core.interpreter.commands import schedule_step, start_timer
 from processgrid.core.interpreter.events import RunError, read_event
 from processgrid.core.interpreter.identifiers import TimerName
@@ -58,6 +59,38 @@ def test_a_kind_is_found_because_its_module_is_there(package: Path) -> None:
     found = discover("some_kinds")
     assert found.names == ("set", "wait")
     assert type(found.of("wait")).__name__ == "Pause"
+
+
+def test_the_example_of_the_documentation_is_a_kind(package: Path) -> None:
+    text = str(registry.__doc__)
+    example = textwrap.dedent(
+        text[text.index("    class Pause") : text.index("**What a method calls")]
+    )
+    imports = """
+        from processgrid.core.interpreter.commands import complete_step, start_timer
+        from processgrid.core.interpreter.entry import begin, start_timeout
+        from processgrid.core.interpreter.identifiers import TimerName, wait_timer
+        from processgrid.core.interpreter.reaction import Reaction
+        from processgrid.core.interpreter.registry import Entry, StepKind
+        from processgrid.core.interpreter.state import Activation
+    """
+    source = f"{textwrap.dedent(imports)}\n\n{example}"
+    (package / "pause.py").write_text(source, encoding="utf-8")
+    hold: JsonObject = {"kind": "wait", "until": {"type": "duration", "duration": "1s"}}
+    steps: JsonObject = {
+        "hold": {**hold, "timeout": "1m", "next": "done"},
+        "done": {"kind": "end", "output": {}},
+    }
+    run = Run(process(steps), kinds=discover().replacing(discover("some_kinds").of("wait")))
+    started = run.start()
+    assert [each["type"] for each in started] == ["schedule-step", "start-timer", "start-timer"]
+    assert [each["type"] for each in run.send("timer.fired", timer="hold#1/wait")] == [
+        "complete-step",
+        "cancel-timer",
+        "schedule-step",
+        "complete-step",
+        "complete-run",
+    ]
 
 
 def test_the_kinds_of_the_engine_are_in_its_package() -> None:

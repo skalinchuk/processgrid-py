@@ -70,7 +70,8 @@ def activation_in(scope: str, step: str, visit: int) -> str:
 def parse_activation(activation: str) -> Frame:
     """Return the last frame of ``activation``."""
     scope, _, frame = activation.rpartition("/")
-    step, _, visit = frame.partition("#")
+    # A frame has one "#": which side it is sought from makes no difference.
+    step, _, visit = frame.partition("#")  # pragma: no mutate - see above
     return Frame(scope, step, int(visit))
 
 
