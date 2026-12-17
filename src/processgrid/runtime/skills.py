@@ -1,0 +1,346 @@
+"""Running a skill: its input, whatever implements it, and its output.
+
+``Skills.invoke`` runs what a reference to a skill is pinned to. A ``Skill`` is run by an executor
+that says it runs it, and otherwise by its implementation: the function of its code, the chain of
+its elements, or one call of a model. An ``Agent`` or a ``Process`` in the place of a skill is a run
+of its own, which the engine starts (``Nested``).
+
+Every failure is a ``TypedError``: code that raises fails with ``execution-failed``, and an output
+that is not JSON data, or not valid against the output type, with ``output-invalid``.
+"""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from decimal import Decimal
+
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.canonical import Canonical, canonical
+from processgrid.core.cel.functions import format_double
+from processgrid.core.diagnostics import ABSENT
+from processgrid.core.interpreter.events import RunPin
+from processgrid.core.interpreter.manifests import Callee, Program
+from processgrid.core.validator.calls import needs_of
+from processgrid.core.validator.resolve import Manifest
+from processgrid.core.validator.rules.skills import PLACEHOLDER
+from processgrid.core.validator.scope import element_variables, input_variables
+from processgrid.core.validator.values import items, member, spec_of, text
+from processgrid.ports import (
+    Call,
+    Connection,
+    ModelConnection,
+    ModelProvider,
+    ModelRequest,
+    ModelResponse,
+    SecretStore,
+    SkillExecutor,
+    SkillRequest,
+    TypedError,
+)
+from processgrid.runtime.code import CodeError, load_function
+from processgrid.runtime.conversation import connection_to, prompt_request
+from processgrid.runtime.deployment import Bindings, Content, Deployment, bind, connection_secrets
+from processgrid.runtime.expressions import evaluated
+from processgrid.runtime.failures import describe
+from processgrid.runtime.functions import SkillCode, call_function, in_thread
+from processgrid.runtime.jsondata import NotJsonError, json_data
+from processgrid.runtime.redaction import Redactor
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where a skill is called: the run's program and deployment, and the connections there."""
+
+    program: Program
+    deployment: Deployment
+    bindings: Bindings
+
+
+@dataclass(frozen=True, slots=True)
+class Invocation:
+    """One call of a skill: its input, its idempotency key and the attempt."""
+
+    input: JsonValue
+    key: str
+    attempt: int = 1
+
+
+def pinned_manifest(program: Program, pin: RunPin) -> Manifest:
+    """Return the manifest of ``pin``, one that a command of the run names."""
+    wanted = (pin.kind, pin.package, pin.name, pin.version)
+    return next(
+        m for m in program.context.manifests if (m.kind, m.root, m.name, str(m.version)) == wanted
+    )
+
+
+type Nested = Callable[[Place, RunPin, Invocation], Awaitable[JsonValue]]
+"""Runs an agent or a process that stands in the place of a skill, and returns its output."""
+
+
+def as_json(value: object, what: str) -> JsonValue:
+    """Return ``value``, the output of ``what``, as JSON data; ``output-invalid`` if it is none."""
+    try:
+        return json_data(value)
+    except NotJsonError as problem:
+        raise TypedError(
+            "output-invalid", f"The output of {what} is not JSON data: it holds {problem}."
+        ) from None
+
+
+def _prompt_text(value: JsonValue) -> str:
+    """Return the text that a variable of a prompt puts in the place of a placeholder."""
+    match value:
+        case str():
+            return value
+        case bool():
+            return "true" if value else "false"
+        case int():
+            return str(value)
+        case Decimal():
+            return format_double(float(value))
+        case _:
+            form = canonical(value)
+            if not isinstance(form, Canonical):
+                raise TypedError(
+                    "execution-failed", "A variable holds a number with no exact text."
+                )
+            return form.data.decode()
+
+
+class Skills:
+    """Runs skills with the adapters of the engine (see the module)."""
+
+    def __init__(
+        self,
+        models: ModelProvider | None,
+        secrets: SecretStore,
+        executors: Sequence[SkillExecutor],
+        redactor: Redactor,
+    ) -> None:
+        """Run skills with these adapters; ``redactor`` is told of every secret resolved."""
+        self._models = models
+        self._secrets = secrets
+        self._executors = executors
+        self._redactor = redactor
+        self._functions: dict[str, SkillCode] = {}
+        self._loading = asyncio.Lock()
+
+    def executor(self, package: str, name: str) -> SkillExecutor | None:
+        """Return the first executor that runs the skill ``name`` of ``package``."""
+        return next((each for each in self._executors if each.runs(package, name)), None)
+
+    async def find(self, full: str) -> str | None:
+        """Return the value that the store has under the name ``full``, to see whether it does."""
+        return await self._secrets.get(full)
+
+    async def secret(self, deployment: Deployment, name: str) -> str | None:
+        """Return the value of the secret ``name``, and have it replaced wherever it appears."""
+        full = deployment.secret_name(name)
+        value = None if full is None else await self._secrets.get(full)
+        if value is not None:
+            self._redactor.add(name, value)
+        return value
+
+    async def invoke(
+        self, place: Place, callee: Callee, invocation: Invocation, nested: Nested
+    ) -> JsonValue:
+        """Run what ``callee`` is and return its output, valid against its output type."""
+        pin, manifest = callee.pin, callee.manifest
+        what = f"'{pin.name}'"
+        try:
+            if pin.kind == "Skill":
+                found = await self._skill(place, callee, invocation, nested)
+            else:
+                found = await nested(place, pin, invocation)
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise
+            raise TypedError("execution-failed", f"The code of {what} cancelled itself.") from None
+        except BaseException as failure:
+            # The cause is left out: its text may hold a secret.
+            raise describe(failure) from None
+        output = as_json(found, what)
+        if not place.program.admits_output(manifest, output):
+            raise TypedError("output-invalid", f"The output of {what} is not of its output type.")
+        return output
+
+    async def _skill(
+        self, place: Place, callee: Callee, invocation: Invocation, nested: Nested
+    ) -> object:
+        pin, manifest = callee.pin, callee.manifest
+        executor = self.executor(pin.package, pin.name)
+        if executor is not None:
+            call = Call(invocation.key, invocation.attempt)
+            content = place.deployment.content(pin)
+            return await executor.run(
+                SkillRequest(
+                    pin.package,
+                    pin.name,
+                    pin.version,
+                    content.manifest,
+                    json_data(invocation.input),
+                    call,
+                )
+            )
+        match member(spec_of(manifest), "implementation").get("kind"):
+            case "code":
+                return await self._code(place, callee, invocation)
+            case "composite":
+                return await self._composite(place, manifest, invocation, nested)
+            case "prompt":
+                return await self._prompt(place, callee, invocation)
+            case _:
+                raise TypedError("unavailable", "This engine calls no remote skills.")
+
+    # --- Code --------------------------------------------------------------------------------
+
+    async def _code(self, place: Place, callee: Callee, invocation: Invocation) -> object:
+        content = place.deployment.content(callee.pin)
+        if content.digest != callee.pin.digest or not content.is_intact():
+            raise TypedError("execution-failed", "The code is not that of the pinned skill.")
+        function = content.function or await self._function(content)
+        connections = await self._connections(place, callee.manifest)
+        call = Call(invocation.key, invocation.attempt, connections)
+        return await call_function(function, invocation.input, call)
+
+    async def _function(self, content: Content) -> SkillCode:
+        """Return the function of the files of ``content``, which are verified."""
+        code = member(member(content.manifest, "spec"), "implementation")
+        source, name = member(code, "source"), str(code["function"])
+        entry = str(source.get("file"))
+        if code.get("runtime") != "python" or not source:
+            raise TypedError("unavailable", "This engine runs Python source files only.")
+        listed = [entry, *(str(text(each, "file")) for each in items(source, "include"))]
+        files = {path: content.files[path] for path in listed}
+        async with self._loading:
+            if content.digest not in self._functions:
+                identity = content.digest.partition(":")[2]
+                try:
+                    self._functions[content.digest] = await in_thread(
+                        lambda: load_function(files, entry, name, identity)
+                    )
+                except CodeError as problem:
+                    raise TypedError("execution-failed", f"{problem}.") from None
+        return self._functions[content.digest]
+
+    async def _connections(self, place: Place, skill: Manifest) -> Mapping[str, Connection]:
+        """Return the connections that ``skill`` declares, with their secrets resolved."""
+        found: dict[str, Connection] = {}
+        for local in member(spec_of(skill), "connections"):
+            bound = place.bindings.get(local)
+            if bound is None:
+                raise TypedError("unavailable", f"The connection '{local}' is not bound.")
+            secrets: dict[str, str] = {}
+            for name, reference in connection_secrets(bound):
+                value = await self.secret(place.deployment, reference)
+                if value is None:
+                    raise TypedError("unavailable", f"The secret '{reference}' is not there.")
+                secrets[name] = value
+            spec = spec_of(bound)
+            configuration = json_data(member(spec, "configuration"))
+            # A copy of an object is an object.
+            assert isinstance(configuration, dict)  # noqa: S101 - see above
+            found[local] = Connection(bound.name, str(spec["type"]), configuration, secrets)
+        return found
+
+    # --- Composite ---------------------------------------------------------------------------
+
+    async def _composite(
+        self, place: Place, skill: Manifest, invocation: Invocation, nested: Nested
+    ) -> JsonValue:
+        """Run the elements in order, each with what the ones before it returned."""
+        context, program = place.program.context, place.program
+        implementation = member(spec_of(skill), "implementation")
+        steps: JsonObject = {}
+        values: dict[str, JsonValue] = {"input": invocation.input, "steps": steps}
+        for index, each in enumerate(items(implementation, "steps")):
+            element = each if isinstance(each, dict) else {}
+            at = f"/spec/implementation/steps/{index}"
+            variables = element_variables(context, skill, index)
+            given = evaluated(
+                context, skill, f"{at}/with", element.get("with", {}), variables, values
+            )
+            called = program.resolve(skill, f"{at}/uses")
+            identifier = str(element["id"])
+            if not program.admits_input(called.manifest, given):
+                raise TypedError(
+                    "input-invalid",
+                    f"The input of the element '{identifier}' is not of the type that"
+                    f" '{called.pin.name}' takes.",
+                )
+            names = needs_of(context, called.manifest).names()
+            inner = replace(place, bindings=bind(element, names, place.bindings))
+            work = Invocation(given, f"{invocation.key}/{identifier}", invocation.attempt)
+            steps[identifier] = {"output": await self.invoke(inner, called, work, nested)}
+        return evaluated(
+            context,
+            skill,
+            "/spec/implementation/result",
+            implementation["result"],
+            element_variables(context, skill),
+            values,
+        )
+
+    # --- Models ------------------------------------------------------------------------------
+
+    async def _prompt(self, place: Place, callee: Callee, invocation: Invocation) -> JsonValue:
+        skill, context = callee.manifest, place.program.context
+        implementation = member(spec_of(skill), "implementation")
+        written = member(implementation, "variables")
+        values = evaluated(
+            context,
+            skill,
+            "/spec/implementation/variables",
+            written,
+            input_variables(context, skill),
+            {"input": invocation.input},
+        )
+        # The value of an object is an object; every variable is one that is certain to be there.
+        assert isinstance(values, dict)  # noqa: S101 - see above
+        texts = {name: _prompt_text(values[name]) for name in values}
+        template = place.deployment.content(callee.pin).text(implementation["template"])
+        prompt = PLACEHOLDER.sub(lambda match: texts[match.group(1)], template)
+        local = str(member(implementation, "model")["connection"])
+        connection = self.model_connection(place, local)
+        request = prompt_request(
+            place.program,
+            skill,
+            prompt,
+            connection,
+            key=invocation.key,
+            attempt=invocation.attempt,
+        )
+        response = await self.ask(request)
+        if response.output is ABSENT:
+            raise TypedError("output-invalid", "The model asked for a tool; a prompt has none.")
+        return response.output
+
+    def model_connection(self, place: Place, local: str) -> ModelConnection:
+        """Return the model that the local name ``local`` stands for."""
+        bound = place.bindings.get(local)
+        if bound is None:
+            raise TypedError("unavailable", f"The connection '{local}' is not bound.")
+        return connection_to(bound, lambda name: self.secret(place.deployment, name))
+
+    async def ask(self, request: ModelRequest) -> ModelResponse:
+        """Call the model; its answer holds JSON data, and either an output or tool calls."""
+        if self._models is None or not self._models.serves(request.connection.provider):
+            raise TypedError(
+                "unavailable",
+                f"No model provider for '{request.connection.provider}' is configured.",
+            )
+        # The provider may change what it is given: the history it comes from must not change.
+        response = await self._models.complete(deepcopy(request))
+        if (response.output is ABSENT) == (not response.tool_calls):
+            raise TypedError(
+                "execution-failed", "The model gave neither an output nor tool calls, or both."
+            )
+        what = f"the model of '{request.caller}'"
+        if response.output is not ABSENT:
+            return replace(response, output=as_json(response.output, what))
+        calls = tuple(
+            replace(call, arguments=as_json(call.arguments, what)) for call in response.tool_calls
+        )
+        return replace(response, tool_calls=calls)
