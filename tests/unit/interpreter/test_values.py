@@ -92,6 +92,18 @@ def test_the_state_is_read_only_where_the_process_has_one_i_state_8() -> None:
     assert output_of(run) == 7
 
 
+def test_the_input_is_converted_once_and_the_state_each_time() -> None:
+    run = ending("${ input.count + state.n }", {"state": COUNT, "initialState": {"n": 7}})
+    state, done = run.state(), run.program.steps["done"]
+    assert evaluate(run.program, state, done, state.root, "output") == 10
+    assert state.converted.keys() == {"input"}
+    known = state.converted["input"]
+    changed: JsonObject = {"n": 1}
+    state.value = changed
+    assert evaluate(run.program, state, done, state.root, "output") == 4
+    assert state.converted["input"] is known
+
+
 def test_what_is_not_written_is_absent() -> None:
     run = ending({"a": 1})
     state, done = run.state(), run.program.steps["done"]

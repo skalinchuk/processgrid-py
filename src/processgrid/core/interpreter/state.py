@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.cel import CelValue
 from processgrid.core.diagnostics import ABSENT, Absent
 from processgrid.core.interpreter.events import (
     Event,
@@ -295,6 +296,8 @@ class State:
         """The effective ``signal.received``, oldest first."""
         self.consumed: set[int] = set()
         """The sequences of the signals that a wait step consumed."""
+        self.converted = dict[str, CelValue]()
+        """The CEL value of ``input`` once an expression has read it: it never changes."""
         self._steps = steps
         self._of_kind: defaultdict[str, list[Activation]] = defaultdict(list)
         """The activations of each kind, in the order of ``activations``."""

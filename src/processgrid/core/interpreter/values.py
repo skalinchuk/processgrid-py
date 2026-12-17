@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from processgrid.core._json import JsonValue
-from processgrid.core.cel import Checked, Failed
+from processgrid.core.cel import CelValue, Checked, Failed
 from processgrid.core.cel import evaluate as evaluate_expression
 from processgrid.core.cel.functions import format_double
 from processgrid.core.cel.templates import Form
@@ -28,6 +28,9 @@ from processgrid.core.validator.checked import PLAIN, STEPS, Variables, check_st
 from processgrid.core.validator.graphs import Step
 from processgrid.core.validator.scope import ITEM
 from processgrid.core.validator.values import member
+
+INPUT = "input"
+"""The variable that holds the input of the run."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +56,8 @@ class _Place:
     program: Program
     variables: Variables
     values: Mapping[str, JsonValue]
+    converted: dict[str, CelValue]
+    """The CEL values of the variables that an expression of the place has read."""
 
     def evaluate(self, value: JsonValue, pointer: str) -> Evaluated:
         try:
@@ -92,7 +97,7 @@ class _Place:
                 raise UnusableManifestError(where + "it reads a value whose type is not known")
             problem = checked.diagnostics[0]
             raise UnusableManifestError(f"{where}{problem.code}: {problem.message}")
-        found = evaluate_expression(checked, self.values)
+        found = evaluate_expression(checked, self.values, self.converted)
         if isinstance(found, Failed):
             raise _Failure(found.diagnostics[0].code)
         return found
@@ -100,7 +105,7 @@ class _Place:
 
 def _values(state: State, scope: Scope, variables: Variables) -> dict[str, JsonValue]:
     """Return the values that an expression in ``scope`` reads, of the steps ``variables`` types."""
-    values: dict[str, JsonValue] = {"input": state.started.input}
+    values: dict[str, JsonValue] = {INPUT: state.started.input}
     if state.value is not ABSENT:
         values["state"] = state.value
     # Static validation lets an expression read only the steps that are certain to have ended.
@@ -144,7 +149,12 @@ def evaluate(
     if value is ABSENT:
         return ABSENT
     variables = program.variables(step, failed=failed)
-    return _Place(program, variables, _values(state, scope, variables)).evaluate(value, pointer)
+    values = _values(state, scope, variables)
+    place = _Place(program, variables, values, {**state.converted})
+    found = place.evaluate(value, pointer)
+    # The input alone has one value and one type in every step of the process.
+    state.converted.update({n: v for n, v in place.converted.items() if n == INPUT})
+    return found
 
 
 def fit(text: str, bound: int) -> str | Absent:
@@ -196,6 +206,6 @@ def evaluate_initial_state(program: Program, started: EventRunStarted) -> Evalua
     spec = member(program.process.value, "spec")
     if "initialState" not in spec:
         return ABSENT
-    values = {"input": started.input}
-    place = _Place(program, program.initial_variables(), values)
+    values = {INPUT: started.input}
+    place = _Place(program, program.initial_variables(), values, {})
     return place.evaluate(spec["initialState"], "/spec/initialState")
