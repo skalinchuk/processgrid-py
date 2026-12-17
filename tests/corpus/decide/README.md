@@ -32,14 +32,14 @@ The digests in the pins are the content digests of `docs/versioning.md`: the SHA
 
 ## What has no entry
 
-A result that the text leaves undecided has no entry; the corpus does not invent one. In version 0.2.0 these are:
+A result that the text leaves undecided has no entry; the corpus does not invent one. When the entries were written, the text of version 0.2.0 left the results below undecided. It has been settled since, and the decide cases of the conformance suite cover them; the corpus still has no entry for them:
 
-- a `map` or `parallel` step of which two items or branches end in the same reaction: whether the second has already completed when the first completion is reacted to is not said, and the cause and the place of the join depend on it;
-- a `map` step with a `timeout` and an empty list, for which I-ENTER-3 starts no timer and I-MAP-1 starts one;
-- a `subprocess` step whose child run would have an identifier that is too long, for which the members of `schedule-step` are not given;
-- an escalation whose assignees cannot be evaluated or are no principals, and an answer of `onTimeout` that cannot be evaluated;
-- a `set` step that assigns the value of an absent optional field;
-- an error whose message evaluates to the empty string, and a refusal whose reason is empty, which the schema of errors does not allow as a message.
+- a `map` or `parallel` step of which two items or branches end in the same reaction (I-STATE-3, I-SCOPE-3);
+- a `map` step with a `timeout` and an empty list (I-ENTER-3, I-MAP-1);
+- a `subprocess` step whose child run would have an identifier that is too long (I-SUB-1, I-SUB-4);
+- an escalation whose assignees cannot be evaluated or are no principals, and an answer of `onTimeout` that cannot be evaluated (I-HUMAN-3);
+- a `set` step that assigns the value of an absent optional field (I-SET-1);
+- an error whose message evaluates to the empty string, and a refusal whose reason is empty (I-DECIDE-8).
 
 Some rules have no entry of their own because no pair of a history and its commands shows them, or not in a small world: the rules for engines and for every entry alike (I-DECIDE-2, I-DECIDE-3, I-DECIDE-6, I-STATE-1, I-RUN-1), the conversation that a model is given (I-AGENT-2), the loop limit, which takes a thousand visits (I-REACT-5), and the limits of the lengths of identifiers (I-REACT-6).
 

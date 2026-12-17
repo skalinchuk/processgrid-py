@@ -1,5 +1,5 @@
 {
-  "archiveSha256": "ffa506dd8ad3e4ce964c7d923d384ec44898f2638b8f01353021b04d8aba98fd",
+  "archiveSha256": "8cd5432d40e0a82afaa97e7c85edb8105d900a6613894b93cb196e9d96831d74",
   "files": {
     "conformance/case.schema.json": "202f6ac7fb830d3d32c79bde2e20f95293fb7f5cc9755fcb797b59854eaf182b",
     "conformance/result.schema.json": "f37724014d89ebfc5d569c24ddf8cb6b7703ac747e191a8d5cf55acee2e7bc8d",
@@ -46,8 +46,8 @@
     "schemas/package.schema.json": "246565c42c159a26c2dadfbe23c5df3a745ce952d05fac63fa04fadd140f3840",
     "schemas/policy.schema.json": "6f762b2135f5819ea0c74e04721e728e790f7fb435899c24c860c0a4587c8b6b",
     "schemas/process.schema.json": "637f27b0e621d17640bda995e9074a2727dc2ba5eb6a420771d2576bdad8b18b",
-    "schemas/semantics/command.schema.json": "408a6f9ea09e58583e2a205d5d448c61c7b9dcfc1eaa755da9008aaf38f3560f",
-    "schemas/semantics/event.schema.json": "a468b1c17f1b489489bb42fa220e1d5078c8e8702509550c3b292b67b9b9ead6",
+    "schemas/semantics/command.schema.json": "d77c9cb9bdca371024895444e1a292eac1332fce21a10735631a3e2e578e8ff1",
+    "schemas/semantics/event.schema.json": "775afe3f739173ffcd21f740473769d5e88c95263bcb33dcf35d8ba2563454f7",
     "schemas/skill.schema.json": "4774b43823d3e69c59994eb5076746c919745942248dcf106ef0277ba9465d16",
     "schemas/steps/agent.schema.json": "9630385a07a7543ff735ca78e79d54eee832236c4a0e466f02a937f32808cc27",
     "schemas/steps/branch.schema.json": "0054c64e7de959e39e6c84cf8ff81b77d41a0c7b610faf0abdc343aad6a0e1fb",
@@ -58,7 +58,7 @@
     "schemas/steps/set.schema.json": "a7df226dbc56c530f17213a95d4e3cd47c462517743a5b33254b4d2d5a01908a",
     "schemas/steps/skill.schema.json": "9a38dfb7c4f038af34bbafb4c620696e74d08c3530e522cff49adebe029e6e02",
     "schemas/steps/subprocess.schema.json": "586f4be9dd54c82d110935555fce1809b910eb87081ded0d40eccc7aefc485b0",
-    "schemas/steps/wait.schema.json": "777cd36448a5c5caec8a64176cfd89140123d2cbd05b89d44f2dc70d05b5f8cf",
+    "schemas/steps/wait.schema.json": "4a3b4e5a21c7eea2228a9ae8e1d8ed81bf4a33cb22384dbec1987e5ffdee8ce4",
     "schemas/trigger.schema.json": "4ac18901b04d5b16b7a42ba382890d3b16ad6b09ab437ce2c6abbb41bc044d5d",
     "schemas/triggers/api.schema.json": "8656142491ab6b7ef5067a1be22e1bcafe5e7a04bb2b6a996d74dbedcab549f0",
     "schemas/triggers/channel.schema.json": "8f1b26e4dd4a3b46d6924eae23130e80d5e89ada5001ed00020f2389d27108c2",

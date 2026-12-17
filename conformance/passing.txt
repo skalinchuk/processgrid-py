@@ -4,9 +4,12 @@
 decide-cancellation-cancels-every-activation-depth-first
 decide-cancellation-leaves-a-detached-child-running
 decide-empty-history-emits-nothing
+decide-end-evaluation-follows-the-order-of-names
+decide-end-failure-with-an-empty-message
 decide-human-claim-and-delegation-emit-nothing
 decide-last-event-with-cause-emits-nothing
 decide-map-cancellation-during-the-fan-out
+decide-on-error-message-is-cut-to-its-bound
 decide-on-error-typed-failure-fails-the-scope
 decide-retry-backoff-is-capped-by-max-delay
 decide-retry-backoff-rounds-down
@@ -786,6 +789,7 @@ validation-policy-drift-without-full-payloads
 validation-policy-performance-without-threshold
 validation-policy-two-for-one-environment
 validation-process-activation-over-its-bound
+validation-process-assign-absent-value-valid
 validation-process-assign-unknown-field
 validation-process-assign-valid
 validation-process-assign-value-of-wrong-type

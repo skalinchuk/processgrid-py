@@ -210,12 +210,10 @@ def spec(tmp_path: Path) -> Path:
     return spec
 
 
-def run(
-    spec: Path, tmp_path: Path, version: str = "0.2.0"
-) -> tuple[list[runner.Entry], JsonObject]:
+def run(spec: Path, tmp_path: Path) -> tuple[list[runner.Entry], JsonObject]:
     """Run the runner; return its entries and the result file it wrote."""
     output = tmp_path / "out" / "result.json"
-    entries = runner.run(spec, output, version)
+    entries = runner.run(spec, output, "0.2.0")
     return entries, runner.as_object(runner.read_json_file(output), "the result")
 
 
@@ -328,30 +326,19 @@ def test_every_case_runs_but_those_the_interpreter_cannot_decide(
         "decide-kind": "skip",
         "decide-one-package": "pass",
         "decide-packages": "pass",
-        "decide-unusable": "skip",
+        "decide-unusable": "error",
         "decide-wrong": "fail",
         "expression-one": "pass",
         "validation-other": "pass",
         "validation-reading-two": "pass",
         VALID_ALONE: "pass",
     }
-    assert data["totals"] == {"cases": 10, "pass": 7, "fail": 1, "skip": 2, "error": 0}
+    assert data["totals"] == {"cases": 10, "pass": 7, "fail": 1, "skip": 1, "error": 1}
     assert data["specVersion"] == "0.2.0"
     cases = data["cases"]
     assert isinstance(cases, list)
     reasons = [at(c, "reason") for c in cases if at(c, "outcome") == "skip"]
-    assert reasons[0] == "the step kind 'nothing' is not implemented yet"
-    assert "the expression at /spec/initialState" in str(reasons[1])
-
-
-def test_a_case_with_unusable_manifests_is_an_error_in_a_release_not_known_to_have_one(
-    spec: Path, tmp_path: Path
-) -> None:
-    write_case(spec, decide_case("decide-unusable", "nothing", "${ input.sample }"))
-    entries, data = run(spec, tmp_path, "0.2.1")
-    assert outcomes(entries)["decide-unusable"] == "error"
-    cases = data["cases"]
-    assert isinstance(cases, list)
+    assert reasons == ["the step kind 'nothing' is not implemented yet"]
     messages = [str(at(c, "message")) for c in cases if at(c, "outcome") == "error"]
     assert ["the expression at /spec/initialState" in each for each in messages] == [True]
 

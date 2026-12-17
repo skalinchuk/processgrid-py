@@ -2231,7 +2231,7 @@ class StepWaitSignal(ClosedModel):
 
     The type of the payload of the signal. A signal whose payload does not have it is rejected and
     does not end the wait. Without it, the wait accepts a signal with any payload, or with none, and
-    its output has the unconstrained type `{}`.
+    its output has the unconstrained type `{}`, which no expression can read.
     """
 
 
@@ -5854,8 +5854,8 @@ class EventHumanTaskDelegated(ClosedModel):
 
     At ``/$defs/human-task.delegated``.
 
-    The claimant, or an assignee of an unclaimed task, handed the task to someone else, who becomes
-    its claimant.
+    The claimant handed the task to another user, who becomes its claimant. A task without a
+    claimant cannot be delegated.
     """
 
     type: Literal["human-task.delegated"]
@@ -5972,8 +5972,9 @@ class EventHumanTaskTimedOut(ClosedModel):
 
     At ``/$defs/human-task.timed-out``.
 
-    The last timeout of the task passed without an answer, and the task was closed. The step then
-    fails with `timeout`, or completes with the answer that `onTimeout` gives.
+    A timeout of the task passed without an answer, and the task was closed instead of escalated.
+    The step then completes with the answer that `onTimeout` gives, or fails: with `timeout`, or
+    because the assignees of the escalation or the answer could not be used.
     """
 
     type: Literal["human-task.timed-out"]
@@ -7928,7 +7929,7 @@ class CommandTimeOutHumanTask(ClosedModel):
 
     At ``/$defs/time-out-human-task``.
 
-    Close an open task whose last timeout passed.
+    Close an open task whose timeout passed and that is not escalated.
     """
 
     type: Literal["time-out-human-task"]
