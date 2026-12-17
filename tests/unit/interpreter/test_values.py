@@ -13,6 +13,7 @@ from processgrid.core.interpreter.values import (
     EvaluationError,
     evaluate,
     evaluate_initial_state,
+    evaluate_text,
 )
 
 NUMBER: JsonObject = {"type": "number"}
@@ -283,6 +284,69 @@ def test_a_branch_reads_the_item_and_the_steps_around_it_i_state_8() -> None:
     scope = state.scope("each#1[1]/checks#1.a")
     last = run.program.steps["last"]
     assert evaluate(run.program, state, last, scope, "output") == [8, 3]
+
+
+# --- texts ---------------------------------------------------------------------------------------
+
+
+def text_of(written: JsonValue, bound: int = 9) -> object:
+    run = ending(written)
+    state, done = run.state(), run.program.steps["done"]
+    return evaluate_text(run.program, state, done, state.root, "output", bound=bound)
+
+
+@pytest.mark.parametrize(
+    ("written", "text"),
+    [
+        ("plain", "plain"),
+        ("nine code", "nine code"),
+        ("ten points", "ten point"),
+        # The bound counts code points.
+        ("\U0001f600" * 10, "\U0001f600" * 9),
+        ("", ABSENT),
+        ("${ input.racks[1][0] }", "c"),
+        ("${ 1 / 0 }", EvaluationError("PGX301")),
+        # A whole value is written as it is in a template.
+        ("${ input.count }", "3"),
+        ("${ input.grams }", "0.1"),
+        ("${ 2.0 }", "2"),
+        ("${ input.count > 1 }", "true"),
+        ("${ input.count > 5 }", "false"),
+    ],
+)
+def test_a_text_is_evaluated_within_its_bound_i_decide_8(written: JsonValue, text: object) -> None:
+    assert text_of(written) == text
+
+
+@pytest.mark.parametrize("written", ["${ input.racks }", "${ null }", "${ {'a': 1} }"])
+def test_a_value_that_is_not_a_text_is_refused(written: str) -> None:
+    message = r"^the output of the step done cannot be used: its value is not a text$"
+    with pytest.raises(UnusableManifestError, match=message):
+        text_of(written)
+
+
+def test_a_text_names_the_whole_path_of_what_it_refuses() -> None:
+    run = ending({"a": None})
+    state, done = run.state(), run.program.steps["done"]
+    with pytest.raises(UnusableManifestError, match=r"^the output/a of the step done cannot"):
+        evaluate_text(run.program, state, done, state.root, "output", "a", bound=9)
+
+
+def test_a_text_reads_the_failure_of_its_own_step_only_when_asked_to_i_error_1() -> None:
+    failure: JsonObject = {"error": "lab/spilt", "message": "${ steps.weigh.error.type }"}
+    weigh: JsonObject = {"kind": "skill", "uses": "weigh@^1", "onError": failure, "next": "done"}
+    run = Run(process({"weigh": weigh, "done": END}), skill("weigh"), pins=[pin("weigh")])
+    run.record("step.scheduled", cause=1, activation="weigh#1", attempt=1, kind="skill")
+    run.record("step.failed", activation="weigh#1", attempt=1, error={"type": "timeout"})
+    of = (run.program, run.state(), run.program.steps["weigh"], run.state().root)
+    assert evaluate_text(*of, "onError", "message", bound=9, failed=True) == "timeout"
+    assert evaluate_text(*of, "onError", "message", bound=9) == EvaluationError("PGX306")
+
+
+def test_a_text_that_is_not_written_is_absent() -> None:
+    run = ending({"a": 1})
+    state, done = run.state(), run.program.steps["done"]
+    assert evaluate_text(run.program, state, done, state.root, "fail", "message", bound=9) is ABSENT
 
 
 # --- the initial state ---------------------------------------------------------------------------

@@ -9,7 +9,11 @@ from processgrid.core.diagnostics import ABSENT
 from processgrid.core.interpreter.events import RunError
 from processgrid.core.interpreter.manifests import Program
 from processgrid.core.interpreter.state import Scope, State
-from processgrid.core.interpreter.values import EvaluationError, evaluate
+from processgrid.core.interpreter.values import (
+    EvaluationError,
+    evaluate,
+    evaluate_text,
+)
 from processgrid.core.validator.graphs import Step
 from processgrid.core.validator.values import member, text
 
@@ -63,12 +67,16 @@ def typed_failure(
     first 4096, and an empty one is left out.
     """
     found: JsonObject = {"type": text(member(step.value, at), "error")}
-    for name in ("message", "payload"):
-        value = evaluate(program, state, step, scope, at, name, failed=at == "onError")
-        if isinstance(value, EvaluationError):
-            return expression_error(value)
-        if name == "message" and isinstance(value, str):
-            value = value[:MESSAGE_BOUND] or ABSENT
+    failed = at == "onError"
+    message = evaluate_text(
+        program, state, step, scope, at, "message", bound=MESSAGE_BOUND, failed=failed
+    )
+    if isinstance(message, EvaluationError):
+        return expression_error(message)
+    payload = evaluate(program, state, step, scope, at, "payload", failed=failed)
+    if isinstance(payload, EvaluationError):
+        return expression_error(payload)
+    for name, value in (("message", message), ("payload", payload)):
         if value is not ABSENT:
             found[name] = value
     return RunError.model_validate(found)

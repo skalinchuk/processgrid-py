@@ -7,14 +7,18 @@ in a scope instance: ``input``, ``state``, ``steps`` and the items of the enclos
 The members of an object are evaluated in ascending order of the code points of their names
 (``I-DECIDE-4``) and the items of an array in their order; the first evaluation that fails gives the
 error. A member whose value is a plain path to an absent field is left out.
+
+A title, instructions and a message are texts: ``evaluate_text`` gives one as a command holds it.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 
 from processgrid.core._json import JsonValue
 from processgrid.core.cel import Checked, Failed
 from processgrid.core.cel import evaluate as evaluate_expression
+from processgrid.core.cel.functions import format_double
 from processgrid.core.cel.templates import Form
 from processgrid.core.diagnostics import ABSENT, Absent, child
 from processgrid.core.interpreter.events import EventRunStarted
@@ -141,6 +145,47 @@ def evaluate(
         return ABSENT
     variables = program.variables(step, failed=failed)
     return _Place(program, variables, _values(state, scope, variables)).evaluate(value, pointer)
+
+
+def fit(text: str, bound: int) -> str | Absent:
+    """Return ``text`` for a member of at most ``bound`` code points (``I-DECIDE-8``).
+
+    A longer text is cut to its first ``bound``, and an empty one is left out.
+    """
+    return text[:bound] or ABSENT
+
+
+def evaluate_text(  # noqa: PLR0913 - those of evaluate, and the bound
+    program: Program,
+    state: State,
+    step: Step,
+    scope: Scope,
+    *path: str | int,
+    bound: int,
+    failed: bool = False,
+) -> str | Absent | EvaluationError:
+    """Return the text that ``step`` writes at ``path``, evaluated and within ``bound``.
+
+    The parameters are those of ``evaluate``, and ``ABSENT`` is also an empty text. A text is a
+    template: one that is a whole value is written as an expression embedded in a template is, and
+    a value that no template can embed is refused with ``UnusableManifestError``.
+    """
+    match evaluate(program, state, step, scope, *path, failed=failed):
+        case EvaluationError() | Absent() as nothing:
+            return nothing
+        case str() as text:
+            return fit(text, bound)
+        case bool() as truth:
+            return "true" if truth else "false"
+        case int() as number:
+            return str(number)
+        case Decimal() as number:
+            return format_double(float(number))
+        case _:
+            where = "/".join(map(str, path))
+            raise UnusableManifestError(
+                f"the {where} of the step {step.id} cannot be used: its value is not a text"
+            )
 
 
 def evaluate_initial_state(program: Program, started: EventRunStarted) -> Evaluated:

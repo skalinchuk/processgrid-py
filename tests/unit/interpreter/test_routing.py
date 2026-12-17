@@ -175,6 +175,15 @@ def test_a_typed_failure_fails_the_scope_instance_i_error_1() -> None:
     assert failing({"error": "lab/broken"}) == [command("fail-run", error={"type": "lab/broken"})]
 
 
+def test_a_message_that_is_a_number_is_written_as_a_text_i_error_1() -> None:
+    failure: JsonObject = {"error": "lab/broken", "message": "${ 1 + 2 }"}
+    error: JsonObject = {"type": "lab/broken", "message": "3"}
+    assert failing(failure) == [command("fail-run", error=error)]
+    end: JsonObject = {"kind": "end", "fail": {"error": "lab/broken", "message": "${ 1 > 2 }"}}
+    found = calling({"done": end}).start()
+    assert found[-1] == command("fail-run", error={"type": "lab/broken", "message": "false"})
+
+
 def test_a_typed_failure_that_cannot_be_evaluated_is_an_expression_error_i_error_1() -> None:
     failure: JsonObject = {"error": "lab/broken", "message": "Was ${ 1 / 0 }"}
     error: JsonObject = {"type": "expression-error", "payload": {"code": "PGX301"}}
