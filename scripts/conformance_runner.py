@@ -38,8 +38,9 @@ A decide case is run through the interpreter (``processgrid.core.interpreter.dec
 given the manifests with the packages the case says hold them. A case that needs a step kind the
 interpreter does not have yet is skipped, and the reason names the kind. So is a case whose
 manifests the interpreter refuses because static validation rejects them, with the diagnostic as the
-reason: the format asks for valid manifests, and no decision is defined for others. Every other case
-passes or fails on its merits.
+reason, in a release of the specification that is known to have such cases: the format asks for
+valid manifests, and no decision is defined for others. In any other release it is an ``error``.
+Every other case passes or fails on its merits.
 """
 
 import argparse
@@ -95,6 +96,10 @@ FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
 CASE_SUFFIX = ".yaml"
 CODES = "schemas/common/diagnostic-codes.json"
 STUB_MESSAGE = "Reported by the stub engine."
+
+
+INVALID_MANIFESTS = frozenset({"0.2.0"})
+"""The releases of the specification with decide cases whose manifests are not valid."""
 
 
 class CaseError(Exception):
@@ -294,8 +299,11 @@ def _pinned(given: JsonObject, history: Sequence[JsonObject]) -> list[PinnedMani
     ]
 
 
-def decision_handler(schemas: SchemaSet) -> Handler:
-    """Return the handler of decide cases: the interpreter decides on the case's history."""
+def decision_handler(schemas: SchemaSet, spec_version: str) -> Handler:
+    """Return the handler of decide cases: the interpreter decides on the case's history.
+
+    ``spec_version`` is the release that the cases are of (``INVALID_MANIFESTS``).
+    """
 
     def decision(case: Case) -> Handled:
         history = [as_object(event, "an event") for event in _list(case.given["history"])]
@@ -306,6 +314,8 @@ def decision_handler(schemas: SchemaSet) -> Handler:
         except UnusableManifestError as error:
             # The case format asks for manifests that pass static validation: no decision is
             # defined for others, so none is judged.
+            if spec_version not in INVALID_MANIFESTS:
+                raise
             return Skip(f"no decision is defined for the manifests of the case: {error}")
         if isinstance(found, Unbuilt):
             return Skip(found.describe())
@@ -314,12 +324,15 @@ def decision_handler(schemas: SchemaSet) -> Handler:
     return decision
 
 
-def engine_handlers(schemas: SchemaSet) -> dict[str, Handler]:
-    """Return the engine's handler of every case type; ``schemas`` as for ``validation_handler``."""
+def engine_handlers(schemas: SchemaSet, spec_version: str) -> dict[str, Handler]:
+    """Return the engine's handler of every case type for the cases of ``spec_version``.
+
+    ``schemas`` are as for ``validation_handler``.
+    """
     return {
         "validation": validation_handler(schemas),
         "expression": expression,
-        "decide": decision_handler(schemas),
+        "decide": decision_handler(schemas, spec_version),
     }
 
 
@@ -685,7 +698,7 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
     cases = conformance / "cases"
     catalogue = Catalogue.of(_spec.read(CODES), discover())
     print(catalogue.describe())
-    handlers = engine_handlers(_spec.schema_set())
+    handlers = engine_handlers(_spec.schema_set(), spec_version)
     entries = run_directory(cases, case_validator, handlers, Checks(diagnostic=diagnostic))
     text = dump_json(build_result(entries, spec_version, metadata.version(ENGINE))) + "\n"
     # What is validated is the text to be written, read back as a reader of the file reads it.

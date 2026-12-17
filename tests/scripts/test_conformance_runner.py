@@ -210,10 +210,12 @@ def spec(tmp_path: Path) -> Path:
     return spec
 
 
-def run(spec: Path, tmp_path: Path) -> tuple[list[runner.Entry], JsonObject]:
+def run(
+    spec: Path, tmp_path: Path, version: str = "0.2.0"
+) -> tuple[list[runner.Entry], JsonObject]:
     """Run the runner; return its entries and the result file it wrote."""
     output = tmp_path / "out" / "result.json"
-    entries = runner.run(spec, output, "0.2.0")
+    entries = runner.run(spec, output, version)
     return entries, runner.as_object(runner.read_json_file(output), "the result")
 
 
@@ -340,6 +342,18 @@ def test_every_case_runs_but_those_the_interpreter_cannot_decide(
     reasons = [at(c, "reason") for c in cases if at(c, "outcome") == "skip"]
     assert reasons[0] == "the step kind 'nothing' is not implemented yet"
     assert "the expression at /spec/initialState" in str(reasons[1])
+
+
+def test_a_case_with_unusable_manifests_is_an_error_in_a_release_not_known_to_have_one(
+    spec: Path, tmp_path: Path
+) -> None:
+    write_case(spec, decide_case("decide-unusable", "nothing", "${ input.sample }"))
+    entries, data = run(spec, tmp_path, "0.2.1")
+    assert outcomes(entries)["decide-unusable"] == "error"
+    cases = data["cases"]
+    assert isinstance(cases, list)
+    messages = [str(at(c, "message")) for c in cases if at(c, "outcome") == "error"]
+    assert ["the expression at /spec/initialState" in each for each in messages] == [True]
 
 
 def test_reading_that_gives_another_diagnostic_fails_with_its_output(
