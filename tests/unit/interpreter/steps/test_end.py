@@ -63,10 +63,15 @@ def test_a_failure_that_cannot_be_evaluated_is_an_expression_error_i_end_2() -> 
     assert failure(message="Lost ${ [1][3] } ml", payload="${ 1 / 0 }") == index
 
 
-def test_the_message_of_a_failure_is_given_as_it_is_evaluated_i_end_2() -> None:
-    """Nothing bounds an evaluated message, though the schema of an error bounds its length."""
+def test_an_evaluated_message_is_left_out_when_empty_and_cut_when_too_long_i_end_2() -> None:
     fail: JsonObject = {"error": "lab/spilt", "message": "${ input.note }"}
-    for note in ("", "x" * 4097):
+    vial = "\U0001f9ea"
+    for note, message in [
+        ("", {}),
+        ("x", {"message": "x"}),
+        (vial * 4096, {"message": vial * 4096}),
+        (vial * 4096 + "x", {"message": vial * 4096}),
+    ]:
         analysis = process(
             {"done": {"kind": "end", "fail": fail}},
             input_type={
@@ -77,4 +82,4 @@ def test_the_message_of_a_failure_is_given_as_it_is_evaluated_i_end_2() -> None:
         )
         found = Run(analysis, data={"note": note}).decide()
         assert not isinstance(found, Unbuilt)
-        assert command_json(found[-1])["error"] == {"type": "lab/spilt", "message": note}
+        assert command_json(found[-1])["error"] == {"type": "lab/spilt", **message}

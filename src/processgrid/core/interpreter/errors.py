@@ -35,6 +35,10 @@ type CoreError = Literal[
 """The core error types but ``expression-error``, which ``expression_error`` creates."""
 
 
+MESSAGE_BOUND = 4096
+"""The longest message of an error, in code points."""
+
+
 def core_error(error_type: CoreError) -> RunError:
     """Return an error of a core type, with no other member."""
     return RunError(type=error_type)
@@ -54,12 +58,17 @@ def typed_failure(
     ``payload``, each when the failure has it, and the first evaluation that fails gives an
     ``expression-error`` instead. A failure of ``onError`` reads the error of the step itself
     (``I-ERROR-1``), one of an ``end`` step what the step reads (``I-END-2``).
+
+    An error has a message of 1 to 4096 code points: an evaluated one that is longer is cut to its
+    first 4096, and an empty one is left out.
     """
     found: JsonObject = {"type": text(member(step.value, at), "error")}
     for name in ("message", "payload"):
         value = evaluate(program, state, step, scope, at, name, failed=at == "onError")
         if isinstance(value, EvaluationError):
             return expression_error(value)
+        if name == "message" and isinstance(value, str):
+            value = value[:MESSAGE_BOUND] or ABSENT
         if value is not ABSENT:
             found[name] = value
     return RunError.model_validate(found)
