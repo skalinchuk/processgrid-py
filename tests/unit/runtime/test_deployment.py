@@ -73,6 +73,41 @@ def test_a_dependency_is_read_from_the_directory_beside(tmp_path: Path) -> None:
     asyncio.run(main())
 
 
+def test_types_of_schema_files_hold_for_values_and_expressions(tmp_path: Path) -> None:
+    """An input is checked against them; an edge is left to the run, a wrong expression is not."""
+    vials: JsonObject = {"type": "array", "items": TEXT, "minItems": 1}
+    file = {"types/vials.schema.json": json.dumps(vials)}
+    taken: JsonObject = record(vials={"$ref": "../types/vials.schema.json"})
+
+    def package(expression: str) -> Package:
+        skill = code_skill("weigh", input_type=record(vials=vials))
+        step: JsonObject = {**call("weigh"), "with": {"vials": expression}}
+        steps: JsonObject = {"weigh": step, "done": done("weigh")}
+        checked = process(steps, input_type=taken)
+        return Package([skill, checked], "def weigh(i): return i['vials'][0]\n", file)
+
+    # A list that "map" gives has no least length of its own, so the edge cannot be shown to hold.
+    deployment = prepare(package("${ input.vials.map(v, v + '!') }"), tmp_path / "edge")
+    found = deployment.processes("check")[-1]
+    assert deployment.admits_input(found, {"vials": ["V-1"]})
+    assert not deployment.admits_input(found, {"vials": []})
+    assert not deployment.admits_input(found, {"vials": [1]})
+
+    emptied = prepare(package("${ input.vials.filter(v, v != 'V-1') }"), tmp_path / "empty")
+
+    async def main() -> None:
+        bench = Bench()
+        run = await bench.start(deployment, {"vials": ["V-1"]})
+        assert (await bench.final(run))["output"] == "V-1!"
+        run = await bench.start(emptied, {"vials": ["V-1"]}, run="r2")
+        assert (await bench.final(run))["type"] == "run.failed"
+
+    asyncio.run(main())
+    with pytest.raises(InvalidPackageError) as refused:
+        prepare(package("${ input.vials.map(v, v + 1) }"), tmp_path / "wrong")
+    assert {found.code[:3] for found in refused.value.diagnostics} == {"PGX"}
+
+
 def test_a_dependency_that_is_not_there_is_reported(tmp_path: Path) -> None:
     package = Package([process(STEPS)], spec={"dependencies": {"tools": "^1"}})
     with pytest.raises(InvalidPackageError) as refused:

@@ -5,7 +5,10 @@ that name beside it. Everything is validated together before anything can run, i
 
 1. the manifests with their files, for the environment that the runs will have;
 2. the manifests as the interpreter reads them, each type with the definitions it takes from schema
-   files written into it. The first pass does not check an expression over such a type.
+   files written into it. The first pass does not check an expression over such a type. The second
+   does, but for the assignability of what the expression gives (``PGV021``, ``PGV022``): static
+   validation accepts a package that only such an edge is wrong in, and so does ``load``. A run
+   checks every value against the type that receives it, and fails at the one that is not of it.
 
 An error of either pass refuses the package (``InvalidPackageError``). What only a run can tell -
 whether the engine itself can do everything that one process needs - is checked when a process is
@@ -26,6 +29,7 @@ from processgrid.core.digests import manifest_digest
 from processgrid.core.documents import Parsed, read_yaml
 from processgrid.core.interpreter import Manifests, PinnedManifest
 from processgrid.core.interpreter.events import RunPin, RunProcessPin
+from processgrid.core.schema.types import Type
 from processgrid.core.validator import (
     Context,
     Document,
@@ -40,7 +44,6 @@ from processgrid.core.validator.content import digest_of, normalise, referred_fi
 from processgrid.core.validator.extensions import MODEL_INVOKE, MODEL_PROVIDER
 from processgrid.core.validator.resolve import Manifest, Resolved
 from processgrid.core.validator.rules.effects import permitted
-from processgrid.core.validator.scope import declared
 from processgrid.core.validator.values import member, spec_of, text
 from processgrid.core.validator.versions import Version
 from processgrid.core.validator.world import DESCRIPTOR, File
@@ -52,6 +55,9 @@ from processgrid.runtime.functions import SkillCode
 API_VERSION = "processgrid/v1alpha1"
 DEFAULT_ENVIRONMENT = "local"
 """The name of the environment of a package that has none: it binds and forbids nothing."""
+
+_LEFT_TO_THE_RUN = ("PGV021", "PGV022")
+"""The rules of the edges, which the second pass leaves out (see the module)."""
 
 _PINNED = ("Skill", "Agent", "Process")
 
@@ -118,6 +124,12 @@ def bind(element: JsonObject, names: Iterable[str], bindings: Bindings) -> dict[
 
 type Identity = tuple[str, str, str, str]
 """The kind, package, name and version of a manifest."""
+
+
+def _pinned_identity(pinned: PinnedManifest) -> Identity:
+    metadata = member(pinned.manifest, "metadata")
+    kind, name, version = pinned.manifest["kind"], metadata["name"], metadata["version"]
+    return str(kind), pinned.package, str(name), str(version)
 
 
 @dataclass(frozen=True)
@@ -203,8 +215,10 @@ class Deployment:
 
     def admits_input(self, process: Manifest, value: JsonValue) -> bool:
         """Whether ``value`` is valid against the input type of ``process``."""
-        found = declared(self.context, process, "/spec/input")
-        return found is not None and Declared(found).admits(value)
+        identity = self.identity(process)
+        # The type as the interpreter reads it: a document of its own that needs no file.
+        pinned = next(p for p in self.pinned if _pinned_identity(p) == identity)
+        return Declared(Type(Type(pinned.manifest, "/spec/input").schema)).admits(value)
 
     def process_pin(self, process: Manifest) -> RunProcessPin:
         """Return the pin of ``process``, which a run starts with."""
@@ -469,7 +483,8 @@ def _loaded(packages: _Packages, root: str, context: Context, environment: str) 
     schemas = context.schemas
     values = {m.source: bundled(context, m) for m in context.manifests}
     documents = tuple(Document(source, Parsed(value)) for source, value in values.items())
-    _refuse(validate(World(documents), schemas), f"the package in {root}")
+    rules = [rule for rule in discover() if rule.code not in _LEFT_TO_THE_RUN]
+    _refuse(validate(World(documents), schemas, rules), f"the package in {root}")
     names = {str(m.root): m.name for m in context.manifests if m.kind == "Package"}
     pinned: list[PinnedManifest] = []
     contents: dict[Identity, Content] = {}
