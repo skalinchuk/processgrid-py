@@ -76,6 +76,8 @@ allow-star-arg-any = false
 "tests/**" = ["S101", "D", "PLR0913"]
 "tests/scripts/**" = ["S603", "S607"]
 "scripts/**" = ["T201", "S603", "S607"]
+# An example is read as a whole: its module docstring says what it shows.
+"examples/**" = ["D101", "D103"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -83,7 +85,7 @@ ban-relative-imports = "all"
 # --- Types -------------------------------------------------------------------------------------
 
 [tool.pyright]
-include = ["src", "tests", "scripts"]
+include = ["src", "tests", "scripts", "examples"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 reportUnnecessaryTypeIgnoreComment = "error"
@@ -93,7 +95,7 @@ extraPaths = ["scripts"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "examples"]
 mypy_path = "src:scripts"
 # Test modules are named by their path from the root (tests.unit.x, tests.property.x), so that a
 # unit test and a property test of the same module may share a file name.

@@ -1,0 +1,64 @@
+apiVersion: processgrid/v1alpha1
+kind: Process
+metadata:
+  name: quote
+  version: 1.0.0
+  description: Price every sample, and give a discount for three samples or more.
+spec:
+  input:
+    type: object
+    properties:
+      samples:
+        type: array
+        items:
+          type: object
+          properties:
+            id: {type: string}
+            tests: {type: integer}
+          required: [id, tests]
+          additionalProperties: false
+    required: [samples]
+    additionalProperties: false
+  output:
+    type: object
+    properties:
+      prices:
+        type: array
+        items: {type: integer}
+      discount: {type: boolean}
+    required: [prices, discount]
+    additionalProperties: false
+  start: prices
+  steps:
+    prices:
+      kind: map
+      items: ${ input.samples }
+      concurrency: 2
+      body:
+        start: price
+        steps:
+          price:
+            kind: skill
+            uses: price-sample@^1
+            with: ${ item }
+            next: priced
+          priced:
+            kind: end
+            output: ${ steps.price.output }
+      next: size
+    size:
+      kind: branch
+      cases:
+        - when: ${ size(input.samples) >= 3 }
+          next: large
+      default: small
+    large:
+      kind: end
+      output:
+        prices: ${ steps.prices.output }
+        discount: true
+    small:
+      kind: end
+      output:
+        prices: ${ steps.prices.output }
+        discount: false
