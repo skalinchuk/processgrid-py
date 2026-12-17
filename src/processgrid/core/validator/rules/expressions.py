@@ -44,7 +44,7 @@ def checked_strings(
     context: Context, manifest: Manifest, place: Place
 ) -> Iterator[tuple[str, str, Checked | Rejected | None]]:
     """Yield the pointer, text and check of every string of ``place``."""
-    for pointer, text, form in strings(place.value, place.pointer):
+    for pointer, text, form in strings(place.value, place.pointer, place.form):
         yield pointer, text, check_string(context, manifest, pointer, text, form, place.variables)
 
 

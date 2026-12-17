@@ -160,7 +160,8 @@ def _assignments(
     for name in _object(step.value.get("assign")):
         if state is not None and name in fields:
             pointer = child(child(step.pointer, "assign"), name)
-            source = value_type(context, manifest, pointer, variables)
+            # A value that is absent assigns nothing, so the type is that of the field it reads.
+            source = value_type(context, manifest, pointer, variables, "member")
             target = Type(state.document, child("/properties", name))
             yield Edge(manifest.source, pointer, source, target, f"the state field '{name}'")
 

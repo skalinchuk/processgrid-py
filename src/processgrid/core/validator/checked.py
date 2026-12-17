@@ -145,10 +145,16 @@ class _Untyped(Exception):  # noqa: N818 - a signal inside this module, not an e
 
 
 def value_type(
-    context: Context, manifest: Manifest, pointer: str, variables: Variables
+    context: Context,
+    manifest: Manifest,
+    pointer: str,
+    variables: Variables,
+    # Only the forms member and expression read differently from a manifest string.
+    form: Form = PLAIN,  # pragma: no mutate
 ) -> Type | None:
     """Return the type of the value at ``pointer`` of ``manifest``, in ``variables``.
 
+    ``form`` is the form of the value when it is a string: ``member`` where it may be absent.
     ``None`` when an expression of it is not well typed, or is not checked.
     """
     value = Type(manifest.value, pointer).schema
@@ -191,7 +197,6 @@ def value_type(
         return {"const": checked.shape.value}, False
 
     try:
-        # Only the forms member and expression read differently from a manifest string.
-        return compose(lambda c: walk(c, value, pointer, PLAIN)[0])  # pragma: no mutate
+        return compose(lambda c: walk(c, value, pointer, form)[0])
     except _Untyped:
         return None

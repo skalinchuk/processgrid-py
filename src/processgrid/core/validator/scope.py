@@ -22,7 +22,7 @@ from decimal import Decimal
 from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.cel import Checked
 from processgrid.core.cel.ast import ListLit
-from processgrid.core.cel.templates import Whole
+from processgrid.core.cel.templates import Form, Whole
 from processgrid.core.cel.types import is_list
 from processgrid.core.diagnostics import child
 from processgrid.core.schema.profile import check_profile
@@ -520,13 +520,16 @@ class Place:
     """A place that holds expressions: its pointer, its value and its variables.
 
     ``requires`` is the type that the place, one string, must have (``PGV023``): ``bool``,
-    ``list``, ``timestamp`` or ``string``; ``None`` for a place of any value.
+    ``list``, ``timestamp`` or ``string``; ``None`` for a place of any value. ``form`` is the form
+    of the value when it is a string: ``member`` where it may be absent.
     """
 
     pointer: str
     value: JsonValue
     variables: Variables
     requires: str | None = None
+    # Only the forms member and expression read differently from a manifest string.
+    form: Form = PLAIN  # pragma: no mutate
 
 
 def _members(
@@ -566,8 +569,9 @@ def _step_places(step: Step, variables: Variables, failed: Variables | None) -> 
         yield from _assignees(child(at, "onTimeout"), timeout, variables)
         yield from _members(child(at, "onTimeout"), timeout, variables, answer=None)
     elif kind == "set":
-        assign = as_object(value.get("assign"))
-        yield from _members(child(at, "assign"), assign, variables, **dict.fromkeys(assign))
+        # A value that is absent assigns nothing.
+        for name, assigned in as_object(value.get("assign")).items():
+            yield Place(child(child(at, "assign"), name), assigned, variables, form="member")
     elif kind == "end":
         yield from _members(at, value, variables, output=None)
         yield from _failure(child(at, "fail"), as_object(value.get("fail")), variables)

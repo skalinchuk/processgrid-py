@@ -125,6 +125,31 @@ def test_assignments_and_the_initial_state_meet_the_state_type() -> None:
     assert edge_only(found) == [("PGV021", "/spec/initialState", "p.yaml")]
 
 
+def test_an_assigned_value_may_be_absent_but_not_a_part_of_one() -> None:
+    """An absent value assigns nothing; the type of the field that is read meets the state type."""
+    state = record(
+        {
+            "note": {"type": "string"},
+            "notes": {"type": "array", "items": TEXT},
+            "size": {"type": "integer"},
+        }
+    )
+    given = record({"note": {"type": "string"}, "size": {"type": "number"}}, [])
+
+    def assign(name: str, value: JsonValue) -> list[tuple[str, str, str | None]]:
+        step: JsonObject = {"kind": "set", "assign": {name: value}, "next": "done"}
+        initial: JsonObject = {"note": "", "notes": [], "size": 0}
+        steps: JsonObject = {"first": step, "done": DONE}
+        return run(steps, input=given, state=state, initialState=initial)
+
+    at = "/spec/steps/first/assign"
+    assert assign("note", "${ input.note }") == []
+    assert assign("size", "${ input.size }") == [("PGV021", f"{at}/size", "p.yaml")]
+    assert assign("note", "n ${ input.note }") == [("PGX205", f"{at}/note", "p.yaml")]
+    assert assign("size", "${ size(input.note) }") == [("PGX205", f"{at}/size", "p.yaml")]
+    assert assign("notes", ["${ input.note }"]) == [("PGX205", f"{at}/notes/0", "p.yaml")]
+
+
 def test_the_answer_of_a_timeout_meets_the_form_type() -> None:
     def human(answer: JsonValue) -> JsonObject:
         return {
