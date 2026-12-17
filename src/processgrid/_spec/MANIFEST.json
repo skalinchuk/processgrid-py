@@ -1,5 +1,5 @@
 {
-  "archiveSha256": "8cd5432d40e0a82afaa97e7c85edb8105d900a6613894b93cb196e9d96831d74",
+  "archiveSha256": "fde41b12c6d6d8bb95fc2a74753b30b5b18baddf7b50612d605cfe64369d5d13",
   "files": {
     "conformance/case.schema.json": "202f6ac7fb830d3d32c79bde2e20f95293fb7f5cc9755fcb797b59854eaf182b",
     "conformance/result.schema.json": "f37724014d89ebfc5d569c24ddf8cb6b7703ac747e191a8d5cf55acee2e7bc8d",
@@ -45,14 +45,14 @@
     "schemas/lockfile.schema.json": "53d1c87c90ac6a3fe3727c5bf9d149f15da2060aa6d5fc563de10c5b8800908c",
     "schemas/package.schema.json": "246565c42c159a26c2dadfbe23c5df3a745ce952d05fac63fa04fadd140f3840",
     "schemas/policy.schema.json": "6f762b2135f5819ea0c74e04721e728e790f7fb435899c24c860c0a4587c8b6b",
-    "schemas/process.schema.json": "637f27b0e621d17640bda995e9074a2727dc2ba5eb6a420771d2576bdad8b18b",
+    "schemas/process.schema.json": "f8da2f298532bbedf79a4d622b95cc196b75c5f2cc7d9e100572165fb65b3524",
     "schemas/semantics/command.schema.json": "d77c9cb9bdca371024895444e1a292eac1332fce21a10735631a3e2e578e8ff1",
     "schemas/semantics/event.schema.json": "775afe3f739173ffcd21f740473769d5e88c95263bcb33dcf35d8ba2563454f7",
     "schemas/skill.schema.json": "4774b43823d3e69c59994eb5076746c919745942248dcf106ef0277ba9465d16",
     "schemas/steps/agent.schema.json": "9630385a07a7543ff735ca78e79d54eee832236c4a0e466f02a937f32808cc27",
     "schemas/steps/branch.schema.json": "0054c64e7de959e39e6c84cf8ff81b77d41a0c7b610faf0abdc343aad6a0e1fb",
     "schemas/steps/end.schema.json": "5875bc05e61fa046780bde6d707873ee383f23da35a1cf5148b456fa7c6b638a",
-    "schemas/steps/human.schema.json": "2d812314f8c3a43b21a3c0b9dfe5a38c6c0121660aa8922f7826b4264975d668",
+    "schemas/steps/human.schema.json": "f207c2c43ba1fc7b35a14fe912cdf52116aff109dcbb075a8f8a93efb7813d42",
     "schemas/steps/map.schema.json": "e6c98aec481c32c26c557b3742ce92d6bd18dbf9124c5f07475e94b75c383927",
     "schemas/steps/parallel.schema.json": "16ad46b8be7e60e1420ee51b4b86390803da5483cb0b30381803873fc839227a",
     "schemas/steps/set.schema.json": "a7df226dbc56c530f17213a95d4e3cd47c462517743a5b33254b4d2d5a01908a",

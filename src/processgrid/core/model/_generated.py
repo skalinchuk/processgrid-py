@@ -1780,7 +1780,8 @@ class ProcessFailure(ClosedModel):
     message: str | None = None
     """The member ``message``.
 
-    What went wrong, for a human reader. It may be a template.
+    What went wrong, for a human reader. It may be a template, or a whole-value expression of a type
+    that a template can embed.
     """
 
     payload: ProcessValue | None = None
@@ -2277,13 +2278,15 @@ class StepHuman(ClosedModel):
     title: str
     """The member ``title``.
 
-    The title of the task as the assignees see it. It may be a template.
+    The title of the task as the assignees see it. It may be a template, or a whole-value expression
+    of a type that a template can embed.
     """
 
     instructions: str | None = None
     """The member ``instructions``.
 
-    What the assignees are asked to do, for a human reader. It may be a template.
+    What the assignees are asked to do, for a human reader. It may be a template, or a whole-value
+    expression of a type that a template can embed.
     """
 
     form: TypeReference

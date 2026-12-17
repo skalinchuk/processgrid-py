@@ -4,6 +4,7 @@
 decide-agent-approval-granted-calls-the-tool
 decide-agent-budget-stops-the-next-model-call
 decide-agent-entry-calls-the-input-guardrail
+decide-agent-entry-with-a-budget-of-zero-fails-the-step
 decide-agent-every-tool-call-rejected-begins-the-next-turn
 decide-agent-guardrail-approval-denied-fails-the-step
 decide-agent-guardrail-empty-reason-gives-no-message
@@ -30,6 +31,7 @@ decide-condition-true-at-entry-completes-at-once
 decide-condition-wait-completes-when-the-state-changes
 decide-empty-history-emits-nothing
 decide-end-evaluation-follows-the-order-of-names
+decide-end-failure-with-a-message-that-is-a-double
 decide-end-failure-with-an-empty-message
 decide-entry-input-evaluation-fails
 decide-human-answer-completes-the-step
@@ -47,6 +49,7 @@ decide-human-timeout-answer-fails-to-evaluate
 decide-human-timeout-completes-with-the-default-answer
 decide-human-timeout-escalates-once
 decide-human-timeout-fails-by-default
+decide-human-title-that-is-a-number
 decide-identifier-at-its-bound-is-emitted
 decide-identifier-over-its-bound-fails-the-run
 decide-last-event-with-cause-emits-nothing
@@ -124,6 +127,8 @@ decide-timeout-while-waiting-for-a-retry
 decide-wait-duration-starts-its-timers
 decide-wait-timeout-cancels-the-wait-timer
 decide-wait-timer-fires-and-the-run-completes
+decide-wait-until-a-leap-second-elsewhere
+decide-wait-until-an-instant-out-of-range
 decide-wait-until-timestamp-in-utc
 decide-wait-until-timestamp-with-a-fraction
 expression-absent-last-field-of-a-present-object
@@ -795,6 +800,8 @@ validation-effect-prompt-without-model-invoke
 validation-effect-undeclared
 validation-expression-assignee-not-a-string
 validation-expression-branch-condition-an-int
+validation-expression-failure-message-a-nullable-string
+validation-expression-failure-message-of-an-optional-field
 validation-expression-host-valid
 validation-expression-map-items-not-a-list
 validation-expression-pgx001-unexpected-token
@@ -847,6 +854,8 @@ validation-expression-pgx215-required-compared-with-null
 validation-expression-pgx216-list-in-template
 validation-expression-pgx217-field-without-type
 validation-expression-pgx218-timestamp-literal
+validation-expression-texts-of-numbers-valid
+validation-expression-title-a-list
 validation-expression-trigger-filter-not-a-bool
 validation-expression-trigger-webhook-filter-not-a-bool
 validation-expression-wait-timestamp-a-plain-string
