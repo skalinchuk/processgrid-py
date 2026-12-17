@@ -240,9 +240,9 @@ def test_an_automaton_too_large_is_over_the_limit() -> None:
 def test_a_pair_over_the_limit_answers_over_limit_in_time() -> None:
     # The automaton of the source would need 200 * 200 states.
     source: JsonObject = {"type": "string", "pattern": "^((a{200}){200})$"}
-    started = time.perf_counter()
+    started = time.process_time()
     verdict = assignable(Type(source), Type({"type": "string", "pattern": "^a+$"}))
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
     assert verdict == OverLimit(
         "the comparison of the patterns at '' and '' needs more states than the engine allows"
     )

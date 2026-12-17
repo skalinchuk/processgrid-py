@@ -1,15 +1,17 @@
 """The rules of reachability, termination and processes: PGV029-PGV036, PGV076-PGV086, PGV118."""
 
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterable
 from decimal import Decimal
-from time import process_time
+from functools import partial
+from types import CodeType
 
 from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skill, world
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, Fix, Replacement
 from processgrid.core.validator.checked import record
-from processgrid.core.validator.graphs import OUTPUT, Process
+from processgrid.core.validator.graphs import OUTPUT, Fact, Process, Step
 from processgrid.core.validator.registry import discover
 from processgrid.core.validator.rules.graph import components
 from processgrid.core.validator.rules.processes import milliseconds
@@ -766,57 +768,103 @@ def test_a_parallel_step_before_the_recursion_is_passed_through() -> None:
 
 # --- the cost of the rules of a graph -----------------------------------------------------------
 
-LONG = 2000
-BOUND = 1.0
-"""Seconds of processor time for the rules of a graph over a chain of LONG steps.
+SHORT, LONG = 100, 400
+"""The lengths of two chains of steps: the second is four times the first."""
 
-They take about a tenth of a second here, and walk each step and edge a bounded number of times;
-the walk this replaced took minutes, growing with the cube of the steps. A bound ten times what is
-needed absorbs coverage, and still fails a walk that is cubic. It is the time of this process, not
-of the clock, so that other work on the machine does not count.
+DEEP = 2000
+"""The length of a chain that no rule can follow by recursion: twice what Python allows."""
+
+LINEAR, QUADRATIC = 5.0, 20.0
+"""How many times the work of a chain of SHORT steps a chain of LONG steps may take.
+
+Work that visits each step and edge a bounded number of times grows four times, and work that is
+quadratic sixteen times; the walk these rules replaced was cubic, and would grow sixty-four times.
 """
+
+CALLS = frozenset({"PGV035", "PGV036"})
+"""The rules that follow calls between manifests: their work grows with the square of the steps."""
+
+
+def work(act: Callable[[], object]) -> int:
+    """Return how many instructions of the interpreter ``act`` executes.
+
+    Unlike a time, the count does not depend on the machine or on what else it is doing.
+    """
+    count = 0
+
+    def one(_code: CodeType, _offset: int) -> None:
+        nonlocal count
+        count += 1
+
+    events = sys.monitoring.events
+    tool = next(free for free in range(6) if sys.monitoring.get_tool(free) is None)
+    sys.monitoring.use_tool_id(tool, "work")
+    sys.monitoring.register_callback(tool, events.INSTRUCTION, one)
+    sys.monitoring.set_events(tool, events.INSTRUCTION)
+    try:
+        act()
+    finally:
+        sys.monitoring.set_events(tool, events.NO_EVENTS)
+        sys.monitoring.register_callback(tool, events.INSTRUCTION, None)
+        sys.monitoring.free_tool_id(tool)
+    return count
 
 
 def asking(then: str) -> JsonObject:
     return {"kind": "skill", "uses": "ask@^1", "with": {}, "next": then}
 
 
-def chain(step: Callable[[str], JsonObject]) -> JsonObject:
-    steps: JsonObject = {f"s{at}": step(f"s{at + 1}") for at in range(LONG)}
-    steps[f"s{LONG}"] = DONE
+def chain(step: Callable[[str], JsonObject], length: int) -> JsonObject:
+    steps: JsonObject = {f"s{at}": step(f"s{at + 1}") for at in range(length)}
+    steps[f"s{length}"] = DONE
     return {"input": {}, "output": {}, "start": "s0", "steps": steps}
 
 
-def timed(spec: JsonObject) -> tuple[float, list[str]]:
+def _collect(diagnostics: Iterable[object], into: list[object]) -> None:
+    into.extend(diagnostics)
+
+
+def costs(spec: JsonObject) -> tuple[dict[str, int], list[str]]:
+    """Return the work of each rule of a graph, and the codes they report."""
     context = world({"p.yaml": process(spec), "s.yaml": ASK})
-    rules = [r for r in discover() if r.code in GRAPH]
-    began = process_time()
-    codes = [r.code for r in rules for _ in r.check(context)]
-    return process_time() - began, codes
+    codes: list[str] = []
+    cost: dict[str, int] = {}
+    for rule in discover():
+        if rule.code in GRAPH:
+            found: list[object] = []
+            cost[rule.code] = work(partial(_collect, rule.check(context), found))
+            codes += [rule.code] * len(found)
+    return cost, codes
+
+
+def grows_as_allowed(step: Callable[[str], JsonObject]) -> list[str]:
+    """Check how the work of each rule grows with the chain; return the codes of the long one."""
+    short, _ = costs(chain(step, SHORT))
+    long, codes = costs(chain(step, LONG))
+    growth = {code: long[code] / short[code] for code in GRAPH}
+    over = {c: g for c, g in growth.items() if g >= (QUADRATIC if c in CALLS else LINEAR)}
+    assert over == {}
+    return codes
 
 
 GRAPH = {f"PGV{n:03d}" for n in range(29, 37)}
 
 
-def test_a_long_chain_of_steps_is_checked_in_well_under_a_second() -> None:
-    waiting, codes = timed(chain(asking))
-    assert codes == []
-    assert waiting < BOUND
-    spinning, codes = timed(chain(lambda then: branch("s0", then, "${ true }")))
+def test_the_work_of_the_rules_of_a_graph_grows_with_its_steps() -> None:
+    assert grows_as_allowed(asking) == []
     # Each branch step routes back to the first: one loop of every step, in which nothing waits.
-    assert codes == ["PGV034"]
-    assert spinning < BOUND
+    assert grows_as_allowed(lambda then: branch("s0", then, "${ true }")) == ["PGV034"]
 
 
 def test_a_long_loop_without_an_end_is_reported_at_every_step() -> None:
-    spec = chain(lambda then: asking("s0" if then == f"s{LONG}" else then))
-    _, codes = timed(spec)
-    assert codes == ["PGV032"] + ["PGV033"] * LONG
+    spec = chain(lambda then: asking("s0" if then == f"s{DEEP}" else then), DEEP)
+    _, codes = costs(spec)
+    assert codes == ["PGV032"] + ["PGV033"] * DEEP
 
 
 def test_the_components_of_a_long_chain_and_of_loops_of_one() -> None:
     # The nodes are told apart by identity, as steps and manifests are: each is made once.
-    nodes = [f"n{at}" for at in range(LONG)]
+    nodes = [f"n{at}" for at in range(DEEP)]
     following = dict(zip(nodes, [*nodes[1:], nodes[0]], strict=True))
     assert components(nodes, lambda node: [following[node]]) == [nodes]
     assert components(nodes[:-1], lambda node: [following[node]]) == []
@@ -843,19 +891,23 @@ def test_the_graphs_of_each_process_are_its_own() -> None:
         ]
 
 
-def test_the_facts_of_a_long_chain_are_found_in_well_under_a_second() -> None:
-    # A step's facts are computed again only when a step before it changed. Computed in rounds
-    # instead, the facts would move one step a round: as many rounds as steps, each over every
-    # step and every fact, which takes minutes for this chain.
-    steps: JsonObject = {f"s{at}": asking(f"s{at + 1}") for at in range(LONG // 2)}
-    steps[f"s{LONG // 2}"] = DONE
-    graphs = Process.of({"input": {}, "output": {}, "start": "s0", "steps": steps})
-    began = process_time()
-    facts = graphs.facts(graphs.graphs[0], frozenset())
-    assert process_time() - began < BOUND
-    every = [step for step in graphs.steps if step.id != f"s{LONG // 2}"]
-    assert facts[graphs.steps[-1]] == frozenset((step, OUTPUT) for step in every)
-    assert facts[graphs.steps[0]] == frozenset()
+def test_the_work_of_the_facts_of_a_chain_grows_with_its_steps() -> None:
+    # A step has a fact for every step before it, so the facts themselves are quadratic. They are
+    # computed again only when a step before it changed. Computed in rounds instead, the facts
+    # would move one step a round: as many rounds as steps, each over every step and every fact,
+    # which is cubic.
+    def facts_of(length: int) -> int:
+        steps: JsonObject = {f"s{at}": asking(f"s{at + 1}") for at in range(length)}
+        steps[f"s{length}"] = DONE
+        graphs = Process.of({"input": {}, "output": {}, "start": "s0", "steps": steps})
+        found: list[dict[Step, frozenset[Fact]]] = []
+        cost = work(lambda: found.append(graphs.facts(graphs.graphs[0], frozenset())))
+        every = [step for step in graphs.steps if step.id != f"s{length}"]
+        assert found[0][graphs.steps[-1]] == frozenset((step, OUTPUT) for step in every)
+        assert found[0][graphs.steps[0]] == frozenset()
+        return cost
+
+    assert facts_of(LONG) / facts_of(SHORT) < QUADRATIC
 
 
 def test_the_facts_of_a_chain_written_backwards_are_found() -> None:

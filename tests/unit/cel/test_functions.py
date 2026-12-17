@@ -258,6 +258,6 @@ def test_a_duration_at_the_edge_of_the_range(text: str, nanos: int) -> None:
     ],
 )
 def test_a_duration_of_any_magnitude_is_refused_promptly(text: str) -> None:
-    started = time.perf_counter()
+    started = time.process_time()
     assert parse_duration(text) is None
-    assert time.perf_counter() - started < 1
+    assert time.process_time() - started < 1

@@ -703,7 +703,7 @@ def test_a_member_reading_an_optional_field_of_a_union_is_absent() -> None:
     ["1E+50000000", "-1E+50000000", "1.5E+50000000", "9223372036854775808", "-9223372036854775809"],
 )
 def test_an_integer_out_of_range_is_refused_before_it_is_converted(written: str) -> None:
-    started = time.perf_counter()
+    started = time.process_time()
     with pytest.raises(MismatchError):
         convert(Decimal(written), INT)
     assert (
@@ -712,7 +712,7 @@ def test_an_integer_out_of_range_is_refused_before_it_is_converted(written: str)
         ]
         == "PGX306"
     )
-    assert time.perf_counter() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize(
@@ -739,9 +739,9 @@ def test_a_fraction_beyond_the_range_is_refused() -> None:
 @pytest.mark.parametrize("digits", ["9" * 5000, "-" + "9" * 400_000, "1" + "0" * 19])
 def test_a_string_of_many_digits_is_out_of_range_for_int(digits: str) -> None:
     values = with_variable("input", with_input("id", digits))
-    started = time.perf_counter()
+    started = time.process_time()
     assert failure("int(input.id)", values)["code"] == "PGX305"
-    assert time.perf_counter() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize(

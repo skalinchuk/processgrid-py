@@ -712,9 +712,9 @@ def test_a_number_beyond_the_exponent_limit_is_over_the_limit() -> None:
         }
         return source, {"type": "number", "multipleOf": Decimal("0.05"), "minimum": low}
 
-    started = time.perf_counter()
+    started = time.process_time()
     verdict = answer(*pair(50_000_000))
-    assert time.perf_counter() - started < 2
+    assert time.process_time() - started < 2
     assert verdict == OverLimit(
         "a number of the comparison is 10 to the power 1001 or more, or has more than 1000 "
         "decimal places: it is not compared exactly"
