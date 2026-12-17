@@ -60,7 +60,8 @@ class Map(StepKind):
         started = len(activation.scopes)
         if started < len(activation.items):
             _start(reaction, activation.id, activation.step, started)
-        elif all(item.status == "completed" for item in activation.scopes):
+        # Items mostly end in their order, so an item that still runs is found first from the end.
+        elif all(item.status == "completed" for item in reversed(activation.scopes)):
             _join(reaction, activation)
             # An item completes with an output (I-END-1).
             outputs = [item.output for item in activation.scopes if item.output is not ABSENT]

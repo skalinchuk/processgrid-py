@@ -26,7 +26,7 @@ every reaction to the events before it. So the state is a fold of the history; o
 last event brings is still to be reacted to.
 """
 
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
@@ -296,6 +296,10 @@ class State:
         self.consumed: set[int] = set()
         """The sequences of the signals that a wait step consumed."""
         self._steps = steps
+        self._of_kind: defaultdict[str, list[Activation]] = defaultdict(list)
+        """The activations of each kind, in the order of ``activations``."""
+        self._held: defaultdict[str | None, list[Activation]] = defaultdict(list)
+        """Those in the scope instances of each activation, ``None`` for the root, so ordered."""
         self._children = 0
         self._endings: deque[_Ending] = deque()
 
@@ -311,7 +315,16 @@ class State:
 
     def active(self, kind: str) -> list[Activation]:
         """Return the active activations of ``kind``, in the order of their first scheduling."""
-        return [a for a in self.activations.values() if a.active and a.kind == kind]
+        return [each for each in self._of_kind[kind] if each.active]
+
+    def held(self, holder: Activation | None) -> list[Activation]:
+        """Return the active activations in the scope instances that ``holder`` holds.
+
+        They are in the order of their first scheduling. ``None`` stands for the run, which holds
+        the root scope instance.
+        """
+        held = self._held[None if holder is None else holder.id]
+        return [each for each in held if each.active]
 
     def scope(self, identifier: str) -> Scope:
         """Return the scope instance ``identifier``, also before its first step is entered.
@@ -493,6 +506,8 @@ class State:
             scope.visits[frame.step] = frame.visit
             scope.current = known
             self.activations[event.activation] = known
+            self._of_kind[known.kind].append(known)
+            self._held[None if scope.holder is None else scope.holder.id].append(known)
         known.attempt = event.attempt
         known.attempt_failed = False
         known.delivered = event.invocation is not None
