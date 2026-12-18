@@ -37,6 +37,7 @@ from processgrid.core.cel.types import (
     Union,
     Untyped,
 )
+from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import ABSENT, Absent, Span
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.schema.types import Type
@@ -1014,3 +1015,33 @@ def test_a_value_of_another_kind_than_its_schema_is_pgx306(
 def test_a_format_that_is_not_a_name_asserts_nothing() -> None:
     assert outcome("input", {"type": "string", "format": ["date"]}, "x") == "x"
     assert outcome("input", {"type": "string", "format": "nonsense"}, "x") == "x"
+
+
+UNIQUE: list[tuple[list[JsonValue], bool]] = [
+    ([1, Decimal("1.0")], False),
+    ([1, True], True),
+    ([0, False, None, ""], True),
+    ([True, True], False),
+    ([[1, True], [Decimal("1.0"), True]], False),
+    ([[1, True], [1, 1]], True),
+    ([[1, 2], [2, 1], [1], []], True),
+    ([{"a": 1, "b": [2]}, {"b": [Decimal("2.0")], "a": 1}], False),
+    ([{"a": 1}, {"a": 1, "b": None}, {"b": 1}, {}], True),
+    ([{"a": {}}, {"a": []}], True),
+    (["array", ["array", []], ["boolean", True], True], True),
+]
+
+
+@pytest.mark.parametrize(("items", "unique"), UNIQUE)
+def test_unique_items_are_compared_as_json_data(items: list[JsonValue], unique: bool) -> None:
+    assert Declared(Type({"type": "array", "uniqueItems": True})).admits(items) is unique
+    assert Declared(Type({"type": "array", "uniqueItems": False})).admits(items)
+    assert Declared(Type({"uniqueItems": True})).admits("aa")
+
+
+def test_many_objects_are_compared_in_little_time() -> None:
+    """Comparing every two of them would take minutes."""
+    items: list[JsonValue] = [{"id": number} for number in range(50_000)]
+    started = time.perf_counter()
+    assert Declared(Type({"uniqueItems": True})).admits(items)
+    assert time.perf_counter() - started < 10

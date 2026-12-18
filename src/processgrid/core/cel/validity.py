@@ -7,9 +7,9 @@ what the type profile says: numbers are exact, ``pattern`` is a portable pattern
 asserted, and a reference (``#/$defs/...``) is resolved in the document that holds the schema.
 """
 
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator
 from decimal import Decimal
-from typing import TypeGuard
+from typing import TypeGuard, cast
 from urllib.parse import quote
 
 from jsonschema import Draft202012Validator
@@ -74,6 +74,34 @@ def _format(
         )  # pragma: no mutate - only validity is read
 
 
+def _key(value: JsonValue) -> Hashable:
+    """Return what is equal for two values exactly when they are equal as JSON data."""
+    if isinstance(value, bool):
+        # A boolean is never a number.
+        return (bool, value)
+    if isinstance(value, list):
+        return (list, tuple(map(_key, value)))
+    if isinstance(value, dict):
+        return (dict, frozenset((name, _key(member)) for name, member in value.items()))
+    return value
+
+
+def _has_equal(items: list[JsonValue]) -> bool:
+    return len(set(map(_key, items))) < len(items)
+
+
+def _unique_items(
+    _validator: object, unique: object, instance: object, _schema: object
+) -> Iterator[ValidationError]:
+    # The library compares every two items that it cannot sort, which takes the square of the time.
+    if (
+        unique is True
+        and isinstance(instance, list)
+        and _has_equal(cast("list[JsonValue]", instance))
+    ):
+        yield ValidationError("two items are equal")  # pragma: no mutate - only validity is read
+
+
 _Validator = create(
     meta_schema=Draft202012Validator.META_SCHEMA,
     validators={
@@ -81,6 +109,7 @@ _Validator = create(
         "multipleOf": _multiple_of,
         "pattern": _pattern,
         "format": _format,
+        "uniqueItems": _unique_items,
     },
     type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _integer_type),
 )
