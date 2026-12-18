@@ -86,9 +86,9 @@ def test_types_of_schema_files_hold_for_values_and_expressions(tmp_path: Path) -
         checked = process(steps, input_type=taken)
         return Package([skill, checked], "def weigh(i): return i['vials'][0]\n", file)
 
-    # A list that "map" gives has no least length of its own, so the edge does not hold.
+    # A list that "filter" gives has no least length, so the edge does not hold.
     with pytest.raises(InvalidPackageError) as refused:
-        prepare(package("${ input.vials.map(v, v + '!') }"), tmp_path / "edge")
+        prepare(package("${ input.vials.filter(v, v != '') }"), tmp_path / "edge")
     assert [found.code for found in refused.value.diagnostics] == ["PGV021"]
     deployment = prepare(package("${ input.vials }"), tmp_path / "path")
     found = deployment.processes("check")[-1]

@@ -32,7 +32,9 @@ from processgrid.core.cel.types import BOOL, STRING
 from processgrid.core.cel.types import INT as COUNT_TYPE
 from processgrid.core.diagnostics import Span
 from processgrid.core.documents import Parsed, read_document
+from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.types import Type
+from processgrid.core.schema.verdict import Assignable
 
 CASES = Path(__file__).parent / "cases"
 PARSER_CODES = frozenset(
@@ -97,7 +99,7 @@ def static_cases() -> list[Path]:
 def test_the_cases_are_found() -> None:
     assert len(cases({"type-error"})) == 115
     assert len(static_cases()) == 79
-    assert len(cases({"value", "absent"})) == 202
+    assert len(cases({"value", "absent"})) == 206
 
 
 @pytest.mark.parametrize("path", static_cases(), ids=lambda path: path.stem)
@@ -135,7 +137,7 @@ def test_the_schema_of_each_case_with_a_value() -> None:
         (equal if schema == expect["type"] else different).append(path.stem)
         print(f"{path.stem}: {schema!r} expected {expect['type']!r}")
     print(f"{len(equal)} equal as JSON data, {len(different)} different: {different}")
-    assert (len(equal), different) == (202, [])
+    assert (len(equal), different) == (206, [])
 
 
 # --- Variables of the tests ----------------------------------------------------------------------
@@ -666,6 +668,83 @@ def test_a_scope_knows_its_iteration_variables() -> None:
 def test_the_count_schema() -> None:
     assert COUNT.schema == {"type": "integer", "minimum": 0}
     assert schema("size(input.tags)") == {"type": "integer", "minimum": 0}
+
+
+SAMPLE: JsonValue = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "span": {"type": "array", "prefixItems": [{"$ref": "#/$defs/grams"}], "items": False},
+    },
+    "required": ["id", "span"],
+    "additionalProperties": False,
+}
+
+SAMPLES = {
+    "input": Type(
+        {
+            "type": "object",
+            "properties": {
+                "samples": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/sample"},
+                    "minItems": 1,
+                    "maxItems": 9,
+                    "uniqueItems": True,
+                },
+                "few": {"$ref": "#/$defs/few"},
+                "least": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+                "open": {"type": "array", "items": {"type": "string"}},
+                "maybe": {"type": ["array", "null"], "items": {"type": "string"}, "maxItems": 4},
+                "named": {"type": "object", "additionalProperties": {"type": "integer"}},
+            },
+            "required": ["samples", "few", "least", "open", "maybe", "named"],
+            "additionalProperties": False,
+            "$defs": {
+                "sample": SAMPLE,
+                "few": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+                "grams": {"type": "number", "minimum": 0},
+            },
+        }
+    )
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "items", "bounds"),
+    [
+        ("input.samples.map(s, s.id)", "string", {"minItems": 1, "maxItems": 9}),
+        ("input.samples.map(s, s.id).map(i, size(i))", "integer", {"minItems": 1, "maxItems": 9}),
+        ("input.few.map(s, s)", "string", {"maxItems": 3}),
+        ("input.least.map(s, s)", "string", {"minItems": 2}),
+        ("input.maybe != null ? input.maybe.map(s, s) : ['']", "string", {}),
+        ("input.open.map(s, s)", "string", {}),
+        ("input.samples.filter(s, true).map(s, s.id)", "string", {}),
+        ("input.named.map(k, k)", "string", {}),
+        ("[1, 2].map(n, n)", "integer", {}),
+    ],
+)
+def test_a_mapped_list_has_the_length_of_its_list(
+    text: str, items: str, bounds: JsonObject
+) -> None:
+    assert schema(text, variables=SAMPLES) == {"type": "array", "items": {"type": items}, **bounds}
+
+
+def test_a_computed_value_carries_the_definitions_of_what_has_no_type() -> None:
+    """They are the definitions of the whole value, wherever in it the reference lies."""
+    found = schema("input.samples.map(s, {'all': [s]})", variables=SAMPLES)
+    assert isinstance(found, dict)
+    assert (found["minItems"], found["maxItems"]) == (1, 9)
+    definitions = found["$defs"]
+    assert isinstance(definitions, dict)
+    assert definitions["t0.grams"] == {"type": "number", "minimum": 0}
+    span = Type(found).child("items", "properties", "all", "items", "properties", "span")
+    assert span.schema == {
+        "type": "array",
+        "prefixItems": [{"$ref": "#/$defs/t0.grams"}],
+        "items": False,
+    }
+    assert assignable(Type(found), Type(found)) == Assignable()
 
 
 def test_spans_sort_the_diagnostics() -> None:

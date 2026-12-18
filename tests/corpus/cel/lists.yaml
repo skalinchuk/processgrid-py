@@ -138,9 +138,9 @@ entries:
 - id: cel-map-drops-item-bounds
   expression: input.xs.map(x, x)
   variables: {input: {schema: {type: object, properties: {xs: {type: array, items: {type: integer, minimum: 1}, minItems: 1}}, required: [xs], additionalProperties: false}, value: {xs: [1, 2, 3]}}}
-  expected: {outcome: value, value: [1, 2, 3], type: {type: array, items: {type: integer}}}
+  expected: {outcome: value, value: [1, 2, 3], type: {type: array, items: {type: integer}, minItems: 1}}
   section: {file: profiles/expression-cel.md, heading: The schema of an expression}
-  reason: map has the schema of its profile type, without the bounds of the items.
+  reason: map keeps minItems of the list; the items have their profile type, without bounds.
 
 - id: cel-index-path-keeps-item-schema
   expression: input.xs[0]

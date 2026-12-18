@@ -1,5 +1,5 @@
 {
-  "archiveSha256": "fde41b12c6d6d8bb95fc2a74753b30b5b18baddf7b50612d605cfe64369d5d13",
+  "archiveSha256": "1cbf950aa662fa86a216c409839bdcd7f0fd53dedbf696c9db8b939d7e741a59",
   "files": {
     "conformance/case.schema.json": "202f6ac7fb830d3d32c79bde2e20f95293fb7f5cc9755fcb797b59854eaf182b",
     "conformance/result.schema.json": "f37724014d89ebfc5d569c24ddf8cb6b7703ac747e191a8d5cf55acee2e7bc8d",
@@ -38,7 +38,7 @@
     "schemas/connection.schema.json": "706b08703a58a0619a66eb674c202316b184bf8843ca64d043e74cc12b5ca0d6",
     "schemas/environment.schema.json": "1156d848a215ce7f4a22a7fdabbc831d3cbeaaef88618e9feff713286a7036d1",
     "schemas/eval-suite.schema.json": "a381425dc0b897ca6337c801f10aa517fb7752319d42e4a2aa2137a8fb44a141",
-    "schemas/evals/metric-input.schema.json": "3c5439a9e596a7d9bd3ed593bd92cb68553774d20c9236439735b81512875ffa",
+    "schemas/evals/metric-input.schema.json": "30e9d87eb8d7cfcda712ea15a6b05929cfab130f69e1e881b61628800b91fe65",
     "schemas/evals/observation.schema.json": "1c35fa2dbf82d12dc1dc2acbb7fae66c534dbca5f4764ca405a54531dea8bc95",
     "schemas/evals/record.schema.json": "e7c5e8be1d53ced4facf51f308e214b6d144044e33ad10164989b8fa5eb9960d",
     "schemas/index.json": "97a555e06a71e9f9718e1a81b136c4e76a17f765b9c09fe1b04bf36fac562cd4",

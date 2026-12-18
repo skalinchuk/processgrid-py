@@ -13,7 +13,7 @@ import pytest
 
 CASES = Path(__file__).parent / "cases"
 PREFIX = "expression-"
-EXPECTED_CASES = 344
+EXPECTED_CASES = 348
 
 
 def released_cases(archive: str) -> dict[str, bytes]:

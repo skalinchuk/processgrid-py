@@ -107,7 +107,7 @@ def params() -> list[object]:
 
 
 def test_the_cases_are_found() -> None:
-    assert len(cases()) == 229
+    assert len(cases()) == 233
 
 
 @pytest.mark.parametrize("path", params(), ids=plain)

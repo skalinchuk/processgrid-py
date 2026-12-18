@@ -4743,7 +4743,8 @@ class EvalMetricInput(ClosedModel):
 
     The value the skill of a metric of an `EvalSuite` is invoked with, once for each case after the
     target has run for it: the case and what was observed. The input type of the skill of a metric
-    must accept every value of this schema. Explained in docs/manifests/eval-suite.md.
+    must accept every value of this schema in which the input, the expected output and the observed
+    output have the types of the target of the suite. Explained in docs/manifests/eval-suite.md.
     """
 
     case: EvalRecord

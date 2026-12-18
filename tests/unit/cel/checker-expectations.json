@@ -76,7 +76,8 @@
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "maxItems": 5
     }
   },
   {
@@ -256,7 +257,8 @@
       "type": "array",
       "items": {
         "type": "integer"
-      }
+      },
+      "maxItems": 5
     }
   },
   {

@@ -410,6 +410,54 @@ def test_a_metric_takes_the_case_and_the_observation_and_gives_a_score() -> None
     assert where(check({**judges, "e.yaml": suite("judge@^1")})) == [("PGV021", pointer, "e.yaml")]
 
 
+def metric(given: JsonValue, returned: JsonValue, expected: bool = False) -> JsonObject:
+    """Return the input type of a metric for a target with these types."""
+    case = record({"id": TEXT, "input": given, "expected": returned, "metadata": {}}, ["id"])
+    observation: JsonObject = {
+        "type": "object",
+        "properties": {"output": returned},
+        "required": ["output"] if expected else [],
+        "additionalProperties": True,
+    }
+    return record({"case": case, "observation": observation})
+
+
+@pytest.mark.parametrize(
+    ("given", "returned", "required", "fits"),
+    [
+        (record({"vialId": TEXT}), REG, False, True),
+        (record({"vialId": {"type": "integer"}}), REG, False, False),
+        (record({"vialId": TEXT}), record({"other": TEXT}), False, False),
+        (record({"vialId": TEXT}), REG, True, False),
+    ],
+)
+def test_a_metric_takes_the_types_of_the_target(
+    given: JsonValue, returned: JsonValue, *, required: bool, fits: bool
+) -> None:
+    """A run can fail, so its output is optional to a metric."""
+    score = record({"score": {"type": "number", "minimum": 0, "maximum": 1}})
+    found = check(
+        {
+            "e.yaml": suite("judge@^1"),
+            "j.yaml": skill("judge", metric(given, returned, required), score),
+            "a.yaml": agent([]),
+        }
+    )
+    pointer = "/spec/metrics/plausible/uses"
+    assert where(found) == ([] if fits else [("PGV021", pointer, "e.yaml")])
+
+
+def test_a_metric_of_a_target_that_gives_no_types_is_checked_for_its_score_only() -> None:
+    files: dict[str, JsonValue] = {
+        "e.yaml": suite("wide@^1"),
+        "w.yaml": skill("wide", record({"case": {}}), REG),
+    }
+    assert where(check(files)) == [
+        ("PGV021", "/spec/metrics/plausible/uses", "e.yaml"),
+        ("PGV015", "/spec/target/uses", "e.yaml"),
+    ]
+
+
 def test_an_edge_the_engine_cannot_decide_is_reported_as_such(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

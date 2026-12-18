@@ -14,7 +14,7 @@ path (for narrowing) and the facts it establishes when it is true and when it is
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from processgrid.core._json import JsonValue
+from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel.ast import (
     Binary,
     Call,
@@ -284,6 +284,22 @@ def _filtered(position: Type) -> Type:
     if isinstance(root, dict) and "$defs" in root and refers(items.schema):
         document["$defs"] = root["$defs"]
     return Type(document)
+
+
+def _mapped(position: Type | None, found: ListOf) -> Type | None:
+    """Return the schema of the list ``found`` that ``map`` makes of a list, if it has a length.
+
+    It has an item for each item of the list at ``position``, whose bounds it keeps (rule 2).
+    """
+    receiver = descend(position)
+    schema = receiver.schema if receiver is not None else None
+    bounds = schema if isinstance(schema, dict) else {}
+    kept: JsonObject = {name: bounds[name] for name in ("minItems", "maxItems") if name in bounds}
+    if not kept:
+        return None
+    converted = to_schema(found)
+    assert isinstance(converted, dict)  # noqa: S101 - the schema of a list is an object
+    return Type({**converted, **kept})
 
 
 def plain_path(expr: Expr) -> bool:
@@ -1028,7 +1044,10 @@ class _Checker:
         if isinstance(result.type, Error):
             return FAILED
         if expr.name == "map":
-            return Result(ListOf(result.type))
+            made = ListOf(result.type)
+            return Result(
+                made, None if isinstance(found, MapOf) else _mapped(receiver.declared, made)
+            )
         if result.type != BOOL:
             return self.condition(body, result, "{}")
         if expr.name != "filter":
