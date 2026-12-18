@@ -6,7 +6,7 @@ of the variables.
 """
 
 from processgrid.core.cel.checker import Checked, Rejected, check
-from processgrid.core.cel.evaluator import Failed, Value, evaluate
+from processgrid.core.cel.evaluator import CelValue, Failed, Value, evaluate
 from processgrid.core.cel.templates import Form
 
-__all__ = ["Checked", "Failed", "Form", "Rejected", "Value", "check", "evaluate"]
+__all__ = ["CelValue", "Checked", "Failed", "Form", "Rejected", "Value", "check", "evaluate"]

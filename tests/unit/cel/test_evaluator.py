@@ -346,6 +346,16 @@ def test_a_variable_without_a_value() -> None:
     }
 
 
+def test_a_converted_variable_is_converted_once() -> None:
+    checked = check("input.count + 1", VARIABLES, pointer="/when", source="p.yaml")
+    assert isinstance(checked, Checked)
+    converted: dict[str, CelValue] = {}
+    assert evaluate(checked, VALUES, converted) == 4
+    assert converted.keys() == {"input"}
+    # What is known is read as it is, whatever the JSON values say.
+    assert evaluate(checked, {}, {"input": {"count": 8}}) == 9
+
+
 def with_variable(name: str, value: JsonValue) -> dict[str, JsonValue]:
     """Return ``VALUES`` with the variable ``name`` set to ``value``."""
     values = dict(VALUES)

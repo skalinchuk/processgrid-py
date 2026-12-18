@@ -114,13 +114,21 @@ def _fail(code: str, span: Span, message: str, **parts: JsonValue) -> _Failure:
     )
 
 
-def evaluate(checked: Checked, values: Mapping[str, JsonValue]) -> Value | Absent | Failed:
+def evaluate(
+    checked: Checked,
+    values: Mapping[str, JsonValue],
+    converted: dict[str, CelValue] | None = None,
+) -> Value | Absent | Failed:
     """Evaluate ``checked`` with ``values``, the JSON values of its variables by name.
+
+    ``converted`` holds variables whose CEL values are known, and gets those that the evaluation
+    converts. It may be given again to an evaluation in which each of them has the same value and
+    the same type; converting a large value takes longer than most expressions.
 
     Returns the value as JSON data, ``ABSENT`` when a plain path of the form ``member`` reads an
     absent field, or ``Failed`` with the diagnostic of an evaluation error.
     """
-    evaluator = _Evaluator(checked, values)
+    evaluator = _Evaluator(checked, values, {} if converted is None else converted)
     try:
         shape = checked.shape
         if isinstance(shape, Text):
@@ -338,10 +346,15 @@ type Locals = dict[str, CelValue]
 
 
 class _Evaluator:
-    def __init__(self, checked: Checked, values: Mapping[str, JsonValue]) -> None:
+    def __init__(
+        self,
+        checked: Checked,
+        values: Mapping[str, JsonValue],
+        converted: dict[str, CelValue],
+    ) -> None:
         self.checked = checked
         self.values = values
-        self.converted: dict[str, CelValue] = {}
+        self.converted = converted
         self.visited = 0
 
     def eval(self, expr: Expr, local: Locals) -> CelValue:  # noqa: PLR0911 - one return for each case
