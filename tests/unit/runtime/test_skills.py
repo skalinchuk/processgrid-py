@@ -231,6 +231,24 @@ def show(weight):
     assert run(package, tmp_path)["output"] == "V-1: 3 g, of V-1"
 
 
+def test_the_input_of_an_element_may_hold_a_list(tmp_path: Path) -> None:
+    """Each item of a list is evaluated, in its order, and a literal is taken as it is."""
+    marks: JsonObject = {"type": "array", "items": TEXT}
+    package = one_skill(
+        composite(
+            "${ steps.join.output }",
+            {
+                "id": "join",
+                "uses": "join@^1",
+                "with": {"marks": ["${ input.vial }", "of ${ input.vial }", "x"], "times": 2},
+            },
+        ),
+        "def join(i):\n    return '|'.join(i['marks'] * i['times'])\n",
+    )
+    package.manifests.append(code_skill("join", input_type=record(marks=marks, times=NUMBER)))
+    assert run(package, tmp_path)["output"] == "V-1|of V-1|x|V-1|of V-1|x"
+
+
 def test_the_failure_of_an_element_is_that_of_the_composite(tmp_path: Path) -> None:
     package = one_skill(
         composite("${ steps.a.output }", {"id": "a", "uses": "weigh@^1", "with": "${ input }"}),

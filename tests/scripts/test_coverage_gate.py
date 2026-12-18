@@ -54,13 +54,30 @@ def test_a_report_without_lines_fails() -> None:
 
 CORE = "src/processgrid/core/a.py"
 CLI = "src/processgrid/cli/main.py"
+PARTS_NAMED = ["runtime", "adapters", "ports", "authoring", "engine", "blocking engine"]
+
+
+OTHERS = {
+    "runtime": "src/processgrid/runtime/deployment.py",
+    "adapters": "src/processgrid/adapters/memory/store.py",
+    "ports": "src/processgrid/ports/models.py",
+    "authoring": "src/processgrid/authoring/decorator.py",
+    "engine": "src/processgrid/engine.py",
+    "sync": "src/processgrid/sync.py",
+}
+"""A file of each part beside the core and the command line, fully covered unless given."""
 
 
 def judge(tmp_path: Path, **files: dict[str, int]) -> int:
-    """Return the exit code for a report of ``files``: ``core``, ``cli`` and ``other``."""
-    names = {"core": CORE, "cli": CLI, "other": "src/processgrid/runtime/b.py"}
+    """Return the exit code for a report of ``files``: ``core``, ``cli``, ``other`` and ``OTHERS``.
+
+    A part of ``OTHERS`` that is not given is fully covered.
+    """
+    names = {"core": CORE, "cli": CLI, "other": "src/processgrid/_spec/b.py", **OTHERS}
+    full = totals(10, 10, 2, 2)
+    given = {**dict.fromkeys(OTHERS, full), **files}
     report = tmp_path / "coverage.json"
-    summaries = {names[key]: {"summary": counts} for key, counts in files.items()}
+    summaries = {names[key]: {"summary": counts} for key, counts in given.items()}
     report.write_text(json.dumps({"files": summaries}), encoding="utf-8")
     return main([str(report)])
 
@@ -100,4 +117,15 @@ def test_a_measured_file_of_no_part_fails(
 ) -> None:
     full = totals(10, 10, 0, 0)
     assert judge(tmp_path, core=full, cli=full, other=full) == 1
-    assert "measured but not gated: src/processgrid/runtime/b.py" in capsys.readouterr().out
+    assert "measured but not gated: src/processgrid/_spec/b.py" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("part", "name"), [*zip(OTHERS, PARTS_NAMED, strict=True)])
+def test_every_part_is_gated_on_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], part: str, name: str
+) -> None:
+    full = totals(10, 10, 0, 0)
+    assert judge(tmp_path, core=full, cli=full) == 0
+    assert f"coverage: PASS: {name}: lines 100.0 %" in capsys.readouterr().out
+    assert judge(tmp_path, core=full, cli=full, **{part: totals(100, 89, 0, 0)}) == 1
+    assert f"coverage of the {name} not reached: lines 89.0 %" in capsys.readouterr().out

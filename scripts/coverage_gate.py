@@ -2,12 +2,14 @@
 
 Usage: ``coverage_gate.py COVERAGE.json`` with the report written by ``pytest --cov-report=json``.
 
-The report measures the core and the command line. Each is gated by itself, from the counts of its
-own files, so that one never makes up for the other; a measured file of neither fails the check.
+The report measures the core, the command line, the runtime, the adapters, the ports, authoring and
+the two engines (``PARTS``). Each is gated by itself, from the counts of its own files, so that one
+never makes up for another; a measured file of none of them fails the check.
 The two figures are gated separately, never as coverage.py's combined score: fully covered
 branches must not make up for uncovered lines, nor the other way round. The minimums are
 ``coverage-min-lines`` and ``coverage-min-branches`` in ``[tool.quality-gates]`` of
-``pyproject.toml``, in percent. The check fails when the report measured no line of one of the two.
+``pyproject.toml``, in percent, the same for every part. The check fails when the report measured
+no line of one of the parts.
 """
 
 import json
@@ -17,8 +19,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KEYS = ("num_statements", "covered_lines", "num_branches", "covered_branches")
-PARTS = {"core": "src/processgrid/core/", "command line": "src/processgrid/cli/"}
-"""The parts of the package that are gated, and the directory of each."""
+PARTS = {
+    "core": "src/processgrid/core/",
+    "command line": "src/processgrid/cli/",
+    "runtime": "src/processgrid/runtime/",
+    "adapters": "src/processgrid/adapters/",
+    "ports": "src/processgrid/ports/",
+    "authoring": "src/processgrid/authoring/",
+    "engine": "src/processgrid/engine.py",
+    "blocking engine": "src/processgrid/sync.py",
+}
+"""The parts of the package that are gated, and the directory or the module of each."""
 
 
 def minimums(root: Path = ROOT) -> tuple[float, float]:

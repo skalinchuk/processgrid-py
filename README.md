@@ -207,7 +207,7 @@ Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and e
 | `lint` | ruff | zero findings; `Any` in an annotation is a finding |
 | `types` | pyright and mypy, both strict | zero errors; explicit `Any` is an error |
 | `architecture` | import-linter | the import rules of [docs/architecture.md](docs/architecture.md#dependency-direction): the core imports nothing else of the package and nothing that reaches outside the process; ports import only the core; adapters and the runtime never import the command line |
-| `tests` | pytest with coverage | line coverage at least 90 % and branch coverage at least 90 %, of the core and of the command line, each on its own |
+| `tests` | pytest with coverage | line coverage at least 90 % and branch coverage at least 90 %, of each part on its own: the core, the command line, the runtime, the adapters, the ports, authoring, and the engine with and without an event loop |
 | `compatibility` | pytest | the unit, property and gate-script tests pass on the interpreter `UV_PYTHON` names (default: `.python-version`), and fail when that interpreter is not the one running; no gate that measures |
 | `property` | Hypothesis | every property holds on at least 2,000 examples (`HYPOTHESIS_PROFILE`, default `verify`; derandomized on CI) |
 | `api` | griffe | no breaking change of the public API without a major version bump |

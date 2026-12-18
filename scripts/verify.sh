@@ -46,11 +46,14 @@ check_types() { run pyright && run mypy; }
 
 check_architecture() { run lint-imports; }
 
-# Unit tests with the coverage gate on the core (lines and branches, each at least its minimum), the
-# tests of the gate scripts, and the comparator of conformance results against its corpus.
+# Unit tests with the coverage gate on each part of the package that scripts/coverage_gate.py names
+# (lines and branches, each at least its minimum), the tests of the gate scripts, and the comparator
+# of conformance results against its corpus.
 check_tests() {
   mkdir -p reports
-  run pytest tests/unit tests/scripts tests/corpus --cov=processgrid.core --cov=processgrid.cli --cov-report=term-missing \
+  run pytest tests/unit tests/scripts tests/corpus --cov=processgrid.core --cov=processgrid.cli \
+    --cov=processgrid.runtime --cov=processgrid.adapters --cov=processgrid.ports \
+    --cov=processgrid.authoring --cov=processgrid.engine --cov=processgrid.sync --cov-report=term-missing \
     --cov-report=xml:reports/coverage.xml --cov-report=json:reports/coverage.json || return 1
   run python scripts/coverage_gate.py reports/coverage.json
 }
