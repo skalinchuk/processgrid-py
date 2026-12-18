@@ -133,7 +133,9 @@ class _Carried:
         """Start with none; ``own`` are the definitions of the type itself, which keep theirs."""
         self._context = context
         self._manifest = manifest
-        self._own = own
+        taken = [len(name) for name in own if name.startswith("file")]
+        self._suffix = "_" * max(taken, default=0)
+        """Makes a name longer than every one of the type that could be the same."""
         self._names: dict[tuple[str, str], str] = {}
         self._definitions: JsonObject = {}
         self.written: dict[str, str] = {}
@@ -163,9 +165,7 @@ class _Carried:
         """
         key = (target, fragment)
         if key not in self._names:
-            name = f"file{len(self._names)}"
-            while name in self._own:
-                name += "_"
+            name = f"file{len(self._names)}{self._suffix}"
             # The name is known before the definition is converted: a type may be recursive.
             self._names[key] = name
             self.reached[name] = at

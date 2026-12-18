@@ -140,7 +140,7 @@ def test_the_definitions_of_the_type_keep_their_names() -> None:
     manifest = next(m for m in context.manifests if m.source == "s.yaml")
     kept = bundle(context, manifest, "/spec/input")
     assert kept.type is not None
-    assert kept.carried == frozenset({"file0_"})
+    assert kept.carried == frozenset({"file0_____"})
     valid = Declared(kept.type)
     assert valid.admits({"a": 1, "b": "x"})
     assert not valid.admits({"a": "x", "b": "x"})
