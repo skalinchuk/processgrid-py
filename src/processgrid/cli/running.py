@@ -24,38 +24,56 @@ class _People:
     def __init__(self, recordings: Recordings) -> None:
         self._tasks = list(recordings.tasks)
         self._approvals = list(recordings.approvals)
+        self._refused: list[str] = []
+        """Why answers were refused: without them the run may go no further, now or later."""
 
     async def act(self, engine: Engine, run: str) -> str | None:
-        """Give one answer to ``run``; return why that cannot be done, if it cannot."""
-        for task in await engine.tasks(run):
-            return await self._answer(engine, task)
-        for approval in await engine.approvals(run):
-            return await self._decide(engine, approval)
-        return "The run waits for a signal, and nobody sends one."
+        """Give one answer to ``run``; return why that cannot be done, if it cannot.
 
-    async def _answer(self, engine: Engine, task: Task) -> str | None:
-        found = next((each for each in self._tasks if each.step == task.step), None)
-        if found is None:
-            return f"No answer is given for the task of the step '{task.step}'."
-        self._tasks.remove(found)
-        try:
-            await engine.answer_task(task, found.answer, by=found.by)
-        except (TaskError, ValueError) as refusal:
-            return f"The answer for the step '{task.step}' is refused: {refusal}."
-        return None
+        Every open task and approval is tried: the file need not answer one that the run can do
+        without.
+        """
+        tasks, approvals = await engine.tasks(run), await engine.approvals(run)
+        for task in tasks:
+            if await self._answer(engine, task):
+                return None
+        for approval in approvals:
+            if await self._decide(engine, approval):
+                return None
+        missing = [f"No answer is given for the task of the step '{task.step}'." for task in tasks]
+        missing += [f"No decision is given on the call of '{each.skill}'." for each in approvals]
+        waits = "The run waits for a signal, and nobody sends one."
+        return " ".join(dict.fromkeys(self._refused or missing or [waits]))
 
-    async def _decide(self, engine: Engine, approval: Approval) -> str | None:
-        found = next((each for each in self._approvals if each.skill == approval.skill), None)
-        if found is None:
-            return f"No decision is given on the call of '{approval.skill}'."
-        self._approvals.remove(found)
-        try:
-            await engine.decide_approval(
-                approval, granted=found.granted, by=found.by, reason=found.reason
-            )
-        except (TaskError, ValueError) as refusal:
-            return f"The decision on the call of '{approval.skill}' is refused: {refusal}."
-        return None
+    async def _answer(self, engine: Engine, task: Task) -> bool:
+        """Whether an answer of the file was taken for ``task``."""
+        for found in [each for each in self._tasks if each.step == task.step]:
+            self._tasks.remove(found)
+            try:
+                await engine.answer_task(task, found.answer, by=found.by)
+            except (TaskError, ValueError) as refusal:
+                self._refused.append(
+                    f"The answer for the step '{task.step}' is refused: {refusal}."
+                )
+            else:
+                return True
+        return False
+
+    async def _decide(self, engine: Engine, approval: Approval) -> bool:
+        """Whether a decision of the file was taken for ``approval``."""
+        for found in [each for each in self._approvals if each.skill == approval.skill]:
+            self._approvals.remove(found)
+            try:
+                await engine.decide_approval(
+                    approval, granted=found.granted, by=found.by, reason=found.reason
+                )
+            except (TaskError, ValueError) as refusal:
+                self._refused.append(
+                    f"The decision on the call of '{approval.skill}' is refused: {refusal}."
+                )
+            else:
+                return True
+        return False
 
 
 async def _run(

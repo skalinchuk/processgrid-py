@@ -261,6 +261,102 @@ def test_a_call_that_needs_an_approval(
         assert result == "Done."
 
 
+def branches(join: str) -> Package:
+    """Return a package with a parallel step: a task in each of two branches, and an approval."""
+
+    def asks(name: str) -> JsonObject:
+        human: JsonObject = {
+            "kind": "human",
+            "title": name,
+            "form": {"type": "string"},
+            "assignees": ["user:ada"],
+            "next": f"{name}End",
+        }
+        ended: JsonObject = {"kind": "end", "output": f"${{ steps.{name}.output }}"}
+        return {"start": name, "steps": {name: human, f"{name}End": ended}}
+
+    package = agent_package(skills=["weigh"], approvals=[{"effect": "network.write"}])
+    package.code = WEIGH
+    judged = package.manifests[3]["spec"]
+    assert isinstance(judged, dict)
+    agent: JsonObject = {
+        "start": "judge",
+        "steps": {
+            "judge": {
+                "kind": "agent",
+                "uses": "judge@^1",
+                "with": "${ input }",
+                "next": "judgeEnd",
+            },
+            "judgeEnd": {"kind": "end", "output": "${ steps.judge.output }"},
+        },
+    }
+    parallel: JsonObject = {
+        "kind": "parallel",
+        "join": join,
+        "branches": {"a": asks("first"), "b": asks("second"), "c": agent},
+        "next": "done",
+    }
+    ended: JsonObject = {"kind": "end", "output": "done"}
+    judged |= {"start": "all", "steps": {"all": parallel, "done": ended}}
+    return package
+
+
+APPROVED = {"skill": "weigh", "by": "user:ada", "granted": True}
+
+
+def answered(step: str, by: str = "user:ada") -> JsonObject:
+    return {"step": step, "by": by, "answer": "yes"}
+
+
+@pytest.mark.parametrize(
+    ("join", "answers", "why"),
+    [
+        ("first", {"tasks": [answered("first")]}, None),
+        ("first", {"tasks": [answered("second")]}, None),
+        ("first", {"approvals": [APPROVED]}, None),
+        ("first", {"tasks": [answered("first", "user:bob"), answered("second")]}, None),
+        ("first", {"tasks": [answered("first", "user:bob"), answered("first")]}, None),
+        (
+            "all",
+            {"tasks": [answered("second")], "approvals": [APPROVED]},
+            "No answer is given for the task of the step 'first'.",
+        ),
+        (
+            "all",
+            {"tasks": [answered("second"), answered("first", "user:bob")]},
+            "The answer for the step 'first' is refused: 'user:bob' is not an assignee of the"
+            " task.",
+        ),
+        (
+            "first",
+            {},
+            "No answer is given for the task of the step 'first'. No answer is given for the task"
+            " of the step 'second'. No decision is given on the call of 'weigh'.",
+        ),
+    ],
+)
+def test_every_task_and_approval_is_tried(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    join: str,
+    answers: JsonObject,
+    why: str | None,
+) -> None:
+    """An answer for any of them is given; the run ends when there is none for any."""
+    root = branches(join).write(tmp_path)
+    given, responses, people = (tmp_path / f"{name}.json" for name in ("i", "r", "a"))
+    given.write_text('{"vial": "V-1"}')
+    responses.write_text(json.dumps({"models": APPROVED_CALL}))
+    people.write_text(json.dumps(answers))
+    options = ["--input", given, "--responses", responses, "--answers", people]
+    status, result, _ = pg(capsys, root, "check", *options)
+    if why is None:
+        assert (status, result) == (0, "done")
+    else:
+        assert (status, result) == (1, {"error": {"type": "cancelled", "message": why}})
+
+
 @pytest.mark.parametrize(
     ("name", "content", "reason"),
     [
