@@ -1039,3 +1039,31 @@ def test_a_sub_graph_without_typed_outputs_is_not_warned_about() -> None:
         spec["spec"] = {**as_object(spec["spec"]), "errors": errors}
         found = [d.code for d in check({"processes/intake.yaml": spec})]
         assert "PGV024" not in found
+
+
+def test_an_assignment_may_read_a_field_that_is_absent() -> None:
+    """A plain path alone assigns nothing then, and anything else needs a value.
+
+    By every rule, and by the rule of expressions alone: no other has read the string before it.
+    """
+    note: JsonObject = {"note": TEXT}
+
+    def assigned(text: str, *codes: str) -> list[tuple[str, str]]:
+        steps: JsonObject = {
+            "keep": {"kind": "set", "assign": {"note": text}, "next": "done"},
+            "done": {"kind": "end", "output": "${ state.note }"},
+        }
+        spec: JsonObject = {
+            "input": record(note, []),
+            "output": TEXT,
+            "state": record(note),
+            "initialState": {"note": ""},
+            "start": "keep",
+            "steps": steps,
+        }
+        return [(d.code, d.pointer) for d in check({"p.yaml": process(spec)}, *codes)]
+
+    for codes in ((), ("PGV025",)):
+        assert assigned("${ input.note }", *codes) == []
+        found = assigned("${ input.note + '.' }", *codes)
+        assert found == [("PGX205", "/spec/steps/keep/assign/note")]
