@@ -205,6 +205,8 @@ only_mutate = ["src/processgrid/core/*", "src/processgrid/cli/*"]
 # "verify.sh spec-data" against the schemas they come from; there is no logic in them to mutate.
 do_not_mutate = ["src/processgrid/core/model/_generated.py"]
 pytest_add_cli_args_test_selection = ["tests/unit/", "tests/property/"]
+# The tests of the documents and of the examples read them from the root of the repository.
+also_copy = ["README.md", "docs/", "examples/"]
 
 # --- Gate thresholds (read by the gate scripts in scripts/) -------------------------------------
 

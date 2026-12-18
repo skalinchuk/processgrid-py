@@ -347,8 +347,9 @@ def test_a_skill_in_the_loop_of_the_blocking_engine_is_refused(
     """It would wait for itself; a plain function runs in a thread of its own and may wait."""
     for define, outcome in (("async def", "cannot wait for the engine"), ("def", None)):
         package = weighing("lab" if outcome else "other")
+        # The code of one digest runs once in a process: the engine is looked up at each call.
         package.code = (
-            f"import held\n\n{define} weigh(i):\n    return str(held.ENGINE.tasks('x'))\n"
+            f"{define} weigh(i):\n    import held\n\n    return str(held.ENGINE.tasks('x'))\n"
         )
         root = package.write(tmp_path)
         with blocking.Engine() as engine:
