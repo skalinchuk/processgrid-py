@@ -696,7 +696,9 @@ def test_a_defect_stops_the_run_instead_of_hanging_it(
         run = await bench.start(deployment)
         with pytest.raises(EngineError, match="cannot go on with the run r1: ValueError: a defect"):
             await within(bench.executor.outcome(run))
-        assert not await bench.executor.signal(run, "go-on", None, None)
+        # False would say that it has ended.
+        with pytest.raises(EngineError, match="cannot go on with the run r1"):
+            await bench.executor.signal(run, "go-on", None, None)
 
     asyncio.run(main())
 
@@ -860,3 +862,17 @@ def test_an_output_that_is_too_large_holds_up_nothing(tmp_path: Path) -> None:
         assert final["error"] == {"type": "output-invalid", "message": message}
 
     asyncio.run(asyncio.wait_for(main(), 10))
+
+
+def test_a_run_is_held_once(tmp_path: Path) -> None:
+    """Two that write one history would break it."""
+    deployment = prepare(one_step(tmp_path), tmp_path)
+
+    async def main() -> None:
+        bench = Bench(executors=[Works(forever)])
+        run = await bench.start(deployment)
+        with pytest.raises(EngineError, match="has a run 'r1' already"):
+            await bench.executor.resume(deployment, "r1")
+        assert bench.executor.run("r1") is run
+
+    asyncio.run(main())

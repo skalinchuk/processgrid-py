@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING
@@ -24,8 +25,9 @@ from tests.unit.runtime.bench import (
     types,
     within,
 )
-from tests.unit.runtime.test_agents import Answers, agent_package
+from tests.unit.runtime.test_agents import Answers, agent_package, asks
 from tests.unit.runtime.test_people import YES, asking
+from tests.unit.runtime.test_redaction import HEAD, PASSWORD, SECRETS, secretive
 
 import processgrid
 from processgrid import (
@@ -39,6 +41,7 @@ from processgrid import (
     TaskError,
 )
 from processgrid import sync as blocking
+from processgrid.adapters.memory import MemorySecrets
 
 if TYPE_CHECKING:
     from processgrid.core._json import JsonObject
@@ -46,6 +49,14 @@ if TYPE_CHECKING:
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "quotes"
 WEIGH = "def weigh(sample):\n    return sample['vial'] + '!'\n"
 VIAL = {"vial": "V-1"}
+
+
+def nested() -> object:
+    """Return more nesting than any reader of it could follow."""
+    value: object = 1
+    for _ in range(5000):
+        value = [value]
+    return value
 
 
 def weighing(package: str = "lab", name: str = "check") -> Package:
@@ -254,6 +265,116 @@ def test_signals_and_cancellation(tmp_path: Path) -> None:
             await engine.result(run)
 
     use(work)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [float("nan"), {"x": object()}, {"x": ["\ud800"]}, {"\ud800": 1}, nested(), [0] * 60000],
+)
+def test_a_bad_signal_is_a_mistake_of_its_sender(tmp_path: Path, payload: object) -> None:
+    """The sender is told, and the run goes on: ``False`` would say that it has ended."""
+    root = waiting().write(tmp_path)
+
+    async def work(engine: Engine) -> None:
+        await engine.load(root)
+        run = await engine.start("check", VIAL)
+        before = await engine.history(run)
+        with pytest.raises(ValueError, match=r"the payload of signal.received holds"):
+            await engine.signal(run, "go-on", payload)  # type: ignore[arg-type]
+        assert await engine.history(run) == before
+        assert await engine.signal(run, "go-on", (1, 2.5))  # type: ignore[arg-type]
+        assert await engine.result(run) == "went on"
+        with pytest.raises(ValueError, match="holds"):
+            await engine.signal(run, "go-on", payload)  # type: ignore[arg-type]
+
+    use(work)
+
+
+def test_what_a_caller_says_is_looked_at_first(tmp_path: Path) -> None:
+    """A lone surrogate, or what is no text, reaches no history, whichever call it is in."""
+    root = asking().write(tmp_path)
+
+    async def work(engine: Engine) -> None:
+        await engine.load(root)
+        run = await engine.start("check", VIAL)
+        await engine.settled(run)
+        (task,) = await engine.tasks(run)
+        for bad in ("user:\ud800", 5, ["user:ada"], object()):
+            by: str = bad  # type: ignore[assignment]  # as a caller without types may have it
+            for refused in (
+                engine.signal(run, by),
+                engine.signal(run, "go-on", by=by),
+                engine.cancel(run, reason=by),
+                engine.cancel(run, by=by),
+                engine.answer_task(task, YES, by=by),
+                engine.answer_task(task, {"approved": object()}, by="user:bob"),
+                engine.claim_task(task, by=by),
+                engine.claim_task(replace(task, id=by), by="user:ada"),
+                engine.delegate_task(task, by=by, to="user:bob"),
+                engine.delegate_task(task, by="user:ada", to=by),
+            ):
+                with pytest.raises(ValueError, match=r"holds|/"):
+                    await refused
+        assert types(await engine.history(run))[-1] == "human-task.created"
+        await engine.answer_task(task, YES, by="user:ada")
+        assert await engine.result(run) == "true"
+
+    use(work, Engine(groups={"user:ada": ["group:managers"]}))
+
+
+def test_a_decision_is_looked_at_first(tmp_path: Path) -> None:
+    root = agent_package(skills=["weigh"], approvals=[{"effect": "network.write"}])
+    root.code = WEIGH
+    path = root.write(tmp_path)
+
+    async def work(engine: Engine) -> None:
+        await engine.load(path)
+        run = await engine.start("check", VIAL)
+        await engine.settled(run)
+        (approval,) = await engine.approvals(run)
+        for granted in (True, False):
+            for by, reason in (("user:ada", "\ud800"), ("user:\ud800", None)):
+                with pytest.raises(ValueError, match="holds a string with a lone surrogate"):
+                    await engine.decide_approval(approval, granted=granted, by=by, reason=reason)
+        await engine.decide_approval(approval, granted=True, by="user:ada", reason="Why not.")
+        assert await engine.result(run) == "fine"
+
+    use(work, Engine(models=Answers([asks(("weigh", {"vial": "V-1"})), "fine"])))
+
+
+def test_groups_that_cannot_be_read_break_no_run(tmp_path: Path) -> None:
+    """The mistake is raised to who answers, and the run goes on."""
+    root = asking().write(tmp_path)
+    groups: dict[str, list[str]] = {"user:ada": 5}  # type: ignore[dict-item]
+
+    async def work(engine: Engine) -> None:
+        await engine.load(root)
+        run = await engine.start("check", VIAL)
+        await engine.settled(run)
+        (task,) = await engine.tasks(run)
+        with pytest.raises(TypeError):
+            await engine.answer_task(task, YES, by="user:ada")
+        await engine.answer_task(task, YES, by="user:cleo")
+        assert await engine.result(run) == "true"
+
+    use(work, Engine(groups=groups))
+
+
+def test_an_input_that_is_none_without_a_secret(tmp_path: Path) -> None:
+    """A secret that a run resolved is replaced in the next input too, which may be of no type."""
+    package = secretive(f"{HEAD}    return {{}}\n", record())
+    short: JsonObject = {"type": "string", "maxLength": 12}
+    steps: JsonObject = {"weigh": call("weigh"), "done": {"kind": "end", "output": "x"}}
+    package.manifests[-1] = process(steps, input_type=record(vial=short))
+    root = package.write(tmp_path)
+
+    async def work(engine: Engine) -> None:
+        await engine.load(root)
+        assert await engine.result(await engine.start("check", VIAL)) == "x"
+        with pytest.raises(InvalidInputError):
+            await engine.start("check", {"vial": PASSWORD})
+
+    use(work, Engine(secrets=MemorySecrets(SECRETS)))
 
 
 def test_a_task_is_answered(tmp_path: Path) -> None:

@@ -25,13 +25,14 @@ from tests.unit.runtime.bench import (
     types,
     until,
 )
-from tests.unit.runtime.test_agents import agent_package
+from tests.unit.runtime.test_agents import MODEL, Answers, agent_package
 
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
-from processgrid.ports import ModelRequest, ModelResponse
+from processgrid.ports import ModelRequest, ModelResponse, TypedError
 from processgrid.runtime.capture import Capture, reduce
 from processgrid.runtime.deployment import Deployment
+from processgrid.runtime.failures import error_json
 from processgrid.runtime.jsondata import write_json
 from processgrid.runtime.redaction import Redactor
 
@@ -196,6 +197,192 @@ def test_an_output_is_of_its_type_after_the_replacement_too(tmp_path: Path) -> N
         assert "without the secret" in str(error["message"])
 
     asyncio.run(main())
+
+
+def leaking(uses: str, **members: JsonValue) -> Package:
+    """Return a package with a composite whose first element returns the secret.
+
+    The second one, ``uses``, is given it: the process ``inner`` or the prompt ``show``.
+    """
+    sample = record(vial=TEXT)
+    package = secretive(
+        f"{HEAD}    return {{'vial': password}}\n\ndef shake(i):\n    return i['vial']\n",
+        sample,
+        **members,
+    )
+    elements: list[JsonValue] = [
+        {"id": "one", "uses": "weigh@^1", "with": "${ input }"},
+        {"id": "two", "uses": f"{uses}@^1", "with": "${ steps.one.output }"},
+    ]
+    both: JsonObject = {
+        "description": "Both.",
+        "input": sample,
+        "output": TEXT,
+        "effects": ["model.invoke"] if uses == "show" else [],
+        "connections": {"lims": "lab/lims"},
+        "implementation": {
+            "kind": "composite",
+            "steps": elements,
+            "result": "${ steps.two.output }",
+        },
+    }
+    inner: JsonObject = {"shake": call("shake"), "done": done("shake")}
+    package.manifests[-1] = process({"both": call("both"), "done": done("both")})
+    package.manifests += [
+        manifest("Skill", "both", both),
+        code_skill("shake"),
+        process(inner, name="inner"),
+    ]
+    return package
+
+
+def test_a_secret_goes_from_no_element_to_the_next(tmp_path: Path) -> None:
+    """E-RED-1 for the history of a run that an element starts, and for its telemetry."""
+    deployment = prepare(leaking("inner"), tmp_path)
+
+    async def main() -> None:
+        store = Journal()
+        bench = Bench(secrets=SECRETS, store=store)
+        final = await bench.final(await bench.start(deployment))
+        hidden = "[secret:lims/password]"
+        assert final["output"] == hidden
+        (nested,) = {name for name, _ in store.appended} - {"r1"}
+        assert store.grown(nested)[0]["input"] == {"vial": hidden}
+        appended = [event for _, events in store.appended for event in events]
+        assert PASSWORD not in seen_by_anybody(bench, final, appended)
+
+    asyncio.run(main())
+
+
+def test_a_secret_goes_from_no_element_to_a_model(tmp_path: Path) -> None:
+    package = leaking("show")
+    package.manifests.append(manifest("Connection", "model", MODEL, None))
+    bound = package.manifests[1]["spec"]
+    assert isinstance(bound, dict)
+    assert isinstance(bound["connections"], dict)
+    bound["connections"]["assistant"] = {"connection": "model"}
+    both = package.manifests[4]["spec"]
+    assert isinstance(both, dict)
+    both["connections"] = {"lims": "lab/lims", "assistant": "model-provider"}
+    show: JsonObject = {
+        "description": "Shows.",
+        "input": record(vial=TEXT),
+        "output": TEXT,
+        "effects": ["model.invoke"],
+        "connections": {"assistant": "model-provider"},
+        "implementation": {
+            "kind": "prompt",
+            "model": {"connection": "assistant"},
+            "template": "Show {{ vial }}.",
+            "variables": {"vial": "${ input.vial }"},
+        },
+    }
+    package.manifests.append(manifest("Skill", "show", show))
+    deployment = prepare(package, tmp_path)
+
+    async def main() -> None:
+        models = Answers(["shown"])
+        bench = Bench(secrets=SECRETS, models=models)
+        assert (await bench.final(await bench.start(deployment)))["output"] == "shown"
+        (request,) = models.requests
+        assert request.instructions == "Show [secret:lims/password]."
+
+    asyncio.run(main())
+
+
+def test_an_input_is_of_its_type_after_the_replacement_too(tmp_path: Path) -> None:
+    """That of a run which a caller starts, and that of one which a step starts."""
+    short = record(vial={"type": "string", "maxLength": 5})
+    ended: JsonObject = {"done": {"kind": "end", "output": "x"}}
+    steps: JsonObject = {"work": call("inner"), "done": done("work")}
+    package = Package(
+        [process(steps, input_type=short), process(ended, name="inner", input_type=short)]
+    )
+    deployment = prepare(package, tmp_path)
+
+    async def main() -> None:
+        bench = Bench()
+        run = await bench.start(deployment)
+        bench.redactor.add("pin", "V-1")
+        error = (await bench.final(run))["error"]
+        message = "The input of 'inner' is not of its input type without the secret in it."
+        assert error == {"type": "input-invalid", "message": message}
+        with pytest.raises(ValueError, match="not of the input type without the secret"):
+            await bench.start(deployment, run="r2")
+        assert await bench.store.read("r2") == ()
+
+    asyncio.run(main())
+
+
+def test_a_secret_is_replaced_after_a_restart_too(tmp_path: Path) -> None:
+    """E-RED-1: the engine resolved it for the run, whichever process of the engine it was."""
+    package = secretive(f"{HEAD}    return {{}}\n")
+    until_told: JsonObject = {"type": "signal", "signal": "go-on", "payload": TEXT}
+    package.manifests[-1] = process(
+        {
+            "weigh": call("weigh", after="wait"),
+            "wait": {"kind": "wait", "until": until_told, "next": "done"},
+            "done": done("wait"),
+        }
+    )
+    deployment = prepare(package, tmp_path)
+
+    async def main() -> None:
+        store = Journal()
+        first = Bench(secrets=SECRETS, store=store)
+        await first.executor.settled(await first.start(deployment))
+        await first.executor.close()
+        second = Bench(secrets=SECRETS, store=store)
+        await second.executor.resume(deployment, "r1")
+        run = second.executor.run("r1")
+        assert await second.executor.signal(run, "go-on", f"pw {PASSWORD}", None)
+        assert (await second.final(run))["output"] == "pw [secret:lims/password]"
+        assert PASSWORD not in write_json([*store.grown("r1")])
+
+    asyncio.run(main())
+
+
+def test_what_a_person_says_of_himself_holds_no_secret(tmp_path: Path) -> None:
+    """E-RED-1 also where a principal is expected."""
+    steps: JsonObject = {
+        "wait": {"kind": "wait", "until": {"type": "signal", "signal": "x"}, "next": "done"},
+        "done": {"kind": "end", "output": "x"},
+    }
+    deployment = prepare(Package([process(steps)]), tmp_path)
+
+    async def main() -> None:
+        bench = Bench()
+        bench.redactor.add("key", "hunter2")
+        run = await bench.start(deployment)
+        with pytest.raises(ValueError, match="/by"):
+            await bench.executor.signal(run, "go-on", None, "user:hunter2")
+        assert types(await bench.history())[-1] == "step.scheduled"
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        quote(AWKWARD),
+        quote(AWKWARD, safe=""),
+        quote_plus(AWKWARD),
+        json.dumps(AWKWARD)[1:-1],
+        json.dumps(AWKWARD, ensure_ascii=False)[1:-1],
+        repr(AWKWARD)[1:-1],
+    ],
+)
+def test_a_secret_is_found_as_messages_write_it(written: str) -> None:
+    redactor = Redactor()
+    redactor.add("key", AWKWARD)
+    assert redactor.text(f"GET /?key={written}&x") == "GET /?key=[secret:key]&x"
+
+
+def test_a_secret_with_what_cannot_be_written_is_replaced_in_an_error() -> None:
+    redactor = Redactor()
+    redactor.add("key", "a\udcffb")
+    error = error_json(TypedError("unavailable", "no a\udcffb"), redactor)
+    assert error == {"type": "unavailable", "message": "no [secret:key]"}
 
 
 def test_the_longest_secret_is_replaced_whole() -> None:
@@ -404,20 +591,3 @@ def test_the_digest_is_that_of_the_specification() -> None:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-@pytest.mark.parametrize(
-    "written",
-    [
-        quote(AWKWARD),
-        quote(AWKWARD, safe=""),
-        quote_plus(AWKWARD),
-        json.dumps(AWKWARD)[1:-1],
-        json.dumps(AWKWARD, ensure_ascii=False)[1:-1],
-        repr(AWKWARD)[1:-1],
-    ],
-)
-def test_a_secret_is_found_as_messages_write_it(written: str) -> None:
-    redactor = Redactor()
-    redactor.add("key", AWKWARD)
-    assert redactor.text(f"GET /?key={written}&x") == "GET /?key=[secret:key]&x"

@@ -16,14 +16,19 @@ the same is recorded, and the interpreter ignores it.
 An exception of user code or of an adapter that delivers is a typed failure of the run. An
 exception of the engine itself, or of its store, stops the run where it is: ``outcome`` then raises
 ``EngineError`` rather than wait for ever.
+
+The history of a run is reduced (``E-RED-2``) when the run has ended and nobody needs its result any
+more. A run that another started keeps its payloads in full until that one has recorded the result:
+an engine that stopped between the two finds it there. What leaves the store is reduced all the
+time.
 """
 
 import asyncio
-import hashlib
 import logging
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import cast
 
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
@@ -78,12 +83,21 @@ from processgrid.ports import (
     TypedError,
 )
 from processgrid.runtime import instants
-from processgrid.runtime.called import agent_process
+from processgrid.runtime.called import CALLED, agent_run, called_run, called_runs
 from processgrid.runtime.capture import Capture, reduce
 from processgrid.runtime.conversation import agent_request
 from processgrid.runtime.deployment import Bindings, Deployment
 from processgrid.runtime.failures import describe, error_json
-from processgrid.runtime.ledger import Key, Ledger, call_key, step_key, timer_key
+from processgrid.runtime.jsondata import NotJsonError, json_data
+from processgrid.runtime.ledger import (
+    FINAL,
+    Key,
+    Ledger,
+    call_key,
+    child_key,
+    step_key,
+    timer_key,
+)
 from processgrid.runtime.people import Approval, People, Task, TaskError, approval_id
 from processgrid.runtime.redaction import Redactor
 from processgrid.runtime.skills import Invocation, Place, Skills, pinned_manifest
@@ -123,6 +137,11 @@ class Run:
     """The event that ended the run."""
     broken: BaseException | None = None
     """Why the engine cannot go on with the run."""
+    needed: Key | None = None
+    """What the run that started it waits for, when that is the result of this one. The history
+    stays in full until it is recorded there."""
+    reduced: bool = False
+    """Whether the history in the store is reduced."""
 
     @property
     def capture(self) -> Capture:
@@ -135,6 +154,17 @@ class Run:
         yield self
         for each in self.started:
             yield from each.tree
+
+
+@dataclass(frozen=True, slots=True)
+class _Origin:
+    """Where a run comes from: what it executes, and the run that started it, if one did."""
+
+    deployment: Deployment
+    manifests: Manifests
+    bindings: Bindings
+    holder: Run | None = None
+    needed: Key | None = None
 
 
 class Executor:
@@ -161,6 +191,7 @@ class Executor:
         self._unwanted: set[str] = set()
         """The child runs that their parents asked to be cancelled."""
         self._changed = asyncio.Event()
+        self._closing = False
 
     # --- Runs ------------------------------------------------------------------------------------
 
@@ -174,76 +205,87 @@ class Executor:
     async def start(
         self, deployment: Deployment, process: Manifest, run: str, given: JsonValue
     ) -> None:
-        """Create the run ``run`` of ``process`` with the input ``given``, which is valid."""
+        """Create the run ``run`` of ``process`` with the input ``given``, which is valid.
+
+        ``ValueError`` when it is not valid any more without the values of secrets.
+        """
+        clean = self._redactor.value(given)
+        if clean != given and not deployment.admits_input(process, clean):
+            raise ValueError("the input is not of the input type without the secret in it")
         members: JsonObject = {
             "runId": run,
             "process": model_json(deployment.process_pin(process)),
-            "input": self._redactor.value(given),
+            "input": clean,
             "pins": list[JsonValue](deployment.resolutions(process)),
             "environment": deployment.environment.name,
         }
-        await self._create(deployment, deployment.manifests, deployment.bindings, members)
+        await self._create(_own(deployment), members)
 
-    async def _create(
-        self,
-        deployment: Deployment,
-        manifests: Manifests,
-        bindings: Bindings,
-        members: JsonObject,
-    ) -> Run:
+    async def _create(self, origin: _Origin, members: JsonObject) -> Run:
         """Record ``run.started`` with ``members`` in a new history, and react to it."""
-        identifier = str(members["runId"])
-        if identifier in self._runs:
-            raise EngineError(f"the engine has a run '{identifier}' already")
         event = self._external({"type": "run.started", **members}, [])
-        run = self._hold(deployment, manifests, bindings, event)
-        try:
-            await self._uncancelled(run, self._begin(run, event))
-        except Exception:
-            # The store refused the first event: there is no such run.
-            del self._runs[identifier]
-            raise
+        run = self._hold(origin, event)
+        await self._uncancelled(run, self._begin(origin, run, event))
         return run
 
-    def _hold(
-        self, deployment: Deployment, manifests: Manifests, bindings: Bindings, started: Event
-    ) -> Run:
+    def _hold(self, origin: _Origin, started: Event) -> Run:
+        """Hold the run that ``started`` begins, also among those that its holder started.
+
+        Nothing is awaited before: from here on whoever gives the run up finds it.
+        """
         # A history begins with run.started.
         assert isinstance(started, EventRunStarted)  # noqa: S101 - see above
-        place = Place(manifests.program(started), deployment, bindings)
-        run = self._runs[started.run_id] = Run(started.run_id, place, manifests)
+        identifier = started.run_id
+        if identifier in self._runs:
+            raise EngineError(f"the engine has a run '{identifier}' already")
+        place = Place(origin.manifests.program(started), origin.deployment, origin.bindings)
+        needed = origin.needed or _needed(started)
+        if identifier.startswith(CALLED) and identifier in self._unwanted:
+            needed = None
+        run = self._runs[identifier] = Run(identifier, place, origin.manifests, needed=needed)
+        if origin.holder is not None:
+            origin.holder.started.append(run)
         return run
 
-    async def _begin(self, run: Run, event: Event) -> Exception | None:
+    async def _begin(self, origin: _Origin, run: Run, event: Event) -> Exception | None:
         async with run.lock:
             try:
                 await self._append(run, [event])
             except Exception as problem:
+                # The store refused the first event: there is no such run.
+                del self._runs[run.id]
+                if origin.holder is not None:
+                    origin.holder.started.remove(run)
+                run.broken = problem
+                run.done.set()
                 return problem
             await self._guarded(run, self._react(run))
+            if run.id in self._unwanted:
+                await self._guarded(run, self._ask_to_cancel(run))
         return None
 
     async def resume(self, deployment: Deployment, identifier: str) -> None:
-        """Take up the run ``identifier`` from its history in the store (``C-APPLY-8``)."""
+        """Take up the run ``identifier`` from its history in the store (``C-APPLY-8``).
+
+        The secrets of its connections are resolved before: what is recorded from now on may hold
+        one that was resolved for the run before the engine stopped (``E-RED-1``).
+        """
         history = read_history(await self._store.read(identifier))
         if not history:
             raise UnknownRunError(f"the store has no run '{identifier}'")
-        await self._resume(deployment, deployment.manifests, deployment.bindings, history)
+        await self._skills.resolve(deployment, deployment.bindings)
+        self._resume(_own(deployment), history)
 
-    async def _resume(
-        self,
-        deployment: Deployment,
-        manifests: Manifests,
-        bindings: Bindings,
-        history: tuple[Event, ...],
-    ) -> Run:
-        run = self._hold(deployment, manifests, bindings, history[0])
+    def _resume(self, origin: _Origin, history: tuple[Event, ...]) -> Run:
+        run = self._hold(origin, history[0])
         run.events = list(history)
         for event in history:
             run.ledger.record(event)
         if run.ledger.ended:
             run.final, run.events = history[-1], []
+            run.reduced = any(_is_reduced(event) for event in history)
             run.done.set()
+            self._spawn(run, self._tidy(run, history))
         else:
             self._spawn(run, self._take_up(run))
         return run
@@ -253,30 +295,42 @@ class Executor:
             outstanding = _outstanding(run)
             for event in outstanding:
                 await self._perform(run, event)
+            history = tuple(run.events)
             # The engine may have stopped before it reacted to the last event (E-ORD-2).
             await self._react(run)
+            if run.id in self._unwanted:
+                await self._ask_to_cancel(run)
+        await self._tidy(run, tuple(each for each in history if each not in outstanding))
 
     async def outcome(self, run: Run) -> Event:
-        """Wait for the end of ``run`` and return its final event, with its payload in full."""
+        """Wait for the end of ``run`` and return its final event.
+
+        Its payload is in full, except for a run that had ended and was reduced before it was taken
+        up; then the event says so in ``redacted``.
+        """
         await run.done.wait()
-        if run.broken is not None:
-            reason = self._redactor.text(f"{type(run.broken).__name__}: {run.broken}")
-            raise EngineError(f"the engine cannot go on with the run {run.id}: {reason}")
+        self._check_whole(run)
         # A run is done when it is broken or has ended.
         assert run.final is not None  # noqa: S101 - see above
         return run.final
+
+    def _check_whole(self, run: Run) -> None:
+        """Raise ``EngineError`` when the engine cannot go on with ``run``."""
+        if run.broken is not None:
+            reason = self._redactor.text(f"{type(run.broken).__name__}: {run.broken}")
+            raise EngineError(f"the engine cannot go on with the run {run.id}: {reason}")
 
     async def history(self, run: Run) -> list[JsonObject]:
         """Return a copy of the history of ``run``, reduced as its environment says."""
         async with run.lock:
             events = await self._store.read(run.id)
-            if run.final is not None:
-                # It was reduced when the run ended.
+            if run.reduced:
                 return list(events)
             return [reduce(event, run.capture) for event in events]
 
     async def close(self) -> None:
         """Stop everything that still executes; the runs stay where they are."""
+        self._closing = True
         for run in list(self._runs.values()):
             await self._stop(run)
             tasks = [task for task in run.work if task is not asyncio.current_task()]
@@ -309,6 +363,24 @@ class Executor:
         problems = _spec.schema_set().validate(complete, _EVENT)
         if problems:
             raise ValueError("; ".join(f"{p.pointer or 'event'}: {p.message}" for p in problems))
+        read_event(complete)
+
+    def _said(self, members: JsonObject, **said: object) -> JsonObject:
+        """Return the event of ``members`` and of what a caller said, which may be anything.
+
+        ``ValueError`` when that is not what the event may hold. The run knows nothing of it yet,
+        so a mistake of the caller is never one of the run. What is ``ABSENT`` is left out.
+        """
+        found = dict(members)
+        for name, value in said.items():
+            if value is ABSENT:
+                continue
+            try:
+                found[name] = self._redactor.value(json_data(value))
+            except NotJsonError as problem:
+                raise ValueError(f"the {name} of {members['type']} holds {problem}") from None
+        self._check(found)
+        return found
 
     async def record(
         self, run: Run, members: JsonObject, check: Callable[[], None] | None = None
@@ -316,14 +388,14 @@ class Executor:
         """Record the external event ``members`` and apply what follows; whether it was recorded.
 
         It is not when the history does not wait for it (``E-HIST-7``), or has ended. ``check`` may
-        refuse it by raising a ``TaskError``: it is called when the event would be the next one.
+        refuse it by raising an exception: it is called when the event would be the next one.
         """
         result = await self._uncancelled(run, self._record(run, members, check))
         return result is True
 
     async def _record(
         self, run: Run, members: JsonObject, check: Callable[[], None] | None
-    ) -> bool | TaskError:
+    ) -> bool | Exception:
         async with run.lock:
             if run.broken is not None:
                 return False
@@ -333,13 +405,20 @@ class Executor:
             if check is not None:
                 try:
                     check()
-                except TaskError as refusal:
+                except Exception as refusal:
+                    # It is the caller's, and not one of the run.
                     return refusal
             await self._append(run, [event])
             await self._react(run)
             return True
 
-    async def _uncancelled[T](self, run: Run, work: Coroutine[object, object, T]) -> T:
+    async def _ask(self, run: Run, members: JsonObject) -> bool:
+        """Record what a caller asks of ``run``; ``False`` when the run has ended, and only then."""
+        recorded = await self.record(run, members)
+        self._check_whole(run)
+        return recorded
+
+    async def _uncancelled[T](self, run: Run, work: Coroutine[object, object, T | Exception]) -> T:
         """Do ``work`` to its end even if the caller is cancelled, and raise what it returns.
 
         A change of a history is never left half done.
@@ -409,12 +488,12 @@ class Executor:
             case EventTimerCancelled():
                 await self._timers.cancel(run.id, event.timer)
             case EventStepFailed() | EventStepCancelled() | EventStepCompleted():
-                self._give_up(run, event.activation)
+                await self._give_up(run, event.activation)
             case EventSubprocessStarted():
                 # Read now: a run that does not wait for its child may end before it is created.
                 self._spawn(run, self._start_child(run, event, _start_of_child(run, event)))
             case EventSubprocessCancelRequested():
-                self._spawn(run, self._cancel_child(run, event.run_id))
+                self._spawn(run, self._cancel_child(event.run_id))
             case EventRunCompleted() | EventRunFailed() | EventRunCancelled():
                 await self._finish(run, event)
             case _:
@@ -430,12 +509,13 @@ class Executor:
 
         await self._timers.start(run.id, timer, due, fire)
 
-    def _give_up(self, run: Run, activation: str) -> None:
+    async def _give_up(self, run: Run, activation: str) -> None:
         """Stop what still executes for ``activation``, as far as it heeds it (``C-APPLY-6``)."""
         for key, task in list(run.deliveries.items()):
             if key[1] == activation:
                 task.cancel()
                 del run.deliveries[key]
+                await self._release_called(run, key)
 
     async def _stop(self, run: Run) -> None:
         for key, _ in run.ledger.awaited:
@@ -446,11 +526,13 @@ class Executor:
         run.deliveries.clear()
 
     async def _finish(self, run: Run, event: Event) -> None:
-        """Reduce the history of a run that ended, and tell whoever waits for it."""
+        """Tell whoever waits for a run that ended, and reduce the histories nobody needs now."""
         await self._stop(run)
-        if run.capture != Capture():
-            kept = [reduce(event_json(each), run.capture) for each in run.events]
-            await self._store.reduce(run.id, kept)
+        for each in run.started:
+            # Its result is recorded, or is of no use to a run that has ended.
+            await self._release(each)
+        if run.needed is None:
+            await self._reduce(run)
         started = run.events[0]
         run.final, run.events = event, []
         run.done.set()
@@ -462,9 +544,56 @@ class Executor:
                     holder, self._child_ended(holder, run, parent.activation, parent.attempt)
                 )
 
+    async def _reduce(self, run: Run) -> None:
+        """Reduce the history of ``run`` in the store (``E-RED-2``); its lock is held."""
+        if not run.reduced and run.capture != Capture():
+            events = await self._store.read(run.id)
+            await self._store.reduce(run.id, [reduce(each, run.capture) for each in events])
+            run.reduced = True
+
+    async def _release(self, run: Run) -> None:
+        """Keep the history of ``run`` in full no longer for the run that started it."""
+        if run.needed is None:
+            return
+        run.needed = None
+        # One that still executes is reduced when it ends.
+        if run.final is not None:
+            try:
+                async with run.lock:
+                    await self._reduce(run)
+            except Exception as problem:
+                _LOG.error("the history of %s is not reduced: %s", run.id, type(problem).__name__)
+
+    async def _release_called(self, run: Run, key: Key) -> None:
+        """Release the runs that the delivery ``key`` of ``run`` started."""
+        for each in run.started:
+            if each.needed == key:
+                await self._release(each)
+
+    async def _tidy(self, run: Run, history: tuple[Event, ...]) -> None:
+        """Reduce what an engine that stopped left in full, though nobody needs it any more.
+
+        That is ``run`` itself when it has ended, and every run whose result it has: those that the
+        events of ``history``, which ask for nothing any more, started.
+        """
+        if run.capture == Capture():
+            return
+        try:
+            if run.final is not None and run.needed is None:
+                async with run.lock:
+                    await self._reduce(run)
+            for identifier in _started_by(run, history):
+                events = () if identifier in self._runs else await self._store.read(identifier)
+                whole = not any("redacted" in each for each in events)
+                if events and whole and isinstance(read_event(events[-1]), FINAL):
+                    kept = [reduce(each, run.capture) for each in events]
+                    await self._store.reduce(identifier, kept)
+        except Exception as problem:
+            _LOG.error("a history is not reduced for %s: %s", run.id, type(problem).__name__)
+
     # --- Work outside ----------------------------------------------------------------------------
 
-    def _deliver(self, run: Run, key: Key, work: Awaitable[JsonObject]) -> None:
+    def _deliver(self, run: Run, key: Key, work: Coroutine[object, object, JsonObject]) -> None:
         """Do ``work`` and record the event it returns, unless it is given up before."""
 
         async def deliver() -> None:
@@ -473,48 +602,45 @@ class Executor:
             if run.deliveries.get(key) is task:
                 del run.deliveries[key]
             await self.record(run, members)
+            await self._release_called(run, key)
 
         task = self._spawn(run, deliver())
+        # One that is given up before it begins never awaits its work.
+        task.add_done_callback(lambda _: work.close())
         run.deliveries[key] = task
 
     async def _outcome_of(
-        self, run: Run, pin: RunPin, invocation: Invocation, output: str = "output"
+        self, run: Run, key: Key, pin: RunPin, invocation: Invocation, output: str = "output"
     ) -> JsonObject:
-        """Run the skill of ``pin``, and return its output or its error as members of an event."""
+        """Run the skill of ``pin``, and return its output or its error as members of an event.
+
+        ``key`` is that of the delivery.
+        """
         place = run.place
         callee = Callee(pin, pinned_manifest(place.program, pin))
 
         async def nested(place: Place, pin: RunPin, work: Invocation) -> JsonValue:
-            return await self._nested(run, place, pin, work)
+            return await self._nested(run, key, place, pin, work)
 
         try:
-            found = await self._skills.invoke(place, callee, invocation, nested)
-            clean = self._redactor.value(found)
-            # What is recorded is of the output type, also when a secret was replaced in it.
-            if clean != found and not place.program.admits_output(callee.manifest, clean):
-                raise TypedError(
-                    "output-invalid",
-                    f"The output of '{pin.name}' is not of its output type without the secret in"
-                    " it.",
-                )
+            return {output: await self._skills.invoke(place, callee, invocation, nested)}
         except TypedError as failure:
             return {"error": error_json(failure, self._redactor)}
-        return {output: clean}
 
     async def _step(self, run: Run, event: EventStepScheduled, key: str) -> JsonObject:
         about: JsonObject = {"activation": event.activation, "attempt": event.attempt}
         await self.record(run, {"type": "step.started", **about})
         # A step that is delivered has a skill.
         assert event.uses is not None  # noqa: S101 - see above
-        result = await self._outcome_of(
-            run, event.uses, Invocation(event.input, key, event.attempt)
-        )
+        work = Invocation(event.input, key, event.attempt)
+        about_it = step_key(event.activation, event.attempt)
+        result = await self._outcome_of(run, about_it, event.uses, work)
         kind = "step.failed" if "error" in result else "step.completed"
         return {"type": kind, **about, **result}
 
     async def _tool_call(self, run: Run, event: EventAgentToolCallRequested) -> JsonObject:
         work = Invocation(event.arguments, event.idempotency_key)
-        result = await self._outcome_of(run, event.skill, work)
+        result = await self._outcome_of(run, call_key(event), event.skill, work)
         kind = "agent.tool-call-failed" if "error" in result else "agent.tool-call-completed"
         about: JsonObject = {
             "activation": event.activation,
@@ -525,7 +651,7 @@ class Executor:
 
     async def _guardrail(self, run: Run, event: EventAgentGuardrailRequested) -> JsonObject:
         work = Invocation(event.value, event.idempotency_key)
-        result = await self._outcome_of(run, event.skill, work, "verdict")
+        result = await self._outcome_of(run, call_key(event), event.skill, work, "verdict")
         # What is of the output type of a guardrail is a verdict: static validation saw to it.
         kind = "agent.guardrail-failed" if "error" in result else "agent.guardrail-completed"
         about: JsonObject = {
@@ -541,7 +667,7 @@ class Executor:
             "attempt": event.attempt,
         }
         try:
-            response = await self._ask(run, event)
+            response = await self._call_model(run, event)
             members: JsonObject = {"type": "agent.model-call-completed", **about, **response}
             try:
                 self._check(members)
@@ -561,7 +687,7 @@ class Executor:
         error = error_json(failure, self._redactor)
         return {"type": "agent.model-call-failed", **about, "error": error}
 
-    async def _ask(self, run: Run, event: EventAgentModelCallRequested) -> JsonObject:
+    async def _call_model(self, run: Run, event: EventAgentModelCallRequested) -> JsonObject:
         """Call the model with the conversation up to the turn, and return what it answered."""
         place = run.place
         step = place.program.steps[parse_activation(event.activation).step]
@@ -609,15 +735,11 @@ class Executor:
 
         ``members`` are those of its ``run.started``.
         """
-        deployment = run.place.deployment
+        origin = _Origin(run.place.deployment, run.manifests, run.place.bindings, holder=run)
         try:
-            history = read_history(await self._store.read(event.run_id))
-            if history:
-                child = await self._resume(deployment, run.manifests, run.place.bindings, history)
-                if child.final is not None and event.mode == "sync":
-                    await self._child_ended(run, child, event.activation, event.attempt)
-            else:
-                child = await self._create(deployment, run.manifests, run.place.bindings, members)
+            child = await self._found(run, event.run_id, origin)
+            if child is None:
+                child = await self._create(origin, members)
         except Exception as problem:
             _LOG.warning("the run %s was not created: %s", event.run_id, type(problem).__name__)
             if event.mode == "sync":
@@ -630,13 +752,35 @@ class Executor:
                     _child_members(event.activation, event.attempt, event.run_id, {"error": error}),
                 )
             return
-        run.started.append(child)
-        if child.id in self._unwanted:
-            await self._cancel_child(run, child.id)
+        if child.final is not None and event.mode == "sync":
+            await self._child_ended(run, child, event.activation, event.attempt)
         self._notify()
+
+    async def _found(self, run: Run, identifier: str, origin: _Origin) -> Run | None:
+        """Return the run ``identifier`` that ``run`` started before, if the engine has it.
+
+        One that only the store has is taken up.
+        """
+        history = (
+            () if identifier in self._runs else read_history(await self._store.read(identifier))
+        )
+        child = self._runs.get(identifier)
+        if child is None:
+            return self._resume(origin, history) if history else None
+        # It was taken up by itself.
+        if child not in run.started:
+            run.started.append(child)
+        child.needed = origin.needed or child.needed
+        return child
 
     async def _child_ended(self, run: Run, child: Run, activation: str, attempt: int) -> None:
         """Record the end of ``child`` in ``run`` (``C-APPLY-10``)."""
+        if run.ledger.asked(child_key(activation, attempt)) is not None:
+            _check_in_full(child)
+            await self._record_end(run, child, activation, attempt)
+        await self._release(child)
+
+    async def _record_end(self, run: Run, child: Run, activation: str, attempt: int) -> None:
         match child.final:
             case EventRunCompleted(output=output):
                 result: JsonObject = {"output": output}
@@ -650,61 +794,103 @@ class Executor:
                 result = {"error": cancelled}
         await self.record(run, _child_members(activation, attempt, child.id, result))
 
-    async def _cancel_child(self, run: Run, child: str) -> None:
+    async def _cancel_child(self, child: str) -> None:
         """Ask the child run to be cancelled, once, unless it has ended (``C-APPLY-11``)."""
         self._unwanted.add(child)
         found = self._runs.get(child)
-        # One that is still being created is cancelled as soon as it is there.
-        if found is not None and not any(
-            isinstance(event, EventRunCancelRequested) for event in found.events
-        ):
-            await self.record(found, {"type": "run.cancel-requested"})
+        # One that is still being read or created is cancelled as soon as it is there.
+        if found is not None:
+            await self._uncancelled(found, self._cancelled(found))
+
+    async def _cancelled(self, run: Run) -> None:
+        async with run.lock:
+            await self._ask_to_cancel(run)
+
+    async def _ask_to_cancel(self, run: Run) -> None:
+        """Record that ``run`` is to be cancelled, unless that is recorded; its lock is held."""
+        asked = any(isinstance(event, EventRunCancelRequested) for event in run.events)
+        if run.broken is None and not run.ledger.ended and not asked:
+            await self._append(run, [self._external({"type": "run.cancel-requested"}, run.events)])
+            await self._react(run)
+
+    async def _abandon(self, identifier: str) -> None:
+        """Cancel the run of a call that was given up; nobody needs its result."""
+        await self._cancel_child(identifier)
+        found = self._runs.get(identifier)
+        if found is not None:
+            await self._release(found)
 
     async def _nested(
-        self, run: Run, place: Place, pin: RunPin, invocation: Invocation
+        self, run: Run, key: Key, place: Place, pin: RunPin, invocation: Invocation
     ) -> JsonValue:
         """Run the agent or the process of ``pin`` in a run of its own, and return its output.
 
         The identifier of the run is made of the idempotency key and the attempt, so a delivery
-        that is repeated finds the run of the first one.
+        that is repeated finds the run of the first one. ``key`` is that of the delivery.
         """
-        name = f"{invocation.key} {invocation.attempt}"
-        identifier = f"call-{hashlib.sha256(name.encode()).hexdigest()[:32]}"
-        child = self._runs.get(identifier)
-        if child is None:
-            manifests, process = run.manifests, pin
-            pins: list[JsonValue] = [model_json(each) for each in place.program.reached(pin)]
-            if pin.kind == "Agent":
-                manifests, process, pins = agent_process(place.deployment, pin, pins)
-            members: JsonObject = {
-                "runId": identifier,
-                "process": _without_kind(process),
-                "input": invocation.input,
-                "pins": pins,
-                "environment": place.deployment.environment.name,
-            }
-            history = read_history(await self._store.read(identifier))
-            deployment, bindings = place.deployment, place.bindings
-            child = (
-                await self._resume(deployment, manifests, bindings, history)
-                if history
-                else await self._create(deployment, manifests, bindings, members)
+        given_input = self._redactor.value(invocation.input)
+        if given_input != invocation.input and not place.program.admits_input(
+            pinned_manifest(place.program, pin), given_input
+        ):
+            raise TypedError(
+                "input-invalid",
+                f"The input of '{pin.name}' is not of its input type without the secret in it.",
             )
-            run.started.append(child)
-            self._notify()
+        identifier = called_run(invocation.key, invocation.attempt)
+        manifests, process, part = run.manifests, pin, None
+        pins: list[JsonValue] = [model_json(each) for each in place.program.reached(pin)]
+        if pin.kind == "Agent":
+            made = agent_run(place.deployment, pin, pins, given_input)
+            manifests, process, pins, part = made.manifests, made.process, made.pins, made.member
+        members: JsonObject = {
+            "runId": identifier,
+            "process": _without_kind(process),
+            "input": given_input,
+            "pins": pins,
+            "environment": place.deployment.environment.name,
+        }
+        origin = _Origin(place.deployment, manifests, place.bindings, holder=run, needed=key)
         try:
+            # Given up while the run is read or created, that is done to its end: what is in the
+            # store then is cancelled.
+            child = await self._uncancelled(run, self._called(run, origin, members))
             final = await self.outcome(child)
         except asyncio.CancelledError:
-            self._spawn(child, self._cancel_child(run, child.id))
+            # A call that the engine only stops is delivered again after a restart.
+            if not self._closing and run.broken is None:
+                self._unwanted.add(identifier)
+                self._spawn(run, self._abandon(identifier))
+            raise
+        try:
+            _check_in_full(child)
+        except EngineError as problem:
+            # No failure of the step, which a retry or onError would hide.
+            await self._break(run, problem)
             raise
         match final:
             case EventRunCompleted():
-                return final.output
+                output = final.output
+                # With a part, the output is the object that the process was made to return.
+                return output if part is None else cast("JsonObject", output)[part]
             case EventRunFailed():
                 error = final.error
                 raise TypedError(error.type, error.message, given(error, "payload"))
             case _:
                 raise TypedError("cancelled", f"The run of '{pin.name}' was cancelled.")
+
+    async def _called(self, run: Run, origin: _Origin, members: JsonObject) -> Run | Exception:
+        """Return the run of a call, which is taken up or created."""
+        identifier = str(members["runId"])
+        try:
+            child = await self._found(run, identifier, origin)
+            if child is None:
+                if identifier in self._unwanted:
+                    return EngineError(f"the run '{identifier}' was given up")
+                child = await self._create(origin, members)
+        except Exception as problem:
+            return problem
+        self._notify()
+        return child
 
     # --- People and signals ----------------------------------------------------------------------
 
@@ -714,24 +900,26 @@ class Executor:
     async def signal(
         self, run: Run, name: str, payload: JsonValue | Absent, by: str | None
     ) -> bool:
-        """Record that a signal was sent; ``False`` when the run has ended."""
-        members: JsonObject = {"type": "signal.received", "name": name}
-        if payload is not ABSENT:
-            members["payload"] = self._redactor.value(payload)
-        if by is not None:
-            members["by"] = by
-        self._check(members)
-        return await self.record(run, members)
+        """Record that a signal was sent; ``False`` when the run has ended.
+
+        ``ValueError`` when what is said of it is not what a signal may have.
+        """
+        members = self._said(
+            {"type": "signal.received"},
+            name=name,
+            payload=payload,
+            by=ABSENT if by is None else by,
+        )
+        return await self._ask(run, members)
 
     async def cancel(self, run: Run, reason: str | None, by: str | None) -> bool:
         """Record that the run is to be cancelled; ``False`` when it has ended."""
-        members: JsonObject = {"type": "run.cancel-requested"}
-        if reason is not None:
-            members["reason"] = self._redactor.text(reason)
-        if by is not None:
-            members["by"] = by
-        self._check(members)
-        return await self.record(run, members)
+        members = self._said(
+            {"type": "run.cancel-requested"},
+            reason=ABSENT if reason is None else reason,
+            by=ABSENT if by is None else by,
+        )
+        return await self._ask(run, members)
 
     def tasks(self, run: Run) -> list[Task]:
         """Return the open tasks of ``run`` and of the runs it started."""
@@ -769,44 +957,33 @@ class Executor:
     async def _act(
         self, run: Run, task: str, members: JsonObject, check: Callable[[], None]
     ) -> None:
-        self._check(members)
         if not await self.record(run, members, check):
+            self._check_whole(run)
             raise TaskError(f"the run {run.id} has no open task '{task}'")
 
     async def claim(self, run: Run, task: str, by: str) -> None:
         """Record that ``by`` claims the task."""
-        members: JsonObject = {"type": "human-task.claimed", "activation": task, "by": by}
+        members = self._said({"type": "human-task.claimed"}, activation=task, by=by)
         people = self._people(run)
         await self._act(run, task, members, lambda: people.check_claim(by, run.ledger.tasks[task]))
 
     async def delegate(self, run: Run, task: str, by: str, to: str) -> None:
         """Record that ``by`` hands the task to ``to``."""
-        members: JsonObject = {
-            "type": "human-task.delegated",
-            "activation": task,
-            "by": by,
-            "to": to,
-        }
+        members = self._said({"type": "human-task.delegated"}, activation=task, by=by, to=to)
         people = self._people(run)
         await self._act(
             run, task, members, lambda: people.check_delegate(by, to, run.ledger.tasks[task])
         )
 
-    async def answer(self, run: Run, task: str, answer: JsonValue, by: str) -> None:
+    async def answer(self, run: Run, task: str, answer: object, by: str) -> None:
         """Record the answer of ``by``, which must be valid against the form of the task."""
-        clean = self._redactor.value(answer)
-        members: JsonObject = {
-            "type": "human-task.answered",
-            "activation": task,
-            "by": by,
-            "answer": clean,
-        }
+        members = self._said({"type": "human-task.answered"}, activation=task, by=by, answer=answer)
         people = self._people(run)
 
         def check() -> None:
             people.check_answer(by, run.ledger.tasks[task])
             step = run.place.program.steps[parse_activation(task).step]
-            if not run.place.program.admits_at(f"{step.pointer}/form", clean):
+            if not run.place.program.admits_at(f"{step.pointer}/form", members["answer"]):
                 raise TaskError(f"the answer is not valid against the form of the task '{task}'")
 
         await self._act(run, task, members, check)
@@ -824,15 +1001,19 @@ class Executor:
             None,
         )
         if event is None or run.done.is_set():
+            self._check_whole(run)
             raise TaskError(f"the run {run.id} has no open approval '{approval}'")
         asked = model_json(event)
         about: JsonObject = {
-            name: asked[name] for name in ("turn", "index", "guardrail") if name in asked
+            name: asked[name]
+            for name in ("activation", "turn", "index", "guardrail")
+            if name in asked
         }
-        kind = "agent.approval-granted" if granted else "agent.approval-denied"
-        members: JsonObject = {"type": kind, "activation": event.activation, **about, "by": by}
-        if reason is not None and not granted:
-            members["reason"] = self._redactor.text(reason)
+        why = ABSENT if reason is None else reason
+        # A granted call has no reason; what is given as one is looked at all the same.
+        members = self._said({"type": "agent.approval-denied", **about}, by=by, reason=why)
+        if granted:
+            members = self._said({"type": "agent.approval-granted", **about}, by=by)
         people = self._people(run)
         await self._act(run, approval, members, lambda: people.check_exists(by))
 
@@ -844,6 +1025,8 @@ class Executor:
         run.work.add(task)
 
         def ended(_: object) -> None:
+            # One that is cancelled before it begins never awaits its work.
+            work.close()
             run.work.discard(task)
             self._notify()
 
@@ -897,9 +1080,55 @@ class Executor:
             await changed.wait()
 
 
+def _own(deployment: Deployment) -> _Origin:
+    """Return the origin of a run that no run started."""
+    return _Origin(deployment, deployment.manifests, deployment.bindings)
+
+
+def _needed(started: EventRunStarted) -> Key | None:
+    """Return what another run needs the run that ``started`` begins for, if it does."""
+    parent = started.parent
+    if parent is not None and parent.mode == "sync":
+        return child_key(parent.activation, parent.attempt)
+    # Which delivery waits for a call is known once the run that has it is taken up.
+    return ("call", started.run_id, "") if started.run_id.startswith(CALLED) else None
+
+
+def _is_reduced(event: Event) -> bool:
+    return bool(getattr(event, "redacted", None))
+
+
+def _check_in_full(run: Run) -> None:
+    """Raise ``EngineError`` when the result of ``run`` was reduced, so that it is not there."""
+    if run.final is not None and _is_reduced(run.final):
+        raise EngineError(
+            f"the result of the run {run.id} was reduced before the run that needs it recorded it"
+        )
+
+
+def _started_by(run: Run, history: tuple[Event, ...]) -> Iterator[str]:
+    """Yield the runs that the events of ``history`` started in ``run``, or may have started."""
+    program = run.place.program
+    for event in history:
+        match event:
+            case EventSubprocessStarted(mode="sync") if run.final is not None:
+                yield event.run_id
+            case EventStepScheduled(invocation=invocation, uses=uses) if (
+                invocation is not None and uses is not None
+            ):
+                callee = Callee(uses, pinned_manifest(program, uses))
+                key = invocation.idempotency_key
+                yield from called_runs(program, callee, key, event.attempt)
+            case EventAgentToolCallRequested() | EventAgentGuardrailRequested():
+                callee = Callee(event.skill, pinned_manifest(program, event.skill))
+                yield from called_runs(program, callee, event.idempotency_key, 1)
+            case _:
+                continue
+
+
 def _executes(run: Run) -> bool:
     """Whether something is done for ``run`` beyond waiting for a run that it started."""
-    waiting = sum(not each.done.is_set() and each.id.startswith("call-") for each in run.started)
+    waiting = sum(not each.done.is_set() and each.id.startswith(CALLED) for each in run.started)
     return len(run.work) > waiting
 
 

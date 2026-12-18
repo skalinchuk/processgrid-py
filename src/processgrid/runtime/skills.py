@@ -7,6 +7,9 @@ of its own, which the engine starts (``Nested``).
 
 Every failure is a ``TypedError``: code that raises fails with ``execution-failed``, and an output
 that is not JSON data, or not valid against the output type, with ``output-invalid``.
+
+Nothing that a skill returns goes any further, into a history, a run of its own or a prompt, before
+the values of the secrets in it are replaced.
 """
 
 import asyncio
@@ -163,10 +166,16 @@ class Skills:
             self._redactor.add(name, value)
         return value
 
+    async def resolve(self, deployment: Deployment, bindings: Bindings) -> None:
+        """Resolve every secret of ``bindings``, so that each is replaced wherever it appears."""
+        for connection in bindings.values():
+            for _, name in connection_secrets(connection):
+                await self.secret(deployment, name)
+
     async def invoke(
         self, place: Place, callee: Callee, invocation: Invocation, nested: Nested
     ) -> JsonValue:
-        """Run what ``callee`` is and return its output, valid against its output type."""
+        """Run what ``callee`` is and return its output, valid and without the value of a secret."""
         pin, manifest = callee.pin, callee.manifest
         what = f"'{pin.name}'"
         try:
@@ -186,7 +195,13 @@ class Skills:
             raise describe(failure) from None
         if not place.program.admits_output(manifest, output):
             raise TypedError("output-invalid", f"The output of {what} is not of its output type.")
-        return output
+        clean = self._redactor.value(output)
+        if clean != output and not place.program.admits_output(manifest, clean):
+            raise TypedError(
+                "output-invalid",
+                f"The output of {what} is not of its output type without the secret in it.",
+            )
+        return clean
 
     async def _skill(
         self, place: Place, callee: Callee, invocation: Invocation, nested: Nested
@@ -281,8 +296,9 @@ class Skills:
             element = each if isinstance(each, dict) else {}
             at = f"/spec/implementation/steps/{index}"
             variables = element_variables(context, skill, index)
-            given = evaluated(
-                context, skill, f"{at}/with", element.get("with", {}), variables, values
+            # An element may have resolved a secret that the output of an earlier one holds.
+            given = self._redactor.value(
+                evaluated(context, skill, f"{at}/with", element.get("with", {}), variables, values)
             )
             called = program.resolve(skill, f"{at}/uses")
             identifier = str(element["id"])
@@ -325,6 +341,8 @@ class Skills:
         template = place.deployment.content(callee.pin).text(implementation["template"])
         # A variable that reads an optional field which is absent has no value, and no text.
         prompt = PLACEHOLDER.sub(lambda match: texts.get(match.group(1), ""), template)
+        # The parts of a secret may have met in the prompt.
+        prompt = self._redactor.text(prompt)
         local = str(member(implementation, "model")["connection"])
         connection = self.model_connection(place, local)
         request = prompt_request(

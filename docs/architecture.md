@@ -53,7 +53,9 @@ Executes runs in-process. It is the only layer that drives the core in a loop: i
 | `people` | Tasks and approvals: who may answer them, and with what |
 | `capture`, `redaction` | Reducing payloads as the environment says, and replacing the values of secrets |
 
-A run ends in one final event, whatever user code does: an exception, an output of the wrong type and a timeout are typed failures, and a result that arrives after its step was given up is dropped. The values of secrets are replaced before anything is recorded, so that no history, error or telemetry holds one.
+A run ends in one final event, whatever user code does: an exception, an output of the wrong type and a timeout are typed failures, and a result that arrives after its step was given up is dropped. What a caller says is checked before the run is touched, so a mistake in it is the caller's and not one of the run. The values of secrets are replaced in everything that comes from outside before it goes any further: into a history, an error or telemetry, into the next element of a composite skill, or into the prompt of a model.
+
+An agent or a process that is called as a skill gets a run of its own, and so does a subprocess. Giving the call up cancels that run, also while it is still being created. Its history keeps its payloads in full until the run that waits for it has recorded the result, so that an engine that stops between the two finds it after a restart; only then is it reduced. Every copy that leaves the store is reduced before.
 
 ### Authoring in Python: `processgrid.authoring`
 

@@ -92,7 +92,7 @@ class Engine:
             telemetry: what is told every event, with its payloads reduced.
 
         """
-        redactor = Redactor()
+        redactor = self._redactor = Redactor()
         self._models = models
         self._skills = Skills(models, secrets or EnvironmentSecrets(), tuple(executors), redactor)
         self._executor = Executor(
@@ -198,7 +198,7 @@ class Engine:
         if obstacles:
             raise InvalidPackageError(f"the process '{process}' cannot be run here", obstacles)
         try:
-            value = json_data(input)
+            value = self._redactor.value(json_data(input))
         except NotJsonError as problem:
             raise InvalidInputError(f"the input of '{process}' holds {problem}") from None
         run = f"run-{uuid.uuid4().hex}"
@@ -236,13 +236,25 @@ class Engine:
     ) -> bool:
         """Send the signal ``name`` to ``run``; ``False`` when the run has ended.
 
-        ``by`` is the principal that sends it, such as ``user:ada``.
+        Args:
+            run: the identifier of the run.
+            name: the name of the signal.
+            payload: its data, JSON data as for ``start``.
+            by: the principal that sends it, such as ``user:ada``.
+
+        Raises:
+            ValueError: when one of them is not what a signal may have; the run goes on.
+            EngineError: when the engine cannot go on with the run.
+
         """
         self._enter()
         return await self._executor.signal(self._executor.run(run), name, payload, by)
 
     async def cancel(self, run: str, *, reason: str | None = None, by: str | None = None) -> bool:
-        """Ask ``run`` to be cancelled; ``False`` when it has ended."""
+        """Ask ``run`` to be cancelled; ``False`` when it has ended.
+
+        ``ValueError`` when the reason or the principal cannot be recorded; the run goes on.
+        """
         self._enter()
         return await self._executor.cancel(self._executor.run(run), reason, by)
 
@@ -252,10 +264,13 @@ class Engine:
         return self._executor.tasks(self._executor.run(run))
 
     async def answer_task(self, task: Task, answer: object, *, by: str) -> None:
-        """Answer ``task`` for the principal ``by``; ``TaskError`` when that is refused."""
+        """Answer ``task`` for the principal ``by``; ``TaskError`` when that is refused.
+
+        ``ValueError`` when the answer is not JSON data, or ``by`` is no principal.
+        """
         self._enter()
         run = self._executor.run(task.run)
-        await self._executor.answer(run, task.id, json_data(answer), by)
+        await self._executor.answer(run, task.id, answer, by)
 
     async def claim_task(self, task: Task, *, by: str) -> None:
         """Claim ``task`` for the user ``by``: nobody else can answer it then."""
