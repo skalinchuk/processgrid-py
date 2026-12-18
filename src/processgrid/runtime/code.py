@@ -11,6 +11,7 @@ a name that no other has, and ``__import__`` of those modules looks among them f
 
 import builtins
 import sys
+import threading
 from collections.abc import Mapping
 from types import ModuleType
 from typing import cast
@@ -18,6 +19,15 @@ from typing import cast
 from processgrid.runtime.functions import SkillCode
 
 _PREFIX = "_processgrid_code_"
+
+_LOCKS: dict[str, threading.RLock] = {}
+"""The lock of the modules of each skill, by the identity of the skill.
+
+Calls of a skill run in threads of their own, and each may import a module for the first time. One
+lock for all modules of a skill, which a thread may take again while it holds it: no thread finds a
+module that another has not run to its end, and two that import each other cannot wait for each
+other in two threads.
+"""
 
 
 class CodeError(Exception):
@@ -49,15 +59,21 @@ class _Modules:
         self._files = files
         self._paths = _module_names(files, entry)
         self._prefix = f"{_PREFIX}{identity}"
+        self._lock = _LOCKS.setdefault(identity, threading.RLock())
         holder = ModuleType(self._prefix)
         holder.__path__ = []
-        sys.modules[self._prefix] = holder
+        sys.modules.setdefault(self._prefix, holder)
         found = [name for name, path in self._paths.items() if path == entry]
         if not found:
             raise CodeError(f"the entry module {entry} is not a Python source file")
         self.entry = found[0]
 
     def load(self, name: str) -> ModuleType:
+        """Return the module ``name``, run to its end unless this thread is running it."""
+        with self._lock:
+            return self._loaded(name)
+
+    def _loaded(self, name: str) -> ModuleType:
         """Return the module ``name``, after the packages around it."""
         full = f"{self._prefix}.{name}"
         known = sys.modules.get(full)

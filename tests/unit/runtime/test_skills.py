@@ -136,6 +136,53 @@ def weigh(sample):
         assert str(error["message"]).startswith(message)
 
 
+def several(entry: str, **modules: str) -> Package:
+    """Return a package whose skill ``weigh`` includes ``modules`` beside its entry module."""
+    skill = code_skill("weigh")
+    spec = skill["spec"]
+    assert isinstance(spec, dict)
+    code = spec["implementation"]
+    assert isinstance(code, dict)
+    included: list[JsonValue] = [{"file": f"../src/{name}.py"} for name in modules]
+    code["source"] = {"file": "../src/code.py", "include": included}
+    return one_skill(skill, entry, **{f"src/{name}.py": text for name, text in modules.items()})
+
+
+def test_calls_at_once_import_a_module_whole(tmp_path: Path) -> None:
+    """A module that takes its time is run once, and no call finds it half run."""
+    package = several(
+        "def weigh(i):\n    from scale import show\n    return show(i)\n",
+        scale="import time\ntime.sleep(0.2)\ndef show(i):\n    return i['vial']\n",
+    )
+    deployment = prepare(package, tmp_path)
+
+    async def main() -> None:
+        bench = Bench()
+        runs = [await bench.start(deployment, run=f"r{number}") for number in range(5)]
+        assert [(await bench.final(run)).get("output") for run in runs] == ["V-1"] * 5
+
+    asyncio.run(main())
+
+
+def test_modules_that_import_each_other_in_two_threads(tmp_path: Path) -> None:
+    """Each thread begins with another one; neither waits for what the other holds."""
+    other = "import time\ntime.sleep(0.1)\nimport {0}\ndef show():\n    return '{0}'\n"
+    package = several(
+        "def weigh(i):\n    if i['vial'] == 'a':\n        import a as found\n"
+        "    else:\n        import b as found\n    return found.show()\n",
+        a=other.format("b"),
+        b=other.format("a"),
+    )
+    deployment = prepare(package, tmp_path)
+
+    async def main() -> None:
+        bench = Bench()
+        runs = [await bench.start(deployment, {"vial": each}, run=each) for each in ("a", "b")]
+        assert [(await bench.final(run)).get("output") for run in runs] == ["b", "a"]
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize(
     ("function", "code", "message"),
     [

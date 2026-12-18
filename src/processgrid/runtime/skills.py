@@ -124,7 +124,6 @@ class Skills:
         self._executors = executors
         self._redactor = redactor
         self._functions: dict[str, SkillCode] = {}
-        self._loading = asyncio.Lock()
 
     def executor(self, package: str, name: str) -> SkillExecutor | None:
         """Return the first executor that runs the skill ``name`` of ``package``."""
@@ -214,15 +213,15 @@ class Skills:
             raise TypedError("unavailable", "This engine runs Python source files only.")
         listed = [entry, *(str(text(each, "file")) for each in items(source, "include"))]
         files = {path: content.files[path] for path in listed}
-        async with self._loading:
-            if content.digest not in self._functions:
-                identity = content.digest.partition(":")[2]
-                try:
-                    self._functions[content.digest] = await in_thread(
-                        lambda: load_function(files, entry, name, identity)
-                    )
-                except CodeError as problem:
-                    raise TypedError("execution-failed", f"{problem}.") from None
+        if content.digest not in self._functions:
+            identity = content.digest.partition(":")[2]
+            try:
+                # Two calls may come here at once: the code of one identity is run once.
+                self._functions[content.digest] = await in_thread(
+                    lambda: load_function(files, entry, name, identity)
+                )
+            except CodeError as problem:
+                raise TypedError("execution-failed", f"{problem}.") from None
         return self._functions[content.digest]
 
     async def _connections(self, place: Place, skill: Manifest) -> Mapping[str, Connection]:
