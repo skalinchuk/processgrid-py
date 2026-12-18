@@ -19,7 +19,7 @@ from typing import cast
 
 from processgrid.core._json import JsonValue
 from processgrid.ports import Call
-from processgrid.runtime.jsondata import json_data
+from processgrid.runtime.jsondata import copied
 
 type SkillCode = Callable[[object, Call], object]
 """The function of a skill. One with a single parameter is called with its input alone."""
@@ -38,7 +38,7 @@ class Signature:
 
 def _plain(value: JsonValue) -> object:
     # The function may change its input: the history it comes from must not change with it.
-    return json_data(value)
+    return copied(value)
 
 
 _JSON = Signature(read=_plain, write=lambda value: value)

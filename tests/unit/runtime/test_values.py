@@ -1,15 +1,27 @@
 """Values and instants that cross the border of the engine."""
 
 import math
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 import pytest
 
 from processgrid.core.documents import Parsed, read_json
 from processgrid.runtime.instants import after, read, write
-from processgrid.runtime.jsondata import DEPTH, NotJsonError, json_data, write_json
+from processgrid.runtime.jsondata import (
+    DEPTH,
+    VALUES,
+    NotJsonError,
+    copied,
+    json_data,
+    write_json,
+)
+
+if TYPE_CHECKING:
+    from processgrid.core._json import JsonValue
 
 
 class Unit(StrEnum):
@@ -43,6 +55,90 @@ def test_the_nesting_is_bounded() -> None:
     json_data(value)
     with pytest.raises(NotJsonError):
         json_data([value])
+
+
+class Endless(Mapping[str, object]):
+    """A mapping whose members never end, or cannot be read."""
+
+    def __init__(self, problem: Exception | None = None) -> None:
+        self._problem = problem
+
+    def __getitem__(self, name: str) -> object:
+        if self._problem is not None:
+            raise self._problem
+        return name
+
+    def __iter__(self) -> Iterator[str]:
+        number = 0
+        while True:
+            number += 1
+            yield str(number)
+
+    def __len__(self) -> int:
+        return 1
+
+
+class Forever(list[int]):
+    def __iter__(self) -> Iterator[int]:
+        while True:
+            yield 1
+
+
+class Cents(Decimal):
+    def __str__(self) -> str:
+        raise ValueError("no text")
+
+
+@pytest.mark.parametrize(
+    ("value", "what"),
+    [
+        (Decimal("sNaN"), "a number that is not finite"),
+        (Decimal("-Infinity"), "a number that is not finite"),
+        (Decimal("1E+400"), "a number beyond the range of a double"),
+        (
+            Endless(RuntimeError("the password is x")),
+            r"a value that cannot be read \(RuntimeError\)",
+        ),
+        (Endless(), "more than 50000 values"),
+        (Forever(), "more than 50000 values"),
+    ],
+)
+def test_what_cannot_be_taken_is_named_and_not_quoted(value: object, what: str) -> None:
+    with pytest.raises(NotJsonError, match=f"^{what}$"):
+        json_data(value)
+
+
+def test_a_value_of_a_subclass_becomes_a_plain_one() -> None:
+    found = json_data([Cents("1.5"), True])
+    assert found == [Decimal("1.5"), True]
+    assert isinstance(found, list)
+    assert type(found[0]) is Decimal
+
+
+def test_the_values_are_counted_wherever_they_appear() -> None:
+    """One more than the bound is refused, also when a part is shared."""
+    half = [1] * (VALUES // 2 - 1)
+    with pytest.raises(NotJsonError, match="more than"):
+        json_data([half, half])
+    half.pop()
+    json_data([half, half, 1])
+    with pytest.raises(NotJsonError, match="more than"):
+        json_data([half, half, 1, 1])
+    shared: object = "x"
+    for _ in range(60):
+        shared = [shared, shared]
+    with pytest.raises(NotJsonError, match="more than"):
+        json_data(shared)
+
+
+def test_a_copy_of_data_of_the_core_has_no_bound() -> None:
+    """What was put together from several results may be larger than one, and deeper."""
+    many: list[JsonValue] = [1] * (VALUES + 1)
+    deep: JsonValue = many
+    for _ in range(DEPTH + 1):
+        deep = {"a": deep}
+    assert copied(deep) == deep
+    assert copied(deep) is not deep
 
 
 @pytest.mark.parametrize(

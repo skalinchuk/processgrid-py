@@ -294,6 +294,17 @@ def test_a_turn_that_was_tried_again_is_in_the_conversation_once(tmp_path: Path)
         ),
         (ModelResponse(output="x", usage=Usage(-1, 0)), "execution-failed", "answered badly"),
         (asks(("", {})), "execution-failed", "answered badly"),
+        (asks((5, {})), "execution-failed", ""),  # type: ignore[arg-type]  # as it may come
+        (asks(("a\ud800", {})), "output-invalid", "a string with a lone surrogate"),
+        (asks(("weigh", {"x": float("nan")})), "output-invalid", "is not finite"),  # type: ignore[dict-item]
+        (asks(*[("weigh", 1)] * 20_000), "output-invalid", "more than 50000 values"),
+        (
+            ModelResponse(output="x", usage=Usage(1, 1, {"amount": float("nan")})),  # type: ignore[dict-item]
+            "output-invalid",
+            "is not finite",
+        ),
+        (ModelResponse(output="x", usage=Usage(1.5, 1)), "execution-failed", "badly"),  # type: ignore[arg-type]
+        (ModelResponse(output="x", usage=None), "execution-failed", "AttributeError"),  # type: ignore[arg-type]
         (ValueError("no route"), "execution-failed", "ValueError: no route"),
         (asyncio.CancelledError(), "execution-failed", "cancelled itself"),
         (TypedError("unavailable", "Busy."), "unavailable", "Busy."),

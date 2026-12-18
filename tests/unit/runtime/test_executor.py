@@ -559,6 +559,33 @@ def test_an_output_that_is_not_of_its_type_fails_the_step(tmp_path: Path) -> Non
     asyncio.run(main())
 
 
+HELPERS = """
+from collections.abc import Mapping
+from decimal import Decimal
+from processgrid.ports import TypedError
+
+class Lost(Mapping):
+    problem = OSError("the connection is closed")
+    def __getitem__(self, name):
+        raise self.problem
+    def __iter__(self):
+        raise self.problem
+    def __len__(self):
+        return 1
+
+class Gone(Lost):
+    problem = SystemExit(4)
+
+class Mute:
+    def __str__(self):
+        raise ValueError
+
+class Unmade(TypedError):
+    def __init__(self, why):
+        self.why = why
+"""
+
+
 @pytest.mark.parametrize(
     ("body", "error"),
     [
@@ -573,6 +600,15 @@ def test_an_output_that_is_not_of_its_type_fails_the_step(tmp_path: Path) -> Non
         ("return {1: 2}", ("output-invalid", "a member name of the type int.")),
         ("return '\\ud800'", ("output-invalid", "holds a string with a lone surrogate.")),
         ("x = []; x.append(x); return x", ("output-invalid", "nested more than 100 deep.")),
+        ("return Decimal('sNaN')", ("output-invalid", "holds a number that is not finite.")),
+        ("return Lost()", ("output-invalid", "holds a value that cannot be read (OSError).")),
+        ("return Gone()", ("execution-failed", "SystemExit: 4")),
+        ("raise TypedError('lab/broken', OSError('gone'))", ("lab/broken", "gone")),
+        ("raise TypedError('lab/broken', Mute())", ("execution-failed", "ValueError")),
+        ("raise TypedError(None)", ("execution-failed", "The error type 'None' is not one.")),
+        ("raise TypedError(404, 'no')", ("execution-failed", "The error type '404' is not one.")),
+        ("raise Unmade('x')", ("execution-failed", "The error type 'None' is not one.")),
+        ("raise TypedError('lab/broken', 'Lost.', Lost())", ("lab/broken", "Lost.")),
         ("raise TypedError('lab/broken', 'So be it.')", ("lab/broken", "So be it.")),
         ("raise TypedError('lab/broken', '')", ("lab/broken", "")),
         ("raise TypedError('Not A Type', 'x')", ("execution-failed", "'Not A Type' is not one")),
@@ -584,7 +620,7 @@ def test_a_crash_of_user_code_is_a_typed_failure(
 ) -> None:
     if define == "async def":
         body = body.replace("return weigh(i)", "return await weigh(i)")
-    code = f"from processgrid.ports import TypedError\n\n{define} weigh(i):\n    {body}\n"
+    code = f"{HELPERS}\n{define} weigh(i):\n    {body}\n"
     deployment = prepare(one_step(tmp_path, code), tmp_path)
 
     async def main() -> None:
@@ -788,3 +824,39 @@ def test_a_run_that_ended_is_found_ended_after_a_restart(tmp_path: Path) -> None
             await again.executor.resume(deployment, "r2")
 
     asyncio.run(main())
+
+
+def test_a_mistake_of_user_code_is_retried_and_handled(tmp_path: Path) -> None:
+    """What cannot be recorded as it is fails the step, so ``retry`` and ``onError`` see it."""
+    code = f"{HELPERS}\ndef weigh(i):\n    raise TypedError('unavailable', OSError('gone'))\n"
+    package = one_step(tmp_path, code)
+    package.manifests[1] = process(
+        {
+            "weigh": call("weigh", retry={"maxAttempts": 2}, onError="done"),
+            "done": {"kind": "end", "output": "handled"},
+        }
+    )
+    deployment = prepare(package, tmp_path)
+
+    async def main() -> None:
+        bench = Bench()
+        assert (await bench.final(await bench.start(deployment)))["output"] == "handled"
+        error: JsonObject = {"type": "unavailable", "message": "gone"}
+        failed = of(await bench.history(), "step.failed")
+        assert [event["error"] for event in failed] == [error, error]
+
+    asyncio.run(main())
+
+
+def test_an_output_that_is_too_large_holds_up_nothing(tmp_path: Path) -> None:
+    """Shared parts make a value that is small in memory and has millions of leaves."""
+    code = "def weigh(i):\n    x = '1'\n    for _ in range(40):\n        x = [x, x]\n    return x\n"
+    deployment = prepare(one_step(tmp_path, code), tmp_path)
+
+    async def main() -> None:
+        bench = Bench()
+        final = await bench.final(await bench.start(deployment))
+        message = "The output of 'weigh' is not JSON data: it holds more than 50000 values."
+        assert final["error"] == {"type": "output-invalid", "message": message}
+
+    asyncio.run(asyncio.wait_for(main(), 10))

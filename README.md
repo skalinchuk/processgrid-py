@@ -147,7 +147,7 @@ pg run packages/sample-reception sample-request \
 - Triggers are validated and never fire. A program starts each run.
 - No adapter to a model vendor is included, and no routing between models. A program implements `ModelProvider`.
 - The code of a skill runs in the program itself, without isolation, and its effects are declared but not enforced. Only Python skills with their source in the package, or given with `@skill`, run; wheels, remote skills and skills of other runtimes are refused unless a `SkillExecutor` runs them.
-- A value whose type comes from a schema file is checked when the process runs. Static validation does not compare such a type with the type that receives it.
+- What a skill or a model returns has at most 50,000 values (`processgrid.runtime.jsondata.VALUES`): each string, number, boolean, `null`, array and object counts, wherever it appears. A larger result fails with `output-invalid`; an input, an answer or the data of a signal that is larger is refused. The event loop stands still while a result is checked, and this keeps it to about a second.
 
 ## Package layout
 

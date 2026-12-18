@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from typing import TypedDict, cast
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.canonical import Canonical, canonical
@@ -36,7 +37,9 @@ from processgrid.ports import (
     SecretStore,
     SkillExecutor,
     SkillRequest,
+    ToolCall,
     TypedError,
+    Usage,
 )
 from processgrid.runtime.code import CodeError, load_function
 from processgrid.runtime.conversation import connection_to, prompt_request
@@ -44,7 +47,7 @@ from processgrid.runtime.deployment import Bindings, Content, Deployment, bind, 
 from processgrid.runtime.expressions import evaluated
 from processgrid.runtime.failures import describe
 from processgrid.runtime.functions import SkillCode, call_function, in_thread
-from processgrid.runtime.jsondata import NotJsonError, json_data
+from processgrid.runtime.jsondata import NotJsonError, copied, json_data
 from processgrid.runtime.redaction import Redactor
 
 
@@ -108,6 +111,25 @@ def _prompt_text(value: JsonValue) -> str:
             return form.data.decode()
 
 
+class _Call(TypedDict):
+    name: str
+    arguments: JsonValue
+
+
+class _Usage(TypedDict):
+    input_tokens: int
+    output_tokens: int
+    cost: JsonObject | None
+
+
+class _Answer(TypedDict):
+    """The answer of a model as one piece of JSON data."""
+
+    output: JsonValue
+    calls: list[_Call]
+    usage: _Usage
+
+
 class Skills:
     """Runs skills with the adapters of the engine (see the module)."""
 
@@ -152,6 +174,8 @@ class Skills:
                 found = await self._skill(place, callee, invocation, nested)
             else:
                 found = await nested(place, pin, invocation)
+            # Reading it may run code of the skill too.
+            output = as_json(found, what)
         except asyncio.CancelledError:
             task = asyncio.current_task()
             if task is not None and task.cancelling():
@@ -160,7 +184,6 @@ class Skills:
         except BaseException as failure:
             # The cause is left out: its text may hold a secret.
             raise describe(failure) from None
-        output = as_json(found, what)
         if not place.program.admits_output(manifest, output):
             raise TypedError("output-invalid", f"The output of {what} is not of its output type.")
         return output
@@ -179,7 +202,7 @@ class Skills:
                     pin.name,
                     pin.version,
                     content.manifest,
-                    json_data(invocation.input),
+                    copied(invocation.input),
                     call,
                 )
             )
@@ -238,7 +261,7 @@ class Skills:
                     raise TypedError("unavailable", f"The secret '{reference}' is not there.")
                 secrets[name] = value
             spec = spec_of(bound)
-            configuration = json_data(member(spec, "configuration"))
+            configuration = copied(member(spec, "configuration"))
             # A copy of an object is an object.
             assert isinstance(configuration, dict)  # noqa: S101 - see above
             found[local] = Connection(bound.name, str(spec["type"]), configuration, secrets)
@@ -333,14 +356,29 @@ class Skills:
             )
         # The provider may change what it is given: the history it comes from must not change.
         response = await self._models.complete(deepcopy(request))
-        if (response.output is ABSENT) == (not response.tool_calls):
+        asked, what = list(response.tool_calls), f"the model of '{request.caller}'"
+        if (response.output is ABSENT) == (not asked):
             raise TypedError(
                 "execution-failed", "The model gave neither an output nor tool calls, or both."
             )
-        what = f"the model of '{request.caller}'"
-        if response.output is not ABSENT:
-            return replace(response, output=as_json(response.output, what))
-        calls = tuple(
-            replace(call, arguments=as_json(call.arguments, what)) for call in response.tool_calls
+        usage = response.usage
+        # All of it is from outside, and is bounded as one piece of data.
+        taken = as_json(
+            {
+                "output": None if asked else response.output,
+                "calls": [{"name": call.name, "arguments": call.arguments} for call in asked],
+                "usage": {
+                    "input_tokens": usage.input_tokens,
+                    "output_tokens": usage.output_tokens,
+                    "cost": usage.cost,
+                },
+            },
+            what,
         )
-        return replace(response, tool_calls=calls)
+        # A copy has the shape of what was copied; the event that is recorded is checked whole.
+        answer = cast("_Answer", taken)
+        return ModelResponse(
+            ABSENT if asked else answer["output"],
+            tuple(ToolCall(**call) for call in answer["calls"]),
+            Usage(**answer["usage"]),
+        )
