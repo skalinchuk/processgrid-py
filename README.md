@@ -121,7 +121,7 @@ if __name__ == "__main__":
 - `result` returns the output of the process, or raises `RunFailedError` with the typed error of the process. A number with a fraction is a `decimal.Decimal`.
 - A human step waits until `answer_task` answers one of the `tasks`; an agent's call that needs an approval waits for `decide_approval`; `signal` sends a signal.
 - A model is called through a `ModelProvider` given to `Engine(models=...)`. `processgrid.adapters.memory.ScriptedModels` replays recorded responses.
-- A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports.
+- A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports: as it is, as Python and JSON quote it in a text, and as a URL quotes it. Other encodings of it, such as base64 or a hash, are not recognised: a skill must not return them.
 
 ## Running a process from the command line
 

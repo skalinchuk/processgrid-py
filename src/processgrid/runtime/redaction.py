@@ -8,18 +8,30 @@ of a member, is replaced by ``[secret:<name>]``.
 
 import json
 import re
+from urllib.parse import quote, quote_plus
 
 from processgrid.core._json import JsonValue
 
 
 def _forms(value: str) -> tuple[str, ...]:
-    """Return ``value`` as it is and as the messages of exceptions write it: quoted, so escaped.
+    """Return ``value`` as it is, and as messages of exceptions write it: quoted, so escaped.
 
-    ``str(KeyError(value))`` has the second or the third, a message that shows JSON the last.
+    ``str(KeyError(value))`` has it as ``repr`` writes it, in one of two ways; a message that shows
+    JSON has it with or without escapes for what is not ASCII; and one that shows a URL has it
+    quoted for a path, for one part of a path, or for a query. No other encoding is looked for.
     """
     both = "\"'"  # With both quotes in it, a string is written between single ones.
     closing = len(repr(both)) - 1
-    return value, repr(value)[1:-1], repr(value + both)[1:-closing], json.dumps(value)[1:-1]
+    return (
+        value,
+        repr(value)[1:-1],
+        repr(value + both)[1:-closing],
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+        quote(value, errors="replace"),
+        quote(value, safe="", errors="replace"),
+        quote_plus(value, errors="replace"),
+    )
 
 
 class Redactor:

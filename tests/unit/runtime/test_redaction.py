@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 import pytest
 from tests.unit.runtime.bench import (
@@ -35,6 +36,7 @@ from processgrid.runtime.jsondata import write_json
 from processgrid.runtime.redaction import Redactor
 
 PASSWORD = "s3cr3t-Pa$$"  # noqa: S105 - of these tests alone
+AWKWARD = "p@ss/wörd 1+\"'"
 DATABASE: JsonObject = {"type": "lab/lims", "configuration": {"host": "lims.example"}}
 
 
@@ -402,3 +404,20 @@ def test_the_digest_is_that_of_the_specification() -> None:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        quote(AWKWARD),
+        quote(AWKWARD, safe=""),
+        quote_plus(AWKWARD),
+        json.dumps(AWKWARD)[1:-1],
+        json.dumps(AWKWARD, ensure_ascii=False)[1:-1],
+        repr(AWKWARD)[1:-1],
+    ],
+)
+def test_a_secret_is_found_as_messages_write_it(written: str) -> None:
+    redactor = Redactor()
+    redactor.add("key", AWKWARD)
+    assert redactor.text(f"GET /?key={written}&x") == "GET /?key=[secret:key]&x"
