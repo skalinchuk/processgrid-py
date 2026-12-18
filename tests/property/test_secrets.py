@@ -169,7 +169,8 @@ def test_no_secret_leaves_the_engine(  # noqa: PLR0917 - Hypothesis passes them 
 ) -> None:
     used = "".join(strings([text, table if way == "return" else value]))
     assume(FIRST in used or SECOND in used)
-    assume(START not in used)
+    # The input is recorded whole, with the parts that the skill makes no use of.
+    assume(not any(START in given for given in strings([text, value, table])))
     task: JsonObject = {"text": text, "value": write_json(value), "table": table, "way": way}
     event(way)
     store, log = Journal(), _Kept()
