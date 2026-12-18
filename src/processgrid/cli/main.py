@@ -3,7 +3,9 @@
 - ``pg validate [--json] PATH...`` validates package directories and manifest files together
   (``processgrid.cli.reading``) and writes their diagnostics to standard output. It exits with
   ``0`` when no diagnostic is an error, ``1`` when one is, and ``2`` when the paths cannot be read,
-  with the reason on standard error. The rules that depend on what the engine supports (the
+  with the reason on standard error. A manifest file named by itself has no files of a package, so
+  what its types and prompts keep in files is not checked: each such manifest is named on standard
+  error, with the files. The rules that depend on what the engine supports (the
   runtimes of code, the providers of models, the currencies of cost) are not checked by the
   command, until it can say what the engine supports.
 - ``pg run PACKAGE PROCESS --input FILE`` runs a process of the package in the directory
@@ -33,7 +35,8 @@ from processgrid.cli.reading import PathError, read_world
 from processgrid.cli.recordings import read_recordings, read_value
 from processgrid.cli.report import as_json, dump_json, line, printable, summary
 from processgrid.cli.running import run_process
-from processgrid.core.validator import validate
+from processgrid.core.validator import accept, validate
+from processgrid.core.validator.bundling import files_not_given
 from processgrid.engine import InvalidInputError
 from processgrid.runtime.deployment import InvalidPackageError
 from processgrid.runtime.executor import EngineError
@@ -104,7 +107,13 @@ def run_validate(paths: Sequence[str], *, as_array: bool) -> int:
     except PathError as error:
         print(printable(f"pg validate: {error}"), file=sys.stderr)
         return FAILED
-    diagnostics = validate(world, _spec.schema_set())
+    schemas = _spec.schema_set()
+    diagnostics = validate(world, schemas)
+    for source, files in files_not_given(accept(world, schemas)[0]):
+        # Nothing is wrong as far as it is checked, so a reader must be told how far that is.
+        note = f"pg validate: {source} refers to files that are not read, since it is named"
+        note += f" outside a package; what depends on them is not checked: {', '.join(files)}"
+        print(printable(note), file=sys.stderr)
     if as_array:
         print(as_json(diagnostics))
     else:

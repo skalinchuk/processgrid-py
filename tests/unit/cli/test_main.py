@@ -340,6 +340,26 @@ def test_a_manifest_file_beside_a_package_sees_the_same_from_any_directory(
     assert (code, _codes(out)) == (1, [("PGV015", f"{tmp_path.as_posix()}/out/p.yaml")])
 
 
+def test_a_manifest_file_alone_says_what_it_does_not_check(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its types in files are not read, which standard error says: no diagnostic is a pass."""
+    monkeypatch.chdir(tmp_path)
+    _manifest(tmp_path / "s.yaml", skill(input_type={"$ref": "types/vial.schema.json"}))
+    (tmp_path / "types").mkdir()
+    (tmp_path / "types" / "vial.schema.json").write_text('{"type": "integer"}')
+    _manifest(tmp_path / "p.yaml", process())
+    note = (
+        "pg validate: s.yaml refers to files that are not read, since it is named outside a"
+        " package; what depends on them is not checked: types/vial.schema.json\n"
+    )
+    assert _run(capsys, "validate", "--json", "s.yaml", "p.yaml") == (0, "[]\n", note)
+    assert _run(capsys, "validate", "p.yaml")[2] == ""
+    _manifest(tmp_path / "processgrid.yaml", package())
+    code, out, err = _run(capsys, "validate", "--json", ".")
+    assert (code, _codes(out), err) == (1, [("PGV021", "p.yaml")], "")
+
+
 def test_a_descriptor_named_as_a_manifest_file_makes_no_package(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

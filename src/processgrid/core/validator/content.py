@@ -17,31 +17,17 @@ from processgrid.core._json import JsonValue
 from processgrid.core.digests import manifest_digest, package_digest
 from processgrid.core.documents import Parsed, read_json
 from processgrid.core.schema.types import Type
+from processgrid.core.validator.composition import references
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.resolve import Found, Manifest, Package, resolve_file
 from processgrid.core.validator.world import nearest_root
 
-_SCHEMA_MAPS = frozenset({"properties", "$defs"})
-_SCHEMA_LISTS = frozenset({"anyOf", "oneOf", "prefixItems"})
-_SCHEMA_SINGLE = frozenset({"items", "additionalProperties", "propertyNames"})
-
 
 def schema_files(schema: JsonValue) -> Iterator[str]:
     """Yield the path of every schema file that ``schema`` refers to, without its fragment."""
-    if not isinstance(schema, dict):
-        return
-    reference = schema.get("$ref")
-    if isinstance(reference, str) and not reference.startswith("#"):
-        yield reference.partition("#")[0]
-    for keyword, value in schema.items():
-        if keyword in _SCHEMA_MAPS and isinstance(value, dict):
-            for member in value.values():
-                yield from schema_files(member)
-        elif keyword in _SCHEMA_LISTS and isinstance(value, list):
-            for item in value:
-                yield from schema_files(item)
-        elif keyword in _SCHEMA_SINGLE:
-            yield from schema_files(value)
+    for _, reference in references(schema):
+        if not reference.startswith("#"):
+            yield reference.partition("#")[0]
 
 
 def normalise(path: str) -> str:

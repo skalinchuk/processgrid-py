@@ -23,6 +23,7 @@ from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import check_types, validate_manifest
 from processgrid.core.schema.verdict import Assignable
+from processgrid.core.validator.bundling import bundled
 from processgrid.core.validator.content import digest_of, referred_paths, schema_files
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registered import Registered, after, before, find
@@ -119,14 +120,19 @@ def _comparable(context: Context, data: JsonValue) -> bool:
 def _type(data: JsonValue, member: str) -> Type | None:
     """Return the type ``member`` of the manifest ``data``; ``None`` where it is not compared.
 
-    A type left out is the closed empty object for an input and absent otherwise; a type that
-    refers to a schema file is not compared, because a registry gives no files.
+    A type left out is the closed empty object for an input and absent otherwise. A type that still
+    refers to a schema file is not compared: a registry gives no files of an earlier version.
     """
     spec = _object(_object(data).get("spec"))
     if member not in spec:
         return Type(EMPTY_INPUT) if member == "input" else None
-    position = Type(data, child("/spec", member))
-    return None if any(schema_files(position.schema)) else position
+    return _used(data, child("/spec", member))
+
+
+def _used(data: JsonValue, pointer: str) -> Type | None:
+    """Return the type at ``pointer``, a document of its own; ``None`` if it refers to a file."""
+    schema = Type(data, pointer).schema
+    return None if any(schema_files(schema)) else Type(schema)
 
 
 def _assignable(source: Type | None, target: Type | None) -> bool:
@@ -152,10 +158,7 @@ def _breaking_errors(old: JsonValue, new: JsonValue) -> str | None:
 
 def _payload(data: JsonValue, pointer: str) -> Type | None:
     present = "payload" in _object(Type(data, pointer.rsplit("/", 1)[0]).schema)
-    if not present:
-        return None
-    position = Type(data, pointer)
-    return None if any(schema_files(position.schema)) else position
+    return _used(data, pointer) if present else None
 
 
 def breaking(old: JsonValue, new: JsonValue) -> str | None:
@@ -210,7 +213,7 @@ def _incompatible(context: Context, manifest: Manifest) -> tuple[Version, str] |
     before_version = previous(context, manifest.kind, manifest.name, version)
     if before_version is None or not _comparable(context, before_version.value):
         return None
-    reason = breaking(before_version.value, manifest.value)
+    reason = breaking(before_version.value, bundled(context, manifest))
     released = Version(*version.release)
     caret = parse_range("^{}.{}.{}".format(*before_version.version.release))
     if reason is None or caret is None or not caret.admits(released):

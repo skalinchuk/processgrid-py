@@ -74,7 +74,7 @@ def test_a_dependency_is_read_from_the_directory_beside(tmp_path: Path) -> None:
 
 
 def test_types_of_schema_files_hold_for_values_and_expressions(tmp_path: Path) -> None:
-    """An input is checked against them; an edge is left to the run, a wrong expression is not."""
+    """An input is checked against them, and so is every edge and expression over them."""
     vials: JsonObject = {"type": "array", "items": TEXT, "minItems": 1}
     file = {"types/vials.schema.json": json.dumps(vials)}
     taken: JsonObject = record(vials={"$ref": "../types/vials.schema.json"})
@@ -86,21 +86,20 @@ def test_types_of_schema_files_hold_for_values_and_expressions(tmp_path: Path) -
         checked = process(steps, input_type=taken)
         return Package([skill, checked], "def weigh(i): return i['vials'][0]\n", file)
 
-    # A list that "map" gives has no least length of its own, so the edge cannot be shown to hold.
-    deployment = prepare(package("${ input.vials.map(v, v + '!') }"), tmp_path / "edge")
+    # A list that "map" gives has no least length of its own, so the edge does not hold.
+    with pytest.raises(InvalidPackageError) as refused:
+        prepare(package("${ input.vials.map(v, v + '!') }"), tmp_path / "edge")
+    assert [found.code for found in refused.value.diagnostics] == ["PGV021"]
+    deployment = prepare(package("${ input.vials }"), tmp_path / "path")
     found = deployment.processes("check")[-1]
     assert deployment.admits_input(found, {"vials": ["V-1"]})
     assert not deployment.admits_input(found, {"vials": []})
     assert not deployment.admits_input(found, {"vials": [1]})
 
-    emptied = prepare(package("${ input.vials.filter(v, v != 'V-1') }"), tmp_path / "empty")
-
     async def main() -> None:
         bench = Bench()
         run = await bench.start(deployment, {"vials": ["V-1"]})
-        assert (await bench.final(run))["output"] == "V-1!"
-        run = await bench.start(emptied, {"vials": ["V-1"]}, run="r2")
-        assert (await bench.final(run))["type"] == "run.failed"
+        assert (await bench.final(run))["output"] == "V-1"
 
     asyncio.run(main())
     with pytest.raises(InvalidPackageError) as refused:

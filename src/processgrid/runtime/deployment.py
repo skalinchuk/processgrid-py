@@ -1,16 +1,10 @@
 """A package made ready to run: read, validated, and its references resolved to digests.
 
 ``load`` reads the directory of a package and, for each package it depends on, the directory of
-that name beside it. Everything is validated together before anything can run, in two passes:
+that name beside it. Everything is validated together, with the files and for the environment that
+the runs will have, before anything can run.
 
-1. the manifests with their files, for the environment that the runs will have;
-2. the manifests as the interpreter reads them, each type with the definitions it takes from schema
-   files written into it. The first pass does not check an expression over such a type. The second
-   does, but for the assignability of what the expression gives (``PGV021``, ``PGV022``): static
-   validation accepts a package that only such an edge is wrong in, and so does ``load``. A run
-   checks every value against the type that receives it, and fails at the one that is not of it.
-
-An error of either pass refuses the package (``InvalidPackageError``). What only a run can tell -
+An error refuses the package (``InvalidPackageError``). What only a run can tell -
 whether the engine itself can do everything that one process needs - is checked when a process is
 started: ``Deployment.obstacles``.
 """
@@ -39,6 +33,7 @@ from processgrid.core.validator import (
     discover,
     validate,
 )
+from processgrid.core.validator.bundling import bundled
 from processgrid.core.validator.calls import declared_effects, needs_of, reachable_skills
 from processgrid.core.validator.content import digest_of, normalise, referred_files
 from processgrid.core.validator.extensions import MODEL_INVOKE, MODEL_PROVIDER
@@ -47,7 +42,6 @@ from processgrid.core.validator.rules.effects import permitted
 from processgrid.core.validator.values import member, spec_of, text
 from processgrid.core.validator.versions import Version
 from processgrid.core.validator.world import DESCRIPTOR, File
-from processgrid.runtime.bundling import bundled
 from processgrid.runtime.capture import Capture
 from processgrid.runtime.directories import PathError, read_directory
 from processgrid.runtime.functions import SkillCode
@@ -55,9 +49,6 @@ from processgrid.runtime.functions import SkillCode
 API_VERSION = "processgrid/v1alpha1"
 DEFAULT_ENVIRONMENT = "local"
 """The name of the environment of a package that has none: it binds and forbids nothing."""
-
-_LEFT_TO_THE_RUN = ("PGV021", "PGV022")
-"""The rules of the edges, which the second pass leaves out (see the module)."""
 
 _PINNED = ("Skill", "Agent", "Process")
 
@@ -452,7 +443,7 @@ def _refuse(diagnostics: Iterable[Diagnostic], what: str) -> None:
 def _accepted(
     packages: _Packages, root: str, wanted: str | None, additions: Sequence[Addition]
 ) -> tuple[Context, str]:
-    """Return the context of the packages once they passed the first pass, and the environment."""
+    """Return the context of the packages once they are found valid, and the environment."""
     name, document = _environment(packages, root, wanted)
     world = World.from_packages(
         {each: files for each, (files, _) in packages.items()},
@@ -480,11 +471,8 @@ def _accepted(
 
 
 def _loaded(packages: _Packages, root: str, context: Context, environment: str) -> Deployment:
-    schemas = context.schemas
+    # Every type of a valid package may be used, so none refers to a file any more.
     values = {m.source: bundled(context, m) for m in context.manifests}
-    documents = tuple(Document(source, Parsed(value)) for source, value in values.items())
-    rules = [rule for rule in discover() if rule.code not in _LEFT_TO_THE_RUN]
-    _refuse(validate(World(documents), schemas, rules), f"the package in {root}")
     names = {str(m.root): m.name for m in context.manifests if m.kind == "Package"}
     pinned: list[PinnedManifest] = []
     contents: dict[Identity, Content] = {}
@@ -500,7 +488,7 @@ def _loaded(packages: _Packages, root: str, context: Context, environment: str) 
         contents[identity] = Content(manifest.value, files, digest)
         pinned.append(PinnedManifest(package, values[manifest.source]))
     found = next(m for m in context.manifests if m.source == environment)
-    manifests = Manifests(pinned, schemas)
+    manifests = Manifests(pinned, context.schemas)
     return Deployment(
         names[root], context, found, contents, tuple(pinned), manifests, _packages=names
     )

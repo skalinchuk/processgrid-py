@@ -47,7 +47,7 @@ Executes runs in-process. It is the only layer that drives the core in a loop: i
 
 | Module | What it is for |
 |---|---|
-| `directories`, `bundling`, `deployment` | Reading a package and those beside it, validating them, and pinning every manifest by its digest |
+| `directories`, `deployment` | Reading a package and those beside it, validating them, and pinning every manifest by its digest |
 | `executor`, `ledger` | The loop of a run: commands, deliveries with their idempotency keys, timers, results, and the runs that a run starts |
 | `skills`, `code`, `functions`, `conversation`, `called` | Running a skill by its implementation, and the conversation that the model of an agent is given |
 | `people` | Tasks and approvals: who may answer them, and with what |

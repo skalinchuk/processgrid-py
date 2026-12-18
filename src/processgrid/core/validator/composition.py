@@ -12,9 +12,10 @@ files of the specification: the error a step fails with, the identifier of a run
 metric. Each schema it reaches becomes a definition of one document.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 
 from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.diagnostics import child
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import SchemaSet
 
@@ -50,16 +51,25 @@ def rewrite(schema: JsonValue, rename: Callable[[str], str]) -> JsonValue:
     return rewritten
 
 
-def local(schema: JsonValue) -> bool:
-    """Whether every reference of ``schema`` names a definition of its own document."""
-    found: list[str] = []
+def references(schema: JsonValue, at: str = "") -> Iterator[tuple[str, str]]:
+    """Yield the pointer and value of every ``$ref`` of the schema ``schema`` at ``at``.
 
-    def keep(reference: str) -> str:
-        found.append(reference)
-        return reference
-
-    rewrite(schema, keep)
-    return all(reference.startswith(DEFINITIONS) for reference in found)
+    Those of its ``$defs`` are among them. Only the keywords that hold schemas are followed.
+    """
+    if not isinstance(schema, dict):
+        return
+    reference = schema.get("$ref")
+    if isinstance(reference, str):
+        yield child(at, "$ref"), reference
+    for keyword, value in schema.items():
+        if keyword in _SCHEMA_MAPS and isinstance(value, dict):
+            for name, member in value.items():
+                yield from references(member, child(child(at, keyword), name))
+        elif keyword in _SCHEMA_LISTS and isinstance(value, list):
+            for index, item in enumerate(value):
+                yield from references(item, child(child(at, keyword), index))
+        elif keyword in _SCHEMA_SINGLE:
+            yield from references(value, child(at, keyword))
 
 
 class Composer:

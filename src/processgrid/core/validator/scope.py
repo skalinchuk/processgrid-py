@@ -28,6 +28,7 @@ from processgrid.core.diagnostics import child
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import TYPE_REFERENCE
+from processgrid.core.validator.bundling import bundle
 from processgrid.core.validator.checked import (
     ANYTHING,
     PLAIN,
@@ -37,7 +38,7 @@ from processgrid.core.validator.checked import (
     record,
     value_type,
 )
-from processgrid.core.validator.composition import Composer, compose, local, spec_type
+from processgrid.core.validator.composition import Composer, compose, spec_type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.extensions import available
 from processgrid.core.validator.graphs import (
@@ -78,12 +79,10 @@ def _spec(manifest: Manifest) -> JsonObject:
 def declared(context: Context, manifest: Manifest, pointer: str) -> Type | None:
     """Return the type at the type position ``pointer`` of ``manifest``, if it may be used.
 
-    ``None`` when the type profile rejects it, or it refers to a file: it gives no type.
+    What it takes from schema files is part of it (``bundle``). ``None`` when the type profile
+    rejects it, a file it refers to cannot be used, or the files are not given: it gives no type.
     """
-    schema = Type(manifest.value, pointer).schema
-    if not context.type_accepted(manifest, pointer) or not local(schema):
-        return None
-    return Type(schema)
+    return bundle(context, manifest, pointer).type
 
 
 def signature(context: Context, manifest: Manifest, member: str) -> Type | None:

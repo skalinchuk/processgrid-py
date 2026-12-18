@@ -13,7 +13,7 @@ from processgrid.core.documents import Parsed
 from processgrid.core.validator import Document, Link, World, validate
 from processgrid.core.validator.context import Accepted, Context
 from processgrid.core.validator.resolve import Manifest
-from processgrid.core.validator.rules import identity, reading
+from processgrid.core.validator.rules import identity
 from processgrid.core.validator.versions import Version
 
 SCHEMAS = _spec.schema_set()
@@ -181,17 +181,6 @@ def test_the_references_to_files_are_found_wherever_a_type_holds_a_schema() -> N
         "/spec/input/properties/b/items/$ref",
         "/spec/input/properties/b/prefixItems/0/$ref",
         "/spec/input/properties/c/additionalProperties/$ref",
-    ]
-
-
-def test_the_references_of_a_schema_skip_what_is_no_schema() -> None:
-    odd: JsonValue = {"properties": 1, "anyOf": 1, "items": 1, "$ref": 2, "const": {"$ref": "x"}}
-    assert list(reading._references(odd, "")) == []  # pyright: ignore[reportPrivateUsage]
-    assert list(reading._references([], "")) == []  # pyright: ignore[reportPrivateUsage]
-    names: JsonValue = {"propertyNames": {"$ref": "n.schema.json"}, "oneOf": [{"$ref": "#/x"}]}
-    assert list(reading._references(names, "/t")) == [  # pyright: ignore[reportPrivateUsage]
-        ("/t/propertyNames/$ref", "n.schema.json"),
-        ("/t/oneOf/0/$ref", "#/x"),
     ]
 
 

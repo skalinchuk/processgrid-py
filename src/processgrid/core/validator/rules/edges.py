@@ -162,14 +162,14 @@ def _step_edges(
 def _assignments(
     context: Context, manifest: Manifest, found: ProcessScope, step: Step, variables: Variables
 ) -> Iterator[Edge]:
-    state = found.state
+    state = None if found.state is None else found.state.follow()
     fields = _object(_object(state.schema).get("properties")) if state is not None else {}
     for name in _object(step.value.get("assign")):
         if state is not None and name in fields:
             pointer = child(child(step.pointer, "assign"), name)
             # A value that is absent assigns nothing, so the type is that of the field it reads.
             source = value_type(context, manifest, pointer, variables, "member")
-            target = Type(state.document, child("/properties", name))
+            target = state.child("properties", name)
             yield Edge(manifest.source, pointer, source, target, f"the state field '{name}'")
 
 
@@ -204,11 +204,10 @@ def _trigger_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
     elif kind in ("webhook", "event"):
         pointer, value = "/spec", payload_type(context, manifest)
     elif kind == "channel":
-        found = trigger_context(context, manifest)
+        given = trigger_context(context, manifest)
+        found = None if given is None else given.follow()
         members = _object(_object(found.schema).get("properties")) if found is not None else {}
-        payload = (
-            Type(found.document, "/properties/payload") if found and "payload" in members else None
-        )
+        payload = found.child("properties", "payload") if found and "payload" in members else None
         pointer, value = "/spec", payload or (Type(record({})) if found else None)
     else:
         pointer, value = "/spec", Type(record({}))

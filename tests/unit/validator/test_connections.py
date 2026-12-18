@@ -197,7 +197,12 @@ def test_the_root_of_a_type_is_found_through_its_references() -> None:
         ],
         "$defs": {"N": {"type": "null"}},
     }
-    assert root_of(union, files) == (union, TYPE_AT)
+    # The root is the type itself, with the schema of the file carried among its definitions.
+    carried: JsonValue = {
+        "anyOf": [{"$ref": "#/$defs/file0"}, union["anyOf"][1]],  # type: ignore[call-overload,index]
+        "$defs": {"N": {"type": "null"}, "file0": RECORD},
+    }
+    assert root_of(union, files) == (carried, TYPE_AT)
     # A value that looks like a reference, but is not a schema, is not followed.
     missing: JsonValue = {"$ref": "types/missing.schema.json"}
     looking: list[JsonValue] = [

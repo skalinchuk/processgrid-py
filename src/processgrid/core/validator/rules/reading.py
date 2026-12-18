@@ -2,27 +2,17 @@
 
 Reading (``processgrid.core.documents``) and the rules of the type profile
 (``processgrid.core.schema.validation.check_types``) find these violations; each rule here reports
-those of its code. A reference of a type to a schema file of the package needs the files of the
-packages, and is resolved here: the file is inside the package and exists, is a JSON document and a
-profile schema, and has the definition the reference names (``PGV006``).
+those of its code. What a type takes from the schema files of its package is found by
+``processgrid.core.validator.bundling``: the references that do not resolve (``PGV006``), and the
+rules of the profile that are broken only together with a file.
 """
 
 from collections.abc import Iterator
 
-from processgrid.core._json import JsonValue
-from processgrid.core.diagnostics import child
-from processgrid.core.documents import Parsed, read_json
-from processgrid.core.schema.profile import check_profile
-from processgrid.core.schema.types import NoSchemaError, Type
-from processgrid.core.schema.validation import TYPE_REFERENCE
+from processgrid.core.validator.bundling import bundle
 from processgrid.core.validator.content import with_files
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
-from processgrid.core.validator.resolve import Found, Manifest, Outside
-
-_SCHEMA_MAPS = frozenset({"properties", "$defs"})
-_SCHEMA_LISTS = frozenset({"anyOf", "oneOf", "prefixItems"})
-_SCHEMA_SINGLE = frozenset({"items", "additionalProperties", "propertyNames"})
 
 
 def _unreadable(context: Context, code: str) -> Iterator[Finding]:
@@ -32,7 +22,10 @@ def _unreadable(context: Context, code: str) -> Iterator[Finding]:
 
 def _types(context: Context, code: str) -> Iterator[Finding]:
     for manifest in context.manifests:
-        problems = context.type_problems(manifest)
+        problems = [*context.type_problems(manifest)]
+        # What breaks a rule of the profile only together with the schema files it refers to.
+        for position in context.type_positions(manifest):
+            problems += bundle(context, manifest, position).faults
         yield from (Finding.of(d, manifest.source) for d in problems if d.code == code)
 
 
@@ -102,64 +95,15 @@ def items_false_without_prefix(context: Context) -> Iterator[Finding]:
     return _types(context, "PGV011")
 
 
-def _references(schema: JsonValue, at: str) -> Iterator[tuple[str, str]]:
-    """Yield the pointer and value of every ``$ref`` of the schema ``schema`` at ``at``."""
-    if not isinstance(schema, dict):
-        return
-    reference = schema.get("$ref")
-    if isinstance(reference, str):
-        yield child(at, "$ref"), reference
-    for keyword, value in schema.items():
-        if keyword in _SCHEMA_MAPS and isinstance(value, dict):
-            for name, member in value.items():
-                yield from _references(member, child(child(at, keyword), name))
-        elif keyword in _SCHEMA_LISTS and isinstance(value, list):
-            for index, item in enumerate(value):
-                yield from _references(item, child(child(at, keyword), index))
-        elif keyword in _SCHEMA_SINGLE:
-            yield from _references(value, child(at, keyword))
-
-
-def _file_problem(  # noqa: PLR0911 - one return for each reason, and one for none
-    context: Context, manifest: Manifest, reference: str
-) -> str | None:
-    """Return why the reference to a schema file does not resolve; ``None`` when it does."""
-    path, _, fragment = reference.partition("#")
-    found = context.resolve_file(manifest, path)
-    if isinstance(found, Outside):
-        return f"the path '{path}' leads outside the package"
-    if not isinstance(found, Found):
-        return f"the file '{path}' does not exist{found.reason}"
-    if found.content is None:
-        return f"the file '{path}' is a manifest, not a JSON document"
-    reading = read_json(found.content)
-    if not isinstance(reading, Parsed):
-        return f"the file '{path}' is not a JSON document"
-    schema = reading.value
-    if context.schemas.validate(schema, TYPE_REFERENCE) or check_profile(Type(schema)):
-        return f"the file '{path}' is not a schema of the type profile"
-    try:
-        # The meta-schema admits only a fragment that is a pointer, so the pointer is well formed.
-        Type(schema, fragment).follow()
-    except NoSchemaError:
-        return f"the file '{path}' has no schema at '#{fragment}'"
-    return None
-
-
 @rule("PGV006", needs=["files"])
 def file_reference_unresolved(context: Context) -> Iterator[Finding]:
     """Report that a reference of a type to a schema file of the package does not resolve."""
     for manifest in with_files(context):
         for position in context.type_positions(manifest):
-            schema = Type(manifest.value, position).schema
-            for pointer, reference in _references(schema, position):
-                if reference.startswith("#"):
-                    continue
-                problem = _file_problem(context, manifest, reference)
-                if problem is not None:
-                    yield Finding(
-                        source=manifest.source,
-                        pointer=pointer,
-                        message=f"The reference '{reference}' does not resolve: {problem}.",
-                        fix="Name a schema file of the package that exists, and its definition.",
-                    )
+            for found in bundle(context, manifest, position).problems:
+                yield Finding(
+                    source=manifest.source,
+                    pointer=found.pointer,
+                    message=f"The reference '{found.reference}' does not resolve: {found.reason}.",
+                    fix="Name a schema file of the package that exists, and its definition.",
+                )

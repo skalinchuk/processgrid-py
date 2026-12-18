@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Fix, Replacement, child
-from processgrid.core.schema.types import NoSchemaError, Type
+from processgrid.core.validator.bundling import bundle
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import EXPORTED_KINDS, Graph, Manifest, Package
@@ -239,21 +239,12 @@ def closed_record(schema: JsonValue) -> bool:
 
 @rule("PGV121")
 def adapter_configuration_open(context: Context) -> Iterator[Finding]:
-    """Report an adapter whose configuration schema is not a closed record at its root.
-
-    A configuration that refers to a schema file is not checked here: its root is in the file.
-    """
+    """Report an adapter whose configuration schema is not a closed record at its root."""
     for _, descriptor in described(context):
         for adapter in _object(_spec(descriptor).get("adapters")):
             pointer = child(child("/spec/adapters", adapter), "configuration")
-            if not context.type_accepted(descriptor, pointer):
-                continue
-            try:
-                # A type is a root schema: its references are resolved within it.
-                schema = Type(Type(descriptor.value, pointer).schema).follow().schema
-            except NoSchemaError:
-                continue
-            if closed_record(schema):
+            found = bundle(context, descriptor, pointer).type
+            if found is None or closed_record(found.follow().schema):
                 continue
             yield Finding(
                 source=descriptor.source,

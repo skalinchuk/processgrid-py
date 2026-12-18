@@ -207,7 +207,7 @@ def test_a_process_is_a_target_too() -> None:
 @pytest.mark.parametrize(
     "target",
     [
-        agent({"$ref": "types/in.schema.json"}),
+        agent({"$ref": "types/missing.schema.json"}),
         agent({"type": "string", "minLength": 3, "maxLength": 2}),
     ],
 )
@@ -218,6 +218,19 @@ def test_a_type_that_is_not_used_checks_no_record(target: JsonObject) -> None:
         "types/in.schema.json": b'{"type": "string"}',
     }
     assert [d.code for d in check(["PGV110"], manifests, files=files)] == []
+
+
+def test_a_type_in_a_schema_file_checks_the_records() -> None:
+    manifests: dict[str, JsonValue] = {
+        "suite.yaml": suite(),
+        "reader.yaml": agent({"$ref": "types/in.schema.json"}),
+    }
+    files: Files = {
+        "data.jsonl": lines({"id": "a", "input": 7}, {"id": "b", "input": "text"}),
+        "types/in.schema.json": b'{"type": "string"}',
+    }
+    found = check(["PGV110"], manifests, files=files)
+    assert [d.message.partition(":")[0] for d in found] == ["Line 1"]
 
 
 def test_a_type_with_references_within_it_is_used() -> None:

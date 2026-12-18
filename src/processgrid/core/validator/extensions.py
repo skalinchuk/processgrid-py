@@ -18,18 +18,13 @@ inline or in schema files of the package that it refers to; a type that the prof
 whose references do not resolve, is not used, and both give ``None``.
 """
 
-from collections.abc import Iterator
 from dataclasses import dataclass
-from urllib.parse import urldefrag, urljoin
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, child
-from processgrid.core.documents import Parsed, read_json
-from processgrid.core.schema.profile import check_profile
-from processgrid.core.schema.types import NoSchemaError, Type
-from processgrid.core.schema.validation import TYPE_REFERENCE
+from processgrid.core.validator.bundling import bundle, definition_at
 from processgrid.core.validator.context import Context
-from processgrid.core.validator.resolve import Found, Manifest, resolve_file
+from processgrid.core.validator.resolve import Manifest
 from processgrid.core.validator.values import member, spec_of
 
 CORE_EFFECTS = (
@@ -65,15 +60,7 @@ MEMBERS = ("effects", "triggerTypes", "connectionTypes", "adapters")
 """The members of a descriptor's ``spec`` that declare."""
 
 BASE = "https://package.invalid/"
-"""The URI under which a document or a file of the world is named when a type refers to another.
-
-A relative reference of a type resolves against the URI of the document that holds it, as a path
-resolves against the directory of its manifest.
-"""
-
-_SCHEMA_MAPS = frozenset({"properties", "$defs"})
-_SCHEMA_LISTS = frozenset({"anyOf", "oneOf", "prefixItems"})
-_SCHEMA_SINGLE = frozenset({"items", "additionalProperties", "propertyNames"})
+"""The URI below which the type of a declaration is named when a value is validated against it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,75 +142,6 @@ def distance(first: str, second: str) -> int:
     return row[-1]
 
 
-def _references(schema: JsonValue) -> Iterator[str]:
-    """Yield every ``$ref`` of the schema ``schema``, in document order."""
-    if not isinstance(schema, dict):
-        return
-    reference = schema.get("$ref")
-    if isinstance(reference, str):
-        yield reference
-    for keyword, value in schema.items():
-        if keyword in _SCHEMA_MAPS and isinstance(value, dict):
-            for member in value.values():
-                yield from _references(member)
-        elif keyword in _SCHEMA_LISTS and isinstance(value, list):
-            for item in value:
-                yield from _references(item)
-        elif keyword in _SCHEMA_SINGLE:
-            yield from _references(value)
-
-
-def _schema_file(context: Context, holder: Manifest, uri: str, reference: str) -> JsonValue | None:
-    """Return the schema file that ``reference``, in the document at ``uri``, names, if it is one.
-
-    The file is resolved as a file reference is, inside the package of ``holder``.
-    """
-    files = context.world.files_for(holder.source)
-    if files is None:
-        return None
-    directory = uri.removeprefix(BASE).rpartition("/")[0]
-    path = reference.partition("#")[0]
-    found = resolve_file(files, context.world.names, directory, holder.root, path)
-    if not isinstance(found, Found) or found.content is None:
-        return None
-    reading = read_json(found.content)
-    if not isinstance(reading, Parsed):
-        return None
-    schema = reading.value
-    if context.schemas.validate(schema, TYPE_REFERENCE) or check_profile(Type(schema)):
-        return None
-    return schema
-
-
-def _documents(context: Context, holder: Manifest, pointer: str) -> dict[str, JsonValue] | None:
-    """Return the type at ``pointer`` of ``holder`` and the schema files it reaches, by URI.
-
-    ``None`` when the type is not a profile schema or a reference reaches no schema file.
-    """
-    if not context.type_accepted(holder, pointer):
-        return None
-    documents: dict[str, JsonValue] = {BASE + holder.source: Type(holder.value, pointer).schema}
-    waiting = list(documents)
-    while waiting:
-        uri = waiting.pop()
-        for reference in _references(documents[uri]):
-            target = urldefrag(urljoin(uri, reference)).url
-            if target in documents:
-                continue
-            schema = _schema_file(context, holder, uri, reference)
-            if schema is None:
-                return None
-            documents[target] = schema
-            waiting.append(target)
-    return documents
-
-
-def documents_of(context: Context, holder: Manifest, pointer: str) -> dict[str, JsonValue] | None:
-    """Return the documents of the type at ``pointer`` of ``holder`` (``_documents``), cached."""
-    key = (documents_of, holder.source, pointer)
-    return context.memo(key, lambda: _documents(context, holder, pointer))
-
-
 @dataclass(frozen=True, slots=True)
 class Root:
     """The root schema of a type, its references followed, and its pointer in the manifest.
@@ -237,23 +155,12 @@ class Root:
 
 def type_root(context: Context, holder: Manifest, pointer: str) -> Root | None:
     """Return the root of the type at ``pointer`` of ``holder``; ``None`` when it is not used."""
-    documents = documents_of(context, holder, pointer)
-    if documents is None:
+    found = bundle(context, holder, pointer)
+    if found.type is None:
         return None
-    start = BASE + holder.source
-    uri, at = start, ""
-    schema = documents[uri]
-    followed: set[tuple[str, str]] = set()
-    while isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
-        if (uri, at) in followed:
-            return None
-        followed.add((uri, at))  # pragma: no mutate - a mutant loops for ever on a cycle
-        uri, at = urldefrag(urljoin(uri, str(schema["$ref"])))
-        try:
-            schema = Type(documents[uri], at).schema
-        except NoSchemaError:
-            return None
-    return Root(schema, pointer + at if uri == start else None)
+    root = found.type.follow()
+    in_file = definition_at(root.pointer) in found.carried
+    return Root(root.schema, None if in_file else pointer + root.pointer)
 
 
 def validate(
@@ -264,10 +171,11 @@ def validate(
     Their pointers point into ``value``. ``None`` when the type is not used or the validation is
     not decided.
     """
-    documents = documents_of(context, holder, pointer)
-    if documents is None:
+    found = bundle(context, holder, pointer).type
+    if found is None:
         return None
-    return context.schemas.validate_value(value, documents, BASE + holder.source)
+    uri = BASE + holder.source
+    return context.schemas.validate_value(value, {uri: found.document}, uri)
 
 
 def is_record(schema: JsonValue) -> bool:

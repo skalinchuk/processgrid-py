@@ -7,7 +7,7 @@ other rule. A dataset whose file does not resolve is the subject of ``PGV018`` a
 
 The input and expected output of a record are checked against the types of the target the suite
 names, where the reference resolves; a type that is not a profile schema, or that refers to a
-schema file, is not used.
+schema file that cannot be used, is not used.
 """
 
 from collections.abc import Iterator
@@ -17,20 +17,16 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import child
 from processgrid.core.documents import Parsed, read_json
-from processgrid.core.schema.types import Type
-from processgrid.core.validator.content import schema_files
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Found, Manifest
+from processgrid.core.validator.scope import signature
 
 DATASET = "/spec/dataset"
 """Where every rule of a dataset is reported."""
 
 RECORD = "schemas/evals/record.schema.json"
 """The schema of a record of a dataset."""
-
-EMPTY_INPUT: JsonObject = {"type": "object", "additionalProperties": False}
-"""The input type of an agent whose ``input`` is left out."""
 
 _ISO_4217 = (
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD "
@@ -167,17 +163,10 @@ def identifier_repeated(context: Context) -> Iterator[Finding]:
 
 def _declared(context: Context, target: Manifest, member: str) -> Declared | None:
     """Return the type ``member`` of ``target`` to check values against; ``None`` if not used."""
-    spec = _object(target.value["spec"])
-    if member not in spec:
-        # Only an agent's input may be left out: a target resolves only when its schema accepts
-        # it, and that requires an output.
-        return Declared(Type(EMPTY_INPUT))
-    pointer = child("/spec", member)
-    schema = Type(target.value, pointer).schema
-    if not context.type_accepted(target, pointer) or any(schema_files(schema)):
-        return None
-    # A type is a root schema: its references are resolved within it.
-    return Declared(Type(schema))
+    # An agent's input may be left out, which is the closed, empty object. A target resolves only
+    # when its schema accepts it, and that requires an output.
+    found = signature(context, target, member)
+    return None if found is None else Declared(found)
 
 
 @rule("PGV110", needs=["files"])

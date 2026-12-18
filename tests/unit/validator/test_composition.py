@@ -3,7 +3,7 @@
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.schema.types import Type
-from processgrid.core.validator.composition import Composer, compose, local, rewrite, spec_type
+from processgrid.core.validator.composition import Composer, compose, references, rewrite, spec_type
 
 
 def renamed(reference: str) -> str:
@@ -48,10 +48,17 @@ def test_only_the_keywords_that_hold_schemas_are_rewritten() -> None:
     assert rewrite(True, renamed) is True
 
 
-def test_a_schema_is_local_when_every_reference_names_a_definition_of_its_document() -> None:
-    assert local({"items": {"$ref": "#/$defs/id"}})
-    assert not local({"items": {"$ref": "vial.schema.json"}})
-    assert local({"type": "string"})
+def test_the_references_of_a_schema_skip_what_is_no_schema() -> None:
+    odd: JsonValue = {"properties": 1, "anyOf": 1, "items": 1, "$ref": 2, "const": {"$ref": "x"}}
+    assert list(references(odd)) == []
+    assert list(references([])) == []
+    names: JsonValue = {"propertyNames": {"$ref": "n.schema.json"}, "oneOf": [{"$ref": "#/x"}]}
+    assert list(references(names, "/t")) == [
+        ("/t/propertyNames/$ref", "n.schema.json"),
+        ("/t/oneOf/0/$ref", "#/x"),
+    ]
+    # From the root of the document unless another place is given.
+    assert list(references({"$ref": "#/x"})) == [("/$ref", "#/x")]
 
 
 def test_each_document_brings_its_definitions_under_a_prefix_of_its_own() -> None:
