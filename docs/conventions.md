@@ -47,7 +47,7 @@ Enforced by: `scripts/verify.sh mutation`, nightly in CI, one job per shard; a p
 - A message is written for the person who must fix the manifest; it never replaces the code as the thing a tool matches on.
 - An error inside the engine (a defect, not a fault of the input) is never reported as a diagnostic of the manifest.
 
-Enforced by: review, and by the conformance suite once it runs.
+Enforced by: review, and by the conformance suite.
 
 ## Dependencies
 
@@ -84,7 +84,7 @@ Enforced by: the tests of the checks (`tests/scripts/`, and the tests in `confor
 - Behaviour is defined by the specification and its conformance suite. A conformance case the engine cannot pass because the specification is wrong is reported to the specification, not worked around here: no special case for one case, no skipped case, no behaviour that departs from the text.
 - Data generated from the specification or vendored from it is never edited by hand. It is regenerated from the pinned release, or the specification is corrected.
 
-Enforced by: the conformance check, once it runs (100 % of the pinned suite), and review.
+Enforced by: the conformance check (100 % of the pinned suite), and review.
 
 ## Commits
 

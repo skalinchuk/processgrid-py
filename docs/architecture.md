@@ -97,7 +97,7 @@ These rules are checked by `scripts/verify.sh architecture`, which runs the impo
 
 ## Conformance
 
-The engine is tested against one pinned release of the ProcessGrid specification ([`conformance/spec-release.txt`](../conformance/spec-release.txt)). The conformance check downloads that release, verifies its digest, runs its whole conformance suite through the engine and fails unless every case passes; nothing is skipped. The check, and the eval slots beside it, are wired in [`conformance/`](../conformance/README.md) and in the conformance workflow, and become active once `scripts/verify.sh --list` names them. Until the engine can run the suite, they are skipped and say so.
+The engine is tested against one pinned release of the ProcessGrid specification ([`conformance/spec-release.txt`](../conformance/spec-release.txt)). The conformance check downloads that release, verifies its digest, runs its whole conformance suite through the engine and fails unless every case passes; nothing is skipped. The check is `scripts/verify.sh conformance`, one of the checks of every run of `scripts/verify.sh`; it and the eval slots beside it are wired in [`conformance/`](../conformance/README.md) and in the conformance workflow, and a slot runs once `scripts/verify.sh --list` names it.
 
 ## Quality controls
 
