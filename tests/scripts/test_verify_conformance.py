@@ -56,7 +56,14 @@ def repository(tmp_path: Path) -> Path:
     for selftest in selftests():
         write_case(spec, selftest, "selftest")
     write_case(spec, PASSING)
+    listed(root, str(PASSING["id"]))
     return root
+
+
+def listed(root: Path, *ids: str) -> None:
+    """Write the list of the cases that pass."""
+    lines = "".join(f"{each}\n" for each in ("# A comment.", *ids))
+    (root / "conformance" / "passing.txt").write_text(lines, encoding="utf-8")
 
 
 def verify(root: Path, *arguments: str) -> tuple[int, str]:
@@ -130,6 +137,26 @@ def test_a_suite_without_a_case_fails(repository: Path, *, pinned: bool) -> None
     status, out = verify(repository, *arguments(repository, pinned=pinned))
     assert status == 1, out
     assert "the suite has no case" in out
+
+
+@WAYS
+def test_a_suite_that_has_lost_a_case_fails(repository: Path, *, pinned: bool) -> None:
+    """The cases that are left pass, and the missing one is named."""
+    listed(repository, str(PASSING["id"]), "decide-lost")
+    status, out = verify(repository, *arguments(repository, pinned=pinned))
+    assert status == 1, out
+    assert "case decide-lost, listed in conformance/passing.txt, is not in the suite" in out
+    assert out.splitlines()[-1] == "conformance: FAIL"
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_list_without_a_case_fails(repository: Path, *, there: bool) -> None:
+    listed(repository)
+    if not there:
+        (repository / "conformance" / "passing.txt").unlink()
+    status, out = verify(repository, *arguments(repository, pinned=False))
+    assert status == 1, out
+    assert ("names no case" if there else "cannot read the list of cases") in out
 
 
 def test_a_release_that_cannot_be_fetched_fails(repository: Path) -> None:

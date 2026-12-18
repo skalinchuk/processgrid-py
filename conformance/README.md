@@ -48,7 +48,8 @@ After the runner has written the result, [`result.py`](result.py) fails unless:
 - it is a result for the pinned `specVersion`;
 - its totals agree with its cases;
 - every case of the suite (`conformance/cases/<type>/<id>.yaml` in the specification) has exactly one entry, and no other entry is present;
-- every entry has the outcome `pass`; a skipped case counts as not passed.
+- every entry has the outcome `pass`; a skipped case counts as not passed;
+- every case that [`passing.txt`](passing.txt) lists is in the suite, when `scripts/verify.sh conformance` calls it: a directory that has lost cases fails with the name of each, also when it is named by hand and no archive was checked.
 
 The check also fails when the runner exits with a non-zero status.
 

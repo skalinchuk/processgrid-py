@@ -94,7 +94,8 @@ check_spec_data() {
 # Conformance: the engine passes every case of the specification's suite. The runner writes the
 # result to the file named, and conformance/result.py, the judge that conformance/check.sh uses too,
 # fails unless it is complete and every case passed: one that failed, was skipped or ended in an
-# error fails the check.
+# error fails the check. A case that conformance/passing.txt lists and the suite does not have fails
+# it too, so a directory that has lost cases does not pass.
 #
 # Without arguments, as in the run of every check, conformance/check.sh fetches the pinned release
 # (PROCESSGRID_SPEC_ARCHIVE names a local copy of its archive) and calls this check with it; the
@@ -111,7 +112,7 @@ check_conformance() {
   local version
   version="$(sed -n 's/^version=//p' conformance/spec-release.txt)" || return 1
   run python scripts/conformance_runner.py "$1" "$2" || return 1
-  run python conformance/result.py "$2" "$version" "$1"
+  run python conformance/result.py "$2" "$version" "$1" conformance/passing.txt
 }
 
 # Progress towards conformance: the specification pinned in conformance/spec-release.txt is

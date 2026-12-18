@@ -10,6 +10,9 @@ uses any other keyword fails the check rather than being half applied. Then the 
 adds the rules a schema cannot express: the totals agree with the cases, the result is
 for the pinned version, every case of the suite has exactly one entry, and every
 entry passed. A skipped case counts as not passed.
+
+The suite is the one of the directory, which may have lost cases. With a file that
+lists cases, one id per line, each of them has to be in the suite too.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from typing import cast
 
 OUTCOMES = ("pass", "fail", "skip", "error")
 CASE_ID = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
-ARGS = 3
+ARGS = (3, 4)
 SCHEMA = Path("conformance") / "result.schema.json"
 
 
@@ -307,6 +310,19 @@ def suite_ids(spec_dir: Path) -> set[str]:
     return {path.stem for path in cases.glob("*/*.yaml")}
 
 
+def listed_problems(listed: Path, suite: set[str]) -> list[str]:
+    """Return why the suite does not hold every case that the file ``listed`` names."""
+    try:
+        lines = [line.strip() for line in listed.read_text("utf-8").splitlines()]
+    except (OSError, UnicodeDecodeError) as error:
+        return [f"cannot read the list of cases {listed}: {error}"]
+    ids = [line for line in lines if line and not line.startswith("#")]
+    if not ids:
+        return [f"the list of cases {listed} names no case"]
+    missing = sorted(set(ids) - suite)
+    return [f"case {i}, listed in {listed}, is not in the suite" for i in missing]
+
+
 def problems_of(data: dict[str, object], version: str, suite: set[str]) -> list[str]:
     """Return every reason the result is not a complete, passing result."""
     problems: list[str] = []
@@ -350,14 +366,16 @@ def problems_of(data: dict[str, object], version: str, suite: set[str]) -> list[
 
 
 def main(argv: list[str]) -> int:
-    """Check ``<result-file> <pinned-version> <spec-dir>``."""
-    if len(argv) != ARGS:
+    """Check ``<result-file> <pinned-version> <spec-dir> [<list-of-cases>]``."""
+    if len(argv) not in ARGS:
         print(
-            "usage: result.py <result-file> <pinned-version> <spec-dir>",
+            "usage: result.py <result-file> <pinned-version> <spec-dir>"
+            " [<list-of-cases>]",
             file=sys.stderr,
         )
         return 2
     result_file, version, spec_dir = Path(argv[0]), argv[1], Path(argv[2])
+    suite = suite_ids(spec_dir)
     try:
         raw: object = json.loads(result_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -365,7 +383,9 @@ def main(argv: list[str]) -> int:
         return 1
     data = as_dict(raw)
     problems = schema_problems(raw, spec_dir)
-    problems += problems_of(data, version, suite_ids(spec_dir))
+    problems += problems_of(data, version, suite)
+    for listed in argv[3:]:
+        problems += listed_problems(Path(listed), suite)
     total = len(as_list(data.get("cases")))
     passed = sum(
         1 for c in as_list(data.get("cases")) if as_dict(c).get("outcome") == "pass"

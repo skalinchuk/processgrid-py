@@ -48,7 +48,7 @@ A slot runs once `scripts/verify.sh --list` names it, and is skipped until then.
 | Slot | Command | The engine provides |
 | --- | --- | --- |
 | Progress: the cases listed in `conformance/passing.txt` keep passing | `scripts/verify.sh conformance-progress [--update]` | the check itself |
-| Conformance, 100 % of the pinned specification's suite | `conformance/check.sh conformance [<result-file>]` | `scripts/verify.sh conformance [<spec-dir> <result-file>]`: without arguments, the whole suite of the pinned release, fetched; with them, the suite of the specification unpacked in `<spec-dir>`, judged for the pinned version, its result written to `<result-file>` |
+| Conformance, 100 % of the pinned specification's suite | `conformance/check.sh conformance [<result-file>]` | `scripts/verify.sh conformance [<spec-dir> <result-file>]`: without arguments, the whole suite of the pinned release, fetched; with them, the suite of the specification unpacked in `<spec-dir>`, judged for the pinned version, its result written to `<result-file>`; a suite that lacks a case of `conformance/passing.txt` fails |
 | Evals, per-suite thresholds | `conformance/check.sh evals` | `scripts/verify.sh evals` (`pg eval`) |
 | Authoring evals, no regression | `conformance/check.sh authoring-evals` | `scripts/verify.sh authoring-evals` |
 
