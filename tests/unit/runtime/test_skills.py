@@ -319,6 +319,18 @@ def test_a_prompt_is_one_call_of_a_model(tmp_path: Path) -> None:
     assert request.parameters == {"temperature": 0}
 
 
+def test_a_variable_without_a_value_leaves_no_text(tmp_path: Path) -> None:
+    package = prompt("[{{note}}] [{{mass}}]", {"note": "${ input.note }", "mass": "1"})
+    for each in package.manifests:
+        if each["kind"] in ("Skill", "Process"):
+            spec = each["spec"]
+            assert isinstance(spec, dict)
+            spec["input"] = {**record(note=TEXT), "required": []}
+    models = Answers(["fine"])
+    assert run(package, tmp_path, {}, models=models)["output"] == "fine"
+    assert models.requests[0].instructions == "[] [1]"
+
+
 @pytest.mark.parametrize(
     ("answer", "kind"),
     [

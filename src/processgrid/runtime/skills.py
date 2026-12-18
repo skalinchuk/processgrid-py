@@ -297,11 +297,12 @@ class Skills:
             input_variables(context, skill),
             {"input": invocation.input},
         )
-        # The value of an object is an object; every variable is one that is certain to be there.
+        # The value of an object is an object.
         assert isinstance(values, dict)  # noqa: S101 - see above
         texts = {name: _prompt_text(values[name]) for name in values}
         template = place.deployment.content(callee.pin).text(implementation["template"])
-        prompt = PLACEHOLDER.sub(lambda match: texts[match.group(1)], template)
+        # A variable that reads an optional field which is absent has no value, and no text.
+        prompt = PLACEHOLDER.sub(lambda match: texts.get(match.group(1), ""), template)
         local = str(member(implementation, "model")["connection"])
         connection = self.model_connection(place, local)
         request = prompt_request(
