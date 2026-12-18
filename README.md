@@ -133,7 +133,7 @@ pg run packages/sample-reception sample-request \
   --answers tests/data/worked/urgent.answers.yaml
 ```
 
-`packages` is the directory `examples/packages` of the specification release. `pg run` never calls a model or waits for a person: `--responses` holds what models answered and what skills written for another runtime returned, and `--answers` what people decide. A skill that the engine cannot run itself needs a recording even when the run does not reach it. The files are described in [`processgrid.cli.recordings`](src/processgrid/cli/recordings.py). An answer that is missing ends the run.
+`packages` is the directory `examples/packages` of the specification release. `pg run` never calls a model or waits for a person: `--responses` holds what models answered and what skills written for another runtime returned, and `--answers` what people decide; a recording has one result, and one without any, or with several, is refused with its place. A skill that the engine cannot run itself needs a recording even when the run does not reach it. The files are described in [`processgrid.cli.recordings`](src/processgrid/cli/recordings.py). The run ends when it waits for people and no answer is left that fits any open task or approval.
 
 | Code | Standard output | Meaning |
 |---|---|---|

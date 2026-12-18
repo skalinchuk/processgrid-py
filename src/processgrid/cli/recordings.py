@@ -1,7 +1,8 @@
 """The files that ``pg run`` is given: the input, the recorded responses and the answers.
 
 Each is one document of YAML or JSON. Nothing in them is guessed: a member that is not known, or a
-value of the wrong kind, is refused with its place before the process is started.
+value of the wrong kind, is refused with its place before the process is started. So is a response
+that says nothing, or more than one thing.
 
 Responses::
 
@@ -32,8 +33,9 @@ Answers::
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar, Self
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from processgrid.adapters.memory import RecordedModelResponse, RecordedSkillResult
 from processgrid.cli.reading import PathError
@@ -68,9 +70,23 @@ class _ToolCall(ClosedModel):
 
 
 class _Result(ClosedModel):
+    results: ClassVar[tuple[str, ...]] = ("output", "error")
+    """The members of which a recording has one."""
+
     input: JsonValue = None
     output: JsonValue = None
     error: _Error | None = None
+
+    @model_validator(mode="after")
+    def _has_one_result(self) -> Self:
+        names = {field.alias or name: name for name, field in type(self).model_fields.items()}
+        written = [each for each in self.results if names[each] in self.model_fields_set]
+        if len(written) != 1:
+            has = " and ".join(written) or "none"
+            raise ValueError(f"it needs one of {', '.join(self.results)}, and has {has}")
+        if written != ["output"] and not getattr(self, names[written[0]]):
+            raise ValueError(f"its {written[0]} is empty")
+        return self
 
     def value(self, name: str) -> JsonValue | Absent:
         """Return the member ``name``, ``ABSENT`` when it was not written."""
@@ -92,6 +108,8 @@ class _Result(ClosedModel):
 
 
 class _Model(_Result):
+    results: ClassVar[tuple[str, ...]] = ("output", "toolCalls", "error")
+
     caller: str
     turn: int | None = None
     tool_calls: tuple[_ToolCall, ...] = Field(default=(), alias="toolCalls")
