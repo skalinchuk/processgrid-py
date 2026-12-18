@@ -29,10 +29,10 @@ from dataclasses import dataclass, replace
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, split
 from processgrid.core.documents import Parsed, read_json
+from processgrid.core.schema.composition import DEFINITIONS, references, rewrite
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import NoSchemaError, Type
 from processgrid.core.schema.validation import TYPE_REFERENCE
-from processgrid.core.validator.composition import DEFINITIONS, references, rewrite
 from processgrid.core.validator.content import normalise, referred_paths
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.resolve import Found, Manifest, Outside

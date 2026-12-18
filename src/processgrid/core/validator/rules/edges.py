@@ -23,10 +23,10 @@ from processgrid.core.cel.types import (
 )
 from processgrid.core.diagnostics import child
 from processgrid.core.schema.assignability import assignable
+from processgrid.core.schema.composition import Composer, compose, spec_type
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import NotAssignable, OverLimit, Verdict
 from processgrid.core.validator.checked import ANYTHING, Variables, record, value_type
-from processgrid.core.validator.composition import spec_type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.graphs import Step, as_list
 from processgrid.core.validator.registry import Finding, rule
@@ -254,11 +254,37 @@ def _agent_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
         yield Edge(manifest.source, pointer, verdict, Type(VERDICT), "the verdict type")
 
 
+def _metric_input(context: Context, manifest: Manifest) -> Type | None:
+    """Return the input of a metric for the target of the suite ``manifest``.
+
+    It is the schema of the input of a metric, with the types of the target in their places.
+    ``None`` when the target does not resolve or a type of it may not be used.
+    """
+    target = context.target(manifest, "/spec/target/uses")
+    given, returned = _input(context, target), _output(context, target)
+    if given is None or returned is None:
+        return None
+    contract = spec_type(context.schemas, METRIC_INPUT)
+
+    def build(composer: Composer) -> JsonValue:
+        def put(member: str, types: JsonObject) -> JsonObject:
+            schema = _object(composer.embed(contract.child("properties", member).follow()))
+            return {**schema, "properties": {**_object(schema["properties"]), **types}}
+
+        root = _object(composer.embed(contract))
+        output = composer.embed(returned)
+        case = put("case", {"input": composer.embed(given), "expected": output})
+        observation = put("observation", {"output": output})
+        return {**root, "properties": {"case": case, "observation": observation}}
+
+    return compose(build)
+
+
 def _suite_edges(context: Context, manifest: Manifest) -> Iterator[Edge]:
+    contract = _metric_input(context, manifest)
     for metric in _object(_spec(manifest).get("metrics")):
         pointer = child(child("/spec/metrics", metric), "uses")
         called = context.target(manifest, pointer)
-        contract = spec_type(context.schemas, METRIC_INPUT)
         yield Edge(
             manifest.source, pointer, contract, _input(context, called), "the metric's input"
         )

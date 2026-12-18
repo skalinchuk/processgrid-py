@@ -16,8 +16,8 @@ from collections.abc import Iterator, Mapping
 from processgrid.core._json import JsonValue
 from processgrid.core.digests import manifest_digest, package_digest
 from processgrid.core.documents import Parsed, read_json
+from processgrid.core.schema.composition import references
 from processgrid.core.schema.types import Type
-from processgrid.core.validator.composition import references
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.resolve import Found, Manifest, Package, resolve_file
 from processgrid.core.validator.world import nearest_root

@@ -8,6 +8,7 @@ in the profile: it is not an error until an expression reads a value of it (``PG
 from dataclasses import dataclass
 
 from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.schema.composition import Composer, compose
 from processgrid.core.schema.types import NoSchemaError, Type
 
 
@@ -382,16 +383,21 @@ def _tag_value(schema: JsonObject, tag: str) -> str | None:
 # --- From profile types back to JSON Schema ------------------------------------------------------
 
 
+def _followed(position: Type) -> Type:
+    """Return the schema that the reference at ``position`` leads to, or itself without one."""
+    try:
+        return position.follow()
+    except NoSchemaError:
+        return position
+
+
 def export(position: Type) -> JsonValue:
     """Return the schema at ``position`` as a document of its own.
 
     A top-level reference is resolved; when the schema refers to definitions of its document, the
     ``$defs`` of the document are carried with it, so that its references still resolve.
     """
-    try:
-        target = position.follow()
-    except NoSchemaError:
-        target = position
+    target = _followed(position)
     schema = target.schema
     root = target.document
     if isinstance(schema, dict) and isinstance(root, dict) and "$defs" in root and refers(schema):
@@ -419,36 +425,50 @@ _SCALAR_SCHEMAS: dict[str, JsonObject] = {
 }
 
 
-def to_schema(found: PType) -> JsonValue:  # noqa: PLR0911 - one return for each case
-    """Return the JSON Schema of ``found``, without bounds, as the profile converts types."""
+def to_schema(found: PType) -> JsonValue:
+    """Return the JSON Schema of ``found``, without bounds, as the profile converts types.
+
+    It is a document of its own: the definitions that an ``Untyped`` part refers to are its own,
+    wherever the part lies.
+    """
+    if isinstance(found, Untyped):
+        return export(found.position)
+    return compose(lambda composer: _converted(found, composer)).document
+
+
+def _converted(found: PType, composer: Composer) -> JsonValue:  # noqa: PLR0911 - one for each case
+    """Return the schema of ``found`` as a part of the document that ``composer`` writes."""
     match found:
         case Scalar(name=name):
             return dict(_SCALAR_SCHEMAS[name])
         case Enum(values=values):
             return {"type": "string", "enum": list(values)}
         case ListOf(element=element):
-            return {"type": "array", "items": to_schema(element)}
+            return {"type": "array", "items": _converted(element, composer)}
         case EmptyList():
             return {"type": "array", "maxItems": 0}
         case MapOf(value=value):
-            return {"type": "object", "additionalProperties": to_schema(value)}
+            return {"type": "object", "additionalProperties": _converted(value, composer)}
         case Object():
-            return _object_schema(found)
+            return _object_schema(found, composer)
         case Union(tag=tag):
             schemas: list[JsonValue] = [
-                _variant_schema(tag, value, variant) for value, variant in found.live()
+                _variant_schema(tag, value, variant, composer) for value, variant in found.live()
             ]
             return schemas[0] if len(schemas) == 1 else {"oneOf": schemas}
         case Nullable(inner=inner):
-            return _nullable_schema(inner)
+            return _nullable_schema(inner, composer)
         case Untyped(position=position):
-            return export(position)
+            part = _followed(position)
+            return composer.embed(part) if refers(part.schema) else part.schema
         case Error():
             return {}
 
 
-def _object_schema(found: Object) -> JsonObject:
-    properties: JsonObject = {name: to_schema(field.type) for name, field in found.fields}
+def _object_schema(found: Object, composer: Composer) -> JsonObject:
+    properties: JsonObject = {
+        name: _converted(field.type, composer) for name, field in found.fields
+    }
     schema: JsonObject = {"type": "object", "properties": properties}
     required: list[JsonValue] = [name for name, field in found.fields if field.required]
     if required:
@@ -457,22 +477,22 @@ def _object_schema(found: Object) -> JsonObject:
     return schema
 
 
-def _variant_schema(tag: str, value: str, variant: Object) -> JsonObject:
-    schema = _object_schema(variant)
+def _variant_schema(tag: str, value: str, variant: Object, composer: Composer) -> JsonObject:
+    schema = _object_schema(variant, composer)
     properties = schema["properties"]
     assert isinstance(properties, dict)  # noqa: S101 - written just above
     properties[tag] = {"type": "string", "const": value}
     return schema
 
 
-def _nullable_schema(inner: PType) -> JsonValue:
+def _nullable_schema(inner: PType, composer: Composer) -> JsonValue:
     if isinstance(inner, Enum):
         return {"type": ["string", "null"], "enum": [*inner.values, None]}
-    schema = to_schema(inner)
+    schema = _converted(inner, composer)
     assert isinstance(schema, dict)  # noqa: S101 - every type but a nullable one has an object schema
     if isinstance(inner, Union) and len(inner.live()) > 1:
         branches = schema["oneOf"]
-        assert isinstance(branches, list)  # noqa: S101 - written by to_schema
+        assert isinstance(branches, list)  # noqa: S101 - written by _converted
         return {"oneOf": [*branches, {"type": "null"}]}
     kind = schema.get("type")
     return {**schema, "type": [kind, "null"]}

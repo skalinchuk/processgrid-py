@@ -20,11 +20,11 @@ from processgrid.cli.report import dump_json
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import child, split
 from processgrid.core.documents import Parsed, read_document
+from processgrid.core.schema.composition import rewrite
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import TYPE_REFERENCE
 from processgrid.core.validator import World, validate
-from processgrid.core.validator.composition import rewrite
 
 DIGESTS = frozenset({"PGV058", "PGV059", "PGV074", "PGV075"})
 """The rules of digests and of what they cover, which change with the bytes of the files."""

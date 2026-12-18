@@ -25,6 +25,7 @@ from processgrid.core.cel.ast import ListLit
 from processgrid.core.cel.templates import Form, Whole
 from processgrid.core.cel.types import is_list
 from processgrid.core.diagnostics import child
+from processgrid.core.schema.composition import Composer, compose, spec_type
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import TYPE_REFERENCE
@@ -38,7 +39,6 @@ from processgrid.core.validator.checked import (
     record,
     value_type,
 )
-from processgrid.core.validator.composition import Composer, compose, spec_type
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.extensions import available
 from processgrid.core.validator.graphs import (

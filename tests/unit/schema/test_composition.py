@@ -2,8 +2,8 @@
 
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.schema.composition import Composer, compose, references, rewrite, spec_type
 from processgrid.core.schema.types import Type
-from processgrid.core.validator.composition import Composer, compose, references, rewrite, spec_type
 
 
 def renamed(reference: str) -> str:

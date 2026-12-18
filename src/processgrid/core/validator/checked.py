@@ -18,8 +18,8 @@ from processgrid.core.cel import Checked, Rejected, check
 from processgrid.core.cel.ast import Expr, Ident, Index, Literal, Select, parts
 from processgrid.core.cel.templates import Form, Template, Whole, read
 from processgrid.core.diagnostics import child
+from processgrid.core.schema.composition import Composer, compose
 from processgrid.core.schema.types import Type
-from processgrid.core.validator.composition import Composer, compose
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.resolve import Manifest
 

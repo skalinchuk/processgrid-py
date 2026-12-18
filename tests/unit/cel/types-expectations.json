@@ -1734,24 +1734,24 @@
           "type": "object",
           "properties": {
             "next": {
-              "$ref": "#/$defs/N"
+              "$ref": "#/$defs/t0.N"
             }
           },
-          "additionalProperties": false,
-          "$defs": {
-            "N": {
-              "type": "object",
-              "properties": {
-                "next": {
-                  "$ref": "#/$defs/N"
-                }
-              },
-              "additionalProperties": false
-            }
-          }
+          "additionalProperties": false
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "$defs": {
+        "t0.N": {
+          "type": "object",
+          "properties": {
+            "next": {
+              "$ref": "#/$defs/t0.N"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
     }
   },
   {
