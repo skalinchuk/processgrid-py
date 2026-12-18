@@ -94,12 +94,10 @@ def _unique_items(
     _validator: object, unique: object, instance: object, _schema: object
 ) -> Iterator[ValidationError]:
     # The library compares every two items that it cannot sort, which takes the square of the time.
-    if (
-        unique is True
-        and isinstance(instance, list)
-        and _has_equal(cast("list[JsonValue]", instance))
-    ):
-        yield ValidationError("two items are equal")  # pragma: no mutate - only validity is read
+    if unique is True and isinstance(instance, list):
+        items = cast("list[JsonValue]", instance)  # pragma: no mutate - for the checkers only
+        if _has_equal(items):
+            yield ValidationError("two items are equal")  # pragma: no mutate - only validity counts
 
 
 _Validator = create(

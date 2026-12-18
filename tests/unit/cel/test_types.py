@@ -198,6 +198,53 @@ def test_the_schema_of_a_type(found: PType, schema: JsonValue) -> None:
     assert to_schema(found) == schema
 
 
+PAIR: JsonObject = {"type": "array", "prefixItems": [{"$ref": "#/$defs/Item"}], "items": False}
+"""A list without a type of the profile, which refers to a definition of its document."""
+PAIRS = Untyped(Type({**PAIR, "$defs": {"Item": {"type": "integer"}}}))
+HELD: JsonObject = {**PAIR, "prefixItems": [{"$ref": "#/$defs/t0.Item"}]}
+
+
+def _variant(tag: str) -> Object:
+    pair = Field(PAIRS, required=True)
+    return Object((("k", Field(Enum((tag,)), required=True)), ("pair", pair)))
+
+
+def _held(tag: str) -> JsonObject:
+    return {
+        "type": "object",
+        "properties": {"k": {"type": "string", "const": tag}, "pair": HELD},
+        "required": ["k", "pair"],
+        "additionalProperties": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("found", "schema"),
+    [
+        (MapOf(PAIRS), {"type": "object", "additionalProperties": HELD}),
+        (Nullable(ListOf(PAIRS)), {"type": ["array", "null"], "items": HELD}),
+        (
+            Union("k", (("a", _variant("a")), ("b", _variant("b")))),
+            {"oneOf": [_held("a"), _held("b")]},
+        ),
+    ],
+)
+def test_a_schema_holds_the_definitions_of_its_parts(found: PType, schema: JsonObject) -> None:
+    """A part without a type of the profile keeps its references, wherever it lies."""
+    assert to_schema(found) == {**schema, "$defs": {"t0.Item": {"type": "integer"}}}
+
+
+def test_a_part_that_refers_to_nothing_brings_no_definitions() -> None:
+    plain: JsonObject = {"type": "array", "prefixItems": [{"type": "string"}], "items": False}
+    document: JsonObject = {
+        "type": "object",
+        "properties": {"plain": plain},
+        "$defs": {"Item": {"type": "integer"}},
+    }
+    part = Untyped(Type(document).child("properties", "plain"))
+    assert to_schema(ListOf(part)) == {"type": "array", "items": plain}
+
+
 def test_exporting_a_schema_carries_its_definitions_where_it_refers_to_them() -> None:
     document: JsonValue = {
         "type": "object",

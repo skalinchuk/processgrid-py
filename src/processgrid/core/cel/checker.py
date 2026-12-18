@@ -1045,9 +1045,7 @@ class _Checker:
             return FAILED
         if expr.name == "map":
             made = ListOf(result.type)
-            return Result(
-                made, None if isinstance(found, MapOf) else _mapped(receiver.declared, made)
-            )
+            return Result(made, _mapped(receiver.declared, made))
         if result.type != BOOL:
             return self.condition(body, result, "{}")
         if expr.name != "filter":

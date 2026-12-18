@@ -447,6 +447,18 @@ def test_a_metric_takes_the_types_of_the_target(
     assert where(found) == ([] if fits else [("PGV021", pointer, "e.yaml")])
 
 
+def test_a_metric_takes_the_other_members_of_a_case_as_the_specification_types_them() -> None:
+    """Only the input and the outputs have the types of the target: an identifier is a text."""
+    score = record({"score": {"type": "number", "minimum": 0, "maximum": 1}})
+    case = record({"id": {"type": "integer"}, "input": {}, "expected": {}, "metadata": {}}, ["id"])
+    files: dict[str, JsonValue] = {
+        "e.yaml": suite("judge@^1"),
+        "j.yaml": skill("judge", record({"case": case, "observation": {}}), score),
+        "a.yaml": agent([]),
+    }
+    assert where(check(files)) == [("PGV021", "/spec/metrics/plausible/uses", "e.yaml")]
+
+
 def test_a_metric_of_a_target_that_gives_no_types_is_checked_for_its_score_only() -> None:
     files: dict[str, JsonValue] = {
         "e.yaml": suite("wide@^1"),
