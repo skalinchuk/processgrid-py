@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
 from tests.unit.runtime.bench import (
@@ -19,8 +21,9 @@ from tests.unit.runtime.bench import (
 )
 from tests.unit.runtime.test_agents import agent_package
 
+from processgrid.authoring import addition_of, skill
 from processgrid.core._json import JsonObject
-from processgrid.runtime.deployment import Deployment, InvalidPackageError, Support, load
+from processgrid.runtime.deployment import Addition, Deployment, InvalidPackageError, Support, load
 from processgrid.runtime.directories import PathError
 
 STEPS: JsonObject = {"weigh": call("weigh"), "done": done("weigh")}
@@ -209,6 +212,53 @@ def test_a_secret_that_is_not_there(tmp_path: Path) -> None:
 
     assert codes(deployment, Support(runs_none, lambda _: False, secret)) == []
     assert asked == ["lab/lims"]
+
+
+class Vial(TypedDict):
+    vial: str
+
+
+def weigh_two(sample: Vial) -> str:
+    """Weigh a vial."""
+    return f"two {sample['vial']} "
+
+
+def weigh_three(sample: Vial) -> str:
+    """Weigh a vial otherwise."""
+    return f"three {sample['vial']}"
+
+
+def added(version: str, function: Callable[[Vial], str]) -> Addition:
+    """Return the skill ``weigh`` in ``version``, which is ``function``."""
+    return addition_of(skill(name="weigh", version=version, effects=[])(function))
+
+
+def test_a_skill_from_python_is_of_one_version(tmp_path: Path) -> None:
+    """Another version of it, on the disk or from Python too, keeps its own code."""
+    steps: JsonObject = {
+        version: {**call("weigh", after=after), "uses": f"weigh@{version[1]}.0.0"}
+        for version, after in (("v1", "v2"), ("v2", "v3"), ("v3", "done"))
+    }
+    outputs = "${ steps.v1.output + steps.v2.output + steps.v3.output }"
+    steps["done"] = {"kind": "end", "output": outputs}
+    package = Package([code_skill("weigh"), process(steps)], "def weigh(i):\n    return 'disk '\n")
+    root = package.write(tmp_path)
+
+    async def main() -> None:
+        additions = [added("2.0.0", weigh_two), added("3.0.0", weigh_three)]
+        deployment = await load(root, additions=additions)
+        bench = Bench()
+        final = await bench.final(await bench.start(deployment))
+        assert final["output"] == "disk two V-1 three V-1"
+
+        for twice in (
+            [added("2.0.0", weigh_two), added("2.0.0", weigh_three)],
+            [added("1.0.0", weigh_two)],
+        ):
+            with pytest.raises(InvalidPackageError, match="weigh"):
+                await load(root, additions=twice)
+
+    asyncio.run(main())
 
 
 def test_the_newest_version_of_a_process_is_the_last(tmp_path: Path) -> None:

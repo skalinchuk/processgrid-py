@@ -73,9 +73,10 @@ class Addition:
     function: SkillCode
 
     @property
-    def name(self) -> str:
-        """The name of the skill."""
-        return str(member(self.manifest, "metadata")["name"])
+    def skill(self) -> tuple[str, str]:
+        """The name and the version of the skill."""
+        metadata = member(self.manifest, "metadata")
+        return str(metadata["name"]), str(metadata["version"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,9 +453,10 @@ def _accepted(
     )
     documents = [*world.documents, *([document] if document else [])]
     files = dict(world.files or {})
-    for addition in additions:
+    for number, addition in enumerate(additions, start=1):
         # The digest keys a file by its path from the manifest, so the directory is not part of it.
-        folder = f"{root}/(python)/{addition.name}"
+        # Each has its own: validation refuses two of one name and version.
+        folder = f"{root}/(python)/{number}-{addition.skill[0]}"
         documents.append(Document(f"{folder}/skill.yaml", Parsed(addition.manifest)))
         files.update({f"{folder}/{path}": content for path, content in addition.files.items()})
     world = replace(world, documents=tuple(documents), files=files)
@@ -503,10 +505,10 @@ def _load(directory: Path, wanted: str | None, additions: Sequence[Addition]) ->
         # The descriptor is a link that leads nowhere, or a manifest of another kind.
         raise PathError(str(problem)) from problem
     found = _loaded(packages, root, context, environment)
-    functions = {addition.name: addition.function for addition in additions}
+    functions = {addition.skill: addition.function for addition in additions}
     contents = {
-        identity: replace(content, function=functions[identity[2]])
-        if identity[:2] == ("Skill", found.name) and identity[2] in functions
+        identity: replace(content, function=functions[identity[2:]])
+        if identity[:2] == ("Skill", found.name) and identity[2:] in functions
         else content
         for identity, content in found.contents.items()
     }
