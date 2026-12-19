@@ -470,6 +470,25 @@ def test_a_metric_of_a_target_that_gives_no_types_is_checked_for_its_score_only(
     ]
 
 
+@pytest.mark.parametrize("member", ["input", "output"])
+def test_a_metric_of_a_target_with_one_unusable_type_is_checked_for_its_score_only(
+    member: str,
+) -> None:
+    target = agent([])
+    spec = target["spec"]
+    assert isinstance(spec, dict)
+    spec[member] = {"$ref": "#/$defs/none"}
+    files: dict[str, JsonValue] = {
+        "e.yaml": suite("wide@^1"),
+        "w.yaml": skill("wide", record({"case": {}}), REG),
+        "a.yaml": target,
+    }
+    assert where(check(files)) == [
+        ("PGV006", f"/spec/{member}/$ref", "a.yaml"),
+        ("PGV021", "/spec/metrics/plausible/uses", "e.yaml"),
+    ]
+
+
 def test_an_edge_the_engine_cannot_decide_is_reported_as_such(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
