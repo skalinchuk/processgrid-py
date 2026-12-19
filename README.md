@@ -255,7 +255,7 @@ A benchmark that the baseline does not name yet (a new one, or every one before 
 
 ### Mutation testing
 
-`mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel) and scores each shard of the core on its own. A shard is a sub-package of `processgrid.core` that holds code (`canonical`, `cel`, `diagnostics`, `digests`, `documents`, `interpreter`, `model`, `schema`, `validator`), or `core` for the modules directly in `processgrid.core`; `scripts/mutation_gate.py shards` lists them.
+`mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel; the properties on the same examples in every run) and scores each shard of the core on its own. A shard is a sub-package of `processgrid.core` that holds code (`canonical`, `cel`, `diagnostics`, `digests`, `documents`, `interpreter`, `model`, `schema`, `validator`), or `core` for the modules directly in `processgrid.core`; `scripts/mutation_gate.py shards` lists them.
 
 ```sh
 scripts/verify.sh mutation                     # the modules of the core changed against the default branch, or every shard

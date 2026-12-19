@@ -200,7 +200,10 @@ check_mutation() {
   }
   mapfile -t patterns <<<"$selected"
   rm -rf mutants
-  run mutmut run --max-children "${MUTATION_WORKERS:-2}" "${patterns[@]}" >reports/mutation.log 2>&1 || {
+  # The property tests draw the same examples in every run, as on CI: whether a mutant is killed
+  # must not depend on luck.
+  HYPOTHESIS_PROFILE="${HYPOTHESIS_PROFILE:-ci}" run mutmut run \
+    --max-children "${MUTATION_WORKERS:-2}" "${patterns[@]}" >reports/mutation.log 2>&1 || {
     tail -n 30 reports/mutation.log
     return 1
   }
