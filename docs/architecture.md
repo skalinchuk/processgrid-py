@@ -30,10 +30,10 @@ The asynchronous protocols (`typing.Protocol`) through which the runtime reaches
 
 | Port | What it is for |
 |---|---|
-| `StateStore` | Keeping the history of each run: events are appended, read, and replaced once by their reduced form |
+| `StateStore` | Keeping the history of each run: events are appended, read, and replaced once by their reduced form, beside which the result is kept until the run that waits for it has recorded it |
 | `Timers` | The time, and being called when a time is reached |
 | `ModelProvider` | One call of a model: the conversation in, an output or tool calls out |
-| `SkillExecutor` | Running a skill whose code the engine does not run itself |
+| `SkillExecutor` | Running a skill whose code the engine does not run itself, with the connections that it declares; a `SkillReplay` gives back recorded results and is given none |
 | `SecretStore` | The value of a secret by its name |
 | `Telemetry` | What happened in a run, for whoever watches it |
 
@@ -49,13 +49,14 @@ Executes runs in-process. It is the only layer that drives the core in a loop: i
 |---|---|
 | `directories`, `deployment` | Reading a package and those beside it, validating them, and pinning every manifest by its digest |
 | `executor`, `ledger` | The loop of a run: commands, deliveries with their idempotency keys, timers, results, and the runs that a run starts |
+| `redelivery` | Making a call again, with the same idempotency key, that nothing has answered |
 | `skills`, `code`, `functions`, `conversation`, `called` | Running a skill by its implementation, and the conversation that the model of an agent is given |
 | `people` | Tasks and approvals: who may answer them, and with what |
 | `capture`, `redaction` | Reducing payloads as the environment says, and replacing the values of secrets |
 
 A run ends in one final event, whatever user code does: an exception, an output of the wrong type and a timeout are typed failures, and a result that arrives after its step was given up is dropped. What a caller says is checked before the run is touched, so a mistake in it is the caller's and not one of the run. The values of secrets are replaced in everything that comes from outside before it goes any further: into a history, an error or telemetry, into the next element of a composite skill, or into the prompt of a model.
 
-An agent or a process that is called as a skill gets a run of its own, and so does a subprocess. Giving the call up cancels that run, also while it is still being created. Its history keeps its payloads in full until the run that waits for it has recorded the result, so that an engine that stops between the two finds it after a restart; only then is it reduced. Every copy that leaves the store is reduced before.
+An agent or a process that is called as a skill gets a run of its own, and so does a subprocess. Giving the call up cancels that run, also while it is still being created. Its history is reduced as soon as it ends; only its result is kept in full, beside the history, until the run that waits for it has recorded it, so that an engine that stops between the two finds it after a restart. A run counts as ended when the child runs it started are in the store, and a run is taken up again only with the very content that it is pinned to. Every copy that leaves the store is reduced before.
 
 ### Authoring in Python: `processgrid.authoring`
 
