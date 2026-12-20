@@ -96,6 +96,15 @@ def as_json(value: object, what: str) -> JsonValue:
         ) from None
 
 
+def _replays(executor: SkillExecutor | None) -> bool:
+    return isinstance(executor, SkillReplay) and bool(executor.replays)
+
+
+def _own(connections: Mapping[str, Connection]) -> dict[str, Connection]:
+    """Return a copy of ``connections`` for one delivery, which may change what it is given."""
+    return deepcopy(dict(connections))
+
+
 def _prompt_text(value: JsonValue) -> str:
     """Return the text that a variable of a prompt puts in the place of a placeholder."""
     match value:
@@ -160,7 +169,7 @@ class Skills:
 
     def replays(self, package: str, name: str) -> bool:
         """Whether recorded results stand for the skill, so that nothing executes it."""
-        return isinstance(self.executor(package, name), SkillReplay)
+        return _replays(self.executor(package, name))
 
     async def find(self, full: str) -> str | None:
         """Return the value that the store has under the name ``full``, to see whether it does."""
@@ -232,11 +241,12 @@ class Skills:
         self, executor: SkillExecutor, place: Place, callee: Callee, invocation: Invocation
     ) -> JsonValue:
         pin, content = callee.pin, place.deployment.content(callee.pin)
+        connections: Mapping[str, Connection] = {}
+        if not _replays(executor):
+            connections = await self._connections(place, callee.manifest)
 
         async def deliver() -> JsonValue:
-            call = Call(invocation.key, invocation.attempt)
-            if not isinstance(executor, SkillReplay):
-                call = replace(call, connections=await self._connections(place, callee.manifest))
+            call = Call(invocation.key, invocation.attempt, _own(connections))
             given = copied(invocation.input)
             return await executor.run(
                 SkillRequest(pin.package, pin.name, pin.version, content.manifest, given, call)
@@ -251,10 +261,11 @@ class Skills:
         if content.digest != callee.pin.digest or not content.is_intact():
             raise TypedError("execution-failed", "The code is not that of the pinned skill.")
         function = content.function or await self._function(content)
+        # Resolved once: a store of secrets that fails later fails no delivery that still works.
+        connections = await self._connections(place, callee.manifest)
 
         async def deliver() -> object:
-            connections = await self._connections(place, callee.manifest)
-            call = Call(invocation.key, invocation.attempt, connections)
+            call = Call(invocation.key, invocation.attempt, _own(connections))
             return await call_function(function, invocation.input, call)
 
         return await self._redelivery.answer(invocation.key, deliver)

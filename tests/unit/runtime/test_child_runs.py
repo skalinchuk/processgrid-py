@@ -28,6 +28,7 @@ from tests.unit.runtime.test_executor import Works, forever, weighed
 from processgrid.adapters.memory import MemoryStore, RecordedSkillResult, ScriptedSkills
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.ports import SkillRequest, TypedError
+from processgrid.runtime.capture import Capture, reduce
 from processgrid.runtime.executor import EngineError
 
 
@@ -452,7 +453,7 @@ def test_closing_the_engine_leaves_a_child_that_is_not_there_for_the_next(tmp_pa
 
 
 def test_a_child_is_not_started_with_an_input_that_was_reduced(tmp_path: Path) -> None:
-    """Its creation had failed for good before its parent was reduced."""
+    """Whoever reduced the history of its parent, its input is not there any more."""
     package = parent(mode="detached")
     capture: JsonObject = {"payloadCapture": {"inputs": "none"}}
     package.manifests.append(manifest("Environment", "bench", capture, None))
@@ -470,7 +471,8 @@ def test_a_child_is_not_started_with_an_input_that_was_reduced(tmp_path: Path) -
         await first.final(await first.start(deployment))
         await first.executor.close()
         left = MemoryStore()
-        await left.append("r1", list(await before.read("r1")))
+        capture = Capture(inputs="none")
+        await left.append("r1", [reduce(each, capture) for each in await before.read("r1")])
         second = Bench(store=left, executors=[Works(weighed)])
         await second.executor.resume(deployment, "r1")
         await quiet()

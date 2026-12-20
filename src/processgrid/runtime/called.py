@@ -21,8 +21,9 @@ from processgrid.core.interpreter import Manifests, PinnedManifest
 from processgrid.core.interpreter.events import RunPin, model_json
 from processgrid.core.interpreter.manifests import Callee, Program
 from processgrid.core.schema.types import Type
+from processgrid.core.validator.calls import needs_of
 from processgrid.core.validator.values import items, member, spec_of
-from processgrid.runtime.deployment import API_VERSION, Deployment
+from processgrid.runtime.deployment import API_VERSION, Bindings, Deployment, bind
 
 _NAME = "called-agent"
 CALLED = "call-"
@@ -34,17 +35,29 @@ def called_run(key: str, attempt: int) -> str:
     return CALLED + hashlib.sha256(f"{key} {attempt}".encode()).hexdigest()[:32]
 
 
-def called_runs(program: Program, callee: Callee, key: str, attempt: int) -> Iterator[str]:
-    """Yield the identifiers of the runs that a call of ``callee`` may have started."""
+@dataclass(frozen=True, slots=True)
+class CalledRun:
+    """A run that a call may have started: what it runs, and the connections it has."""
+
+    id: str
+    pin: RunPin
+    bindings: Bindings
+
+
+def called_runs(
+    program: Program, callee: Callee, key: str, attempt: int, bindings: Bindings
+) -> Iterator[CalledRun]:
+    """Yield the runs that a call of ``callee``, which has ``bindings``, may have started."""
     if callee.pin.kind != "Skill":
-        yield called_run(key, attempt)
+        yield CalledRun(called_run(key, attempt), callee.pin, bindings)
         return
     implementation = member(spec_of(callee.manifest), "implementation")
     if implementation.get("kind") == "composite":
         for index, each in enumerate(items(implementation, "steps")):
+            element = each if isinstance(each, dict) else {}
             inner = program.resolve(callee.manifest, f"/spec/implementation/steps/{index}/uses")
-            identifier = str(each["id"]) if isinstance(each, dict) else ""
-            yield from called_runs(program, inner, f"{key}/{identifier}", attempt)
+            bound = bind(element, needs_of(program.context, inner.manifest).names(), bindings)
+            yield from called_runs(program, inner, f"{key}/{element['id']}", attempt, bound)
 
 
 _MEMBER = "output"

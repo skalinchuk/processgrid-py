@@ -417,3 +417,18 @@ def test_an_executor_of_a_prompt_is_given_the_key_of_the_model(tmp_path: Path) -
     assert codes(deployment, Support(every, lambda _: False, there)) == []
     unreached = [("PGV042", "/spec/configuration/provider")]
     assert codes(deployment, Support(runs_none, lambda _: False, there)) == unreached
+
+    class Classifies(Weighs):
+        def runs(self, package: str, name: str) -> bool:
+            return every(package, name)
+
+    async def main() -> None:
+        works = Classifies()
+        bench = Bench(executors=[works], secrets={"key": "k-1"})
+        note: JsonObject = {"note": "n", "grams": 1, "urgent": True}
+        assert (await bench.final(await bench.start(deployment, note)))["output"] == "1 g"
+        [request] = works.requests
+        given = request.call.connections["assistant"]
+        assert (given.type, given.secrets) == ("model-provider", {"credentials": "k-1"})
+
+    asyncio.run(main())
