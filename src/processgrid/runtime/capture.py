@@ -1,18 +1,15 @@
 """Payload capture: what a copy of a history that leaves the engine shows (``E-RED-2`` and on)."""
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.canonical import Canonical, canonical
-from processgrid.core.diagnostics import ABSENT, Absent, join
+from processgrid.core.diagnostics import join
 from processgrid.core.digests import file_digest
 
 type Mode = Literal["full", "digest", "none"]
 """How much of a payload is kept."""
-
-type _Place = tuple[str | int, ...]
 
 _INPUTS = {
     "run.started": "input",
@@ -44,23 +41,6 @@ class Capture:
     outputs: Mode = "full"
 
 
-def _places(event: JsonObject) -> Iterator[tuple[_Place, bool]]:
-    """Yield every place where ``event`` may have a payload value, and whether it is an input."""
-    kind = str(event["type"])
-    if kind in _INPUTS:
-        yield (_INPUTS[kind],), True
-    if kind in _OUTPUTS:
-        yield (_OUTPUTS[kind],), False
-    yield ("state",), False
-    yield ("trigger", "context"), True
-    yield ("error", "payload"), False
-    items, calls = event.get("items"), event.get("toolCalls")
-    for index in range(len(items) if isinstance(items, list) else 0):
-        yield ("items", index), True
-    for index in range(len(calls) if isinstance(calls, list) else 0):
-        yield ("toolCalls", index, "arguments"), False
-
-
 def _record(value: JsonValue, mode: Mode) -> JsonObject:
     """Return the redaction record of ``value``."""
     form = canonical(value) if mode == "digest" else None
@@ -70,35 +50,42 @@ def _record(value: JsonValue, mode: Mode) -> JsonObject:
     return {"capture": "none"}
 
 
-def _take(value: JsonValue, place: _Place) -> tuple[JsonValue, JsonValue | Absent]:
-    """Return a copy of ``value`` with ``null`` at ``place``, and what was there if anything."""
-    if not place:
-        return None, value
-    part, rest = place[0], place[1:]
-    if isinstance(value, dict) and part in value:
-        inner, taken = _take(value[str(part)], rest)
-        return {**value, str(part): inner}, taken
-    if isinstance(value, list):
-        at = int(part)
-        inner, taken = _take(value[at], rest)
-        return [*value[:at], inner, *value[at + 1 :]], taken
-    return value, ABSENT
-
-
 def reduce(event: JsonObject, capture: Capture) -> JsonObject:
     """Return a copy of ``event`` with every payload value reduced as its mode says.
 
     ``event`` is one as it was recorded, with every payload in full; it is not changed. A copy in
-    which nothing is reduced has no ``redacted``.
+    which nothing is reduced has no ``redacted``. A list is gone through once, however long it is.
     """
     redacted: JsonObject = {}
-    found: JsonValue = event
-    for place, is_input in _places(event):
-        mode = capture.inputs if is_input else capture.outputs
-        if mode != "full":
-            without, taken = _take(found, place)
-            if taken is not ABSENT:
-                found = without
-                redacted[join(place)] = _record(taken, mode)
-    copy = dict(found) if isinstance(found, dict) else {}
+
+    def reduced(holder: JsonObject, name: str, mode: Mode, *place: str | int) -> JsonObject:
+        """Return ``holder``, which is at ``place``, with its member ``name`` reduced."""
+        if mode == "full" or name not in holder:
+            return holder
+        redacted[join((*place, name))] = _record(holder[name], mode)
+        return {**holder, name: None}
+
+    kind, copy = str(event["type"]), dict(event)
+    if kind in _INPUTS:
+        copy = reduced(copy, _INPUTS[kind], capture.inputs)
+    if kind in _OUTPUTS:
+        copy = reduced(copy, _OUTPUTS[kind], capture.outputs)
+    copy = reduced(copy, "state", capture.outputs)
+    trigger, error = copy.get("trigger"), copy.get("error")
+    if isinstance(trigger, dict):
+        copy["trigger"] = reduced(trigger, "context", capture.inputs, "trigger")
+    if isinstance(error, dict):
+        copy["error"] = reduced(error, "payload", capture.outputs, "error")
+    items, calls = copy.get("items"), copy.get("toolCalls")
+    if isinstance(items, list) and capture.inputs != "full":
+        for index, item in enumerate(items):
+            redacted[join(("items", index))] = _record(item, capture.inputs)
+        copy["items"] = list[JsonValue]([None] * len(items))
+    if isinstance(calls, list):
+        copy["toolCalls"] = [
+            reduced(each, "arguments", capture.outputs, "toolCalls", index)
+            if isinstance(each, dict)
+            else each
+            for index, each in enumerate(calls)
+        ]
     return {**copy, "redacted": redacted} if redacted else copy

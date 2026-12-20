@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import time
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
@@ -591,3 +592,38 @@ def test_the_digest_is_that_of_the_specification() -> None:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def test_the_places_of_a_long_list_are_reduced_in_order() -> None:
+    items: list[JsonValue] = [{"n": number} for number in range(12)]
+    event: JsonObject = {"type": "map.started", "items": items}
+    reduced = reduce(event, Capture("digest"))
+    assert reduced["items"] == [None] * 12
+    redacted = reduced["redacted"]
+    assert isinstance(redacted, dict)
+    assert list(redacted) == [f"/items/{index}" for index in range(12)]
+    single = [reduce({"type": "run.started", "input": item}, Capture("digest")) for item in items]
+    assert list(redacted.values()) == [_records(each)["/input"] for each in single]
+    assert event == {"type": "map.started", "items": [{"n": number} for number in range(12)]}
+
+
+def _records(event: JsonObject) -> JsonObject:
+    found = event["redacted"]
+    assert isinstance(found, dict)
+    return found
+
+
+def test_the_cost_of_a_reduction_grows_with_the_list_and_not_its_square() -> None:
+    """Ten times the items take about ten times as long, where copies of the list take a hundred."""
+
+    def cost(count: int) -> float:
+        event: JsonObject = {"type": "map.started", "items": list[JsonValue](range(count))}
+
+        def once() -> float:
+            before = time.process_time()
+            reduce(event, Capture("none"))
+            return time.process_time() - before
+
+        return min(once() for _ in range(5))
+
+    assert cost(40_000) < 35 * cost(4_000)
