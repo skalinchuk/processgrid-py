@@ -458,12 +458,14 @@ class Executor:
 
     def _recorded(self, run: Run, commands: tuple[Command, ...]) -> list[Event]:
         """Return the events that record ``commands``: their members, and nothing else but these."""
-        now = self._time(run.events)
+        # A duration runs from the time of the clock, also when that was set back (C-APPLY-5); only
+        # the time of an event is never earlier than the one before (E-HIST-10).
+        time, clock = self._time(run.events), self._timers.now()
         events: list[Event] = []
         for sequence, command in enumerate(commands, start=len(run.events) + 1):
             event = recorded(command, sequence)
-            filled = {"time": now}
-            due = _due(event, instants.read(now))
+            filled = {"time": time}
+            due = _due(event, clock)
             if due is not None:
                 filled["fire_at"] = due
             events.append(event.model_copy(update=filled))

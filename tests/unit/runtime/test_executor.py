@@ -876,3 +876,44 @@ def test_a_run_is_held_once(tmp_path: Path) -> None:
         assert bench.executor.run("r1") is run
 
     asyncio.run(main())
+
+
+# --- A clock that is set back --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["wait", "retry"])
+def test_a_duration_runs_from_the_clock_that_was_set_back(kind: str, tmp_path: Path) -> None:
+    """C-APPLY-5: it is not the time of the event, which never goes back (E-HIST-10)."""
+    retry: JsonObject = {"maxAttempts": 2, "backoff": {"delay": "5m"}}
+    steps: JsonObject = {
+        "weigh": call("weigh", "rest", **({"retry": retry} if kind == "retry" else {})),
+        "rest": {"kind": "wait", "until": {"type": "duration", "duration": "5m"}, "next": "done"},
+        "done": done("weigh"),
+    }
+    deployment = prepare(Package([code_skill("weigh"), process(steps)]), tmp_path)
+
+    async def main() -> None:
+        noon = datetime(2026, 5, 1, 12, tzinfo=UTC)
+        clock = ManualClock(noon)
+
+        async def set_back(request: SkillRequest) -> JsonValue:
+            if request.call.attempt == 1:
+                clock.advance(-timedelta(hours=1))
+                if kind == "retry":
+                    raise TypedError("unavailable")
+            return "1 g"
+
+        bench = Bench(clock=clock, executors=[Works(set_back)])
+        run = await bench.start(deployment)
+        await quiet()
+        name = "timer.started" if kind == "wait" else "step.retry-scheduled"
+        [event] = of(await bench.history(), name)
+        assert read(str(event["time"])) >= noon
+        assert event["fireAt"] == "2026-05-01T11:05:00Z"
+        await bench.advance(minutes=5)
+        assert len(of(await bench.history(), "timer.fired")) == 1
+        if kind == "retry":
+            await bench.advance(minutes=5)
+        await bench.final(run)
+
+    asyncio.run(main())
