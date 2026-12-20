@@ -448,7 +448,7 @@ def _accepted(
     name, document = _environment(packages, root, wanted)
     world = World.from_packages(
         {each: files for each, (files, _) in packages.items()},
-        environment=Environment(name),
+        environment=Environment(name, package=root),
         directories={each: below for each, (_, below) in packages.items()},
     )
     documents = [*world.documents, *([document] if document else [])]
@@ -461,7 +461,10 @@ def _accepted(
         files.update({f"{folder}/{path}": content for path, content in addition.files.items()})
     world = replace(world, documents=tuple(documents), files=files)
     context, _ = accept(world, _spec.schema_set())
-    checked = next(m for m in context.manifests if m.kind == "Environment" and m.name == name)
+    # A package it depends on may have an environment of the same name.
+    checked = next(
+        m for m in context.manifests if m.kind == "Environment" and (m.root, m.name) == (root, name)
+    )
     # What a process needs of the secret store is checked when it is started, and principals that
     # the environment does not list are known to nobody here.
     skipped = {"PGV041"}

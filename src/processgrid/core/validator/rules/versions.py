@@ -335,7 +335,7 @@ def pointers_of_environment(context: Context) -> Iterator[tuple[Manifest, str, s
     if given is None:
         return
     for environment in context.manifests:
-        if environment.kind != "Environment" or environment.name != given.name:
+        if environment.kind != "Environment" or not given.names(environment.name, environment.root):
             continue
         channels = _object(_object(environment.value["spec"]).get("channels"))
         for kind, member in CHANNELS.items():

@@ -92,11 +92,20 @@ class Document:
 
 @dataclass(frozen=True, slots=True)
 class Environment:
-    """The context **E**: the environment checked for, its secrets and its principals."""
+    """The context **E**: the environment checked for, its secrets and its principals.
+
+    Environments of several packages may have one name. ``package`` is the root of the package
+    whose environment is meant; with ``None`` every environment of the name is.
+    """
 
     name: str
     secrets: frozenset[str] = frozenset()
     principals: frozenset[str] = frozenset()
+    package: str | None = None
+
+    def names(self, name: str, root: str | None) -> bool:
+        """Whether the environment ``name`` of the package at ``root`` is the one meant."""
+        return name == self.name and self.package in (None, root)
 
 
 @dataclass(frozen=True, slots=True)

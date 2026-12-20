@@ -6,9 +6,19 @@ import pytest
 from tests.unit.validator.manifests import API, RECORD, skill
 from tests.unit.validator.worlds import check, closed, context_of, told, where
 
+from processgrid._spec import schema_set
+from processgrid.cli.report import dump_json
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.digests import manifest_digest
-from processgrid.core.validator import Environment, RegisteredVersion, Registry, Transition
+from processgrid.core.validator import (
+    Environment,
+    RegisteredVersion,
+    Registry,
+    Transition,
+    World,
+)
+from processgrid.core.validator.deployment import checked
+from processgrid.core.validator.engine import accept
 from processgrid.core.validator.registered import after, applied, before, find
 from processgrid.core.validator.rules.versions import (
     TRANSITIONS,
@@ -545,6 +555,36 @@ def channels(state: str | None, *extra: tuple[str, JsonValue]) -> list[tuple[str
 
 def test_a_channel_points_to_a_released_version() -> None:
     assert channels("released") == []
+
+
+def test_only_the_environment_of_the_package_meant_is_checked() -> None:
+    """A dependency may have one of the same name; without a package, every one is checked."""
+
+    def files(root: str) -> dict[str, bytes]:
+        metadata: JsonObject = {"name": root, "version": "1.0.0"}
+        descriptor: JsonObject = {"apiVersion": API, "kind": "Package", "metadata": metadata}
+        manifests = {
+            "processgrid.yaml": {**descriptor, "spec": {}},
+            "manifests/p.yaml": process(),
+            "manifests/env.yaml": environment(STABLE),
+        }
+        return {path: dump_json(value).encode() for path, value in manifests.items()}
+
+    def found(meant: Environment) -> list[str | None]:
+        world = World.from_packages(
+            {root: files(root) for root in ("lab", "tools")}, environment=meant, registry=registry()
+        )
+        context, _ = accept(world, schema_set())
+        sources = [manifest.source for manifest, *_ in pointers_of_environment(context)]
+        assert sources == [manifest.source for manifest in checked(context)]
+        return list(sources)
+
+    both = ["lab/manifests/env.yaml", "tools/manifests/env.yaml"]
+    assert found(Environment("bench")) == both
+    assert found(Environment("bench", package="tools")) == both[1:]
+    assert found(Environment("bench", package="lab")) == both[:1]
+    assert found(Environment("bench", package="other")) == []
+    assert found(Environment("other", package="lab")) == []
 
 
 def test_a_channel_to_a_deprecated_version_is_warned_about() -> None:

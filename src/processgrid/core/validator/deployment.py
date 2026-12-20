@@ -37,7 +37,9 @@ def checked(context: Context) -> tuple[Manifest, ...]:
     if environment is None:
         return ()
     return tuple(
-        m for m in context.manifests if m.kind == "Environment" and m.name == environment.name
+        m
+        for m in context.manifests
+        if m.kind == "Environment" and environment.names(m.name, m.root)
     )
 
 
