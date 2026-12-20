@@ -13,6 +13,7 @@ from tests.unit.runtime.bench import (
     code_skill,
     done,
     follows_the_interpreter,
+    manifest,
     of,
     prepare,
     process,
@@ -328,3 +329,151 @@ def test_the_failure_and_the_cancellation_of_a_nested_run(tmp_path: Path) -> Non
 
     asyncio.run(fails())
     asyncio.run(is_given_up())
+
+
+@pytest.mark.parametrize("cut", ["absent", "running", "complete"])
+def test_a_detached_child_is_not_lost_with_the_end_of_its_parent(cut: str, tmp_path: Path) -> None:
+    """C-APPLY-4 and C-APPLY-9: the engine stopped when the parent had ended."""
+    deployment = prepare(parent(mode="detached"), tmp_path)
+
+    async def main() -> None:
+        before = Journal()
+        first = Bench(store=before, executors=[Works(weighed)])
+        await first.final(await first.start(deployment))
+        await first.final(first.executor.run("r1~1"))
+        await first.executor.close()
+        left, child = MemoryStore(), before.grown("r1~1")
+        await left.append("r1", before.grown("r1"))
+        kept = {"absent": 0, "running": types(child).index("step.started"), "complete": len(child)}
+        await left.append("r1~1", child[: kept[cut]])
+
+        works = Works(weighed)
+        second = Bench(store=left, executors=[works])
+        await second.executor.resume(deployment, "r1")
+        assert (await second.final(second.executor.run("r1")))["output"] == "left"
+        await quiet()
+        assert (await second.final(second.executor.run("r1~1")))["output"] == "weigh 1"
+        assert len(works.requests) == (0 if cut == "complete" else 1)
+        history = await second.history("r1~1")
+        assert len(of(history, "run.started")) == 1
+        assert history[0]["input"] == {"vial": "V-1"}
+
+    asyncio.run(main())
+
+
+def test_a_child_is_still_cancelled_when_its_parent_has_ended(tmp_path: Path) -> None:
+    """C-APPLY-11: the engine stopped after the end of the parent and before it asked the child."""
+    deployment = prepare(parent(), tmp_path)
+
+    async def main() -> None:
+        before, works = Journal(), Works(forever)
+        first = Bench(store=before, executors=[works])
+        run = await first.start(deployment)
+        await until(lambda: bool(works.requests))
+        await first.executor.cancel(run, None, None)
+        assert (await first.final(run))["type"] == "run.cancelled"
+        await first.executor.close()
+        left, child = MemoryStore(), before.grown("r1~1")
+        await left.append("r1", before.grown("r1"))
+        await left.append("r1~1", child[: types(child).index("run.cancel-requested")])
+        second = Bench(store=left, executors=[Works(forever)])
+        await second.executor.resume(deployment, "r1")
+        await quiet()
+        assert (await second.final(second.executor.run("r1~1")))["type"] == "run.cancelled"
+
+    asyncio.run(main())
+
+
+def test_a_run_has_ended_when_its_detached_child_is_there(tmp_path: Path) -> None:
+    """Whoever is told of the end finds the child, and no input of it is reduced before."""
+    package = parent(mode="detached")
+    capture: JsonObject = {"payloadCapture": {"inputs": "none", "outputs": "none"}}
+    package.manifests.append(manifest("Environment", "bench", capture, None))
+    deployment = prepare(package, tmp_path)
+    go = asyncio.Event()
+
+    class Slow(Journal):
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            if run != "r1":
+                await go.wait()
+            await super().append(run, events)
+
+    async def main() -> None:
+        store = Slow()
+        bench = Bench(store=store, executors=[Works(weighed)])
+        run = await bench.start(deployment)
+        await until(lambda: "run.completed" in types(store.grown("r1")))
+        await quiet()
+        assert not run.done.is_set()
+        assert store.reduced == []
+        go.set()
+        assert (await bench.final(run))["output"] == "left"
+        assert types(await store.read("r1~1"))[0] == "run.started"
+        await bench.final(bench.executor.run("r1~1"))
+        assert sorted(store.reduced) == ["r1", "r1~1"]
+
+    asyncio.run(main())
+
+
+def test_closing_the_engine_leaves_a_child_that_is_not_there_for_the_next(tmp_path: Path) -> None:
+    """The parent is not reduced: its child still needs the input that is in it."""
+    package = parent(mode="detached")
+    capture: JsonObject = {"payloadCapture": {"inputs": "none", "outputs": "none"}}
+    package.manifests.append(manifest("Environment", "bench", capture, None))
+    deployment = prepare(package, tmp_path)
+
+    class Stuck(Journal):
+        stuck = True
+
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            if run != "r1" and self.stuck:
+                await asyncio.Event().wait()
+            await super().append(run, events)
+
+    async def main() -> None:
+        store = Stuck()
+        first = Bench(store=store, executors=[Works(weighed)])
+        run = await first.start(deployment)
+        await until(lambda: "run.completed" in types(store.grown("r1")))
+        await first.executor.close()
+        assert run.done.is_set()
+        assert store.reduced == []
+        store.stuck = False
+        second = Bench(store=store, executors=[Works(weighed)])
+        await second.executor.resume(deployment, "r1")
+        await until(lambda: sorted(store.reduced) == ["r1", "r1~1"])
+        # Taken up once more, with nothing left to do and no input left to start a child with.
+        third = Bench(store=store)
+        await third.executor.resume(deployment, "r1")
+        await quiet()
+        assert len(of(await third.history("r1~1"), "run.started")) == 1
+
+    asyncio.run(main())
+
+
+def test_a_child_is_not_started_with_an_input_that_was_reduced(tmp_path: Path) -> None:
+    """Its creation had failed for good before its parent was reduced."""
+    package = parent(mode="detached")
+    capture: JsonObject = {"payloadCapture": {"inputs": "none"}}
+    package.manifests.append(manifest("Environment", "bench", capture, None))
+    deployment = prepare(package, tmp_path)
+
+    class Full(Journal):
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            if run != "r1":
+                raise OSError("no space is left")
+            await super().append(run, events)
+
+    async def main() -> None:
+        before = Full()
+        first = Bench(store=before)
+        await first.final(await first.start(deployment))
+        await first.executor.close()
+        left = MemoryStore()
+        await left.append("r1", list(await before.read("r1")))
+        second = Bench(store=left, executors=[Works(weighed)])
+        await second.executor.resume(deployment, "r1")
+        await quiet()
+        assert await left.read("r1~1") == ()
+
+    asyncio.run(main())

@@ -31,6 +31,7 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.ports import SkillRequest
 from processgrid.runtime.called import called_run
 from processgrid.runtime.executor import EngineError
+from processgrid.runtime.jsondata import write_json
 
 ANYTHING: list[JsonValue] = [{}, {"description": "Whatever it finds."}]
 
@@ -277,19 +278,23 @@ CHILDREN = pytest.mark.parametrize(
 def test_a_result_outlives_a_restart_until_it_is_recorded(
     package: Callable[[], Package], child: str, recorded: str, tmp_path: Path
 ) -> None:
-    """E-RED-2 with C-APPLY-8: the child is reduced, but only after its parent has the result."""
+    """E-RED-2, C-APPLY-10: the child is reduced at its end, and its result is kept beside it."""
     deployment = prepare(reducing(package()), tmp_path)
 
     async def main() -> None:
         store = Stops(recorded)
         first = Bench(store=store, executors=[Works(weighed)])
         await first.start(deployment)
-        await until(lambda: "run.completed" in types(store.grown(child)))
+        await until(lambda: store.reduced == [child])
         await quiet()
-        assert store.reduced == []
-        # What leaves the engine is reduced all the same.
-        copy = await first.executor.history(first.executor.run(child))
-        assert copy[-1]["output"] is None
+        # While the parent cannot record the result, nothing else of the child is there in full.
+        kept = await first.history(child)
+        assert "V-1" not in write_json([*kept])
+        assert "weigh 1" not in write_json([*kept])
+        assert kept == await first.executor.history(first.executor.run(child))
+        result = await store.result(child)
+        assert result is not None
+        assert (result["type"], result["output"]) == ("run.completed", "weigh 1")
         await first.executor.close()
 
         store.at, works = "", Works(weighed)
@@ -298,6 +303,9 @@ def test_a_result_outlives_a_restart_until_it_is_recorded(
         assert (await second.final(second.executor.run("r1")))["output"] == "weigh 1"
         assert works.requests == []
         assert store.reduced == [child, "r1"]
+        results = [each for each in of(store.grown("r1"), recorded) if "cause" not in each]
+        assert len(results) == 1
+        await until(lambda: child not in store.results)
         for name in (child, "r1"):
             history = await second.history(name)
             assert history[0]["redacted"]
@@ -317,7 +325,7 @@ def test_a_result_that_was_reduced_too_early_is_never_null(
         store = Stops(recorded)
         first = Bench(store=store, executors=[Works(weighed)])
         await first.start(deployment)
-        await until(lambda: "run.completed" in types(store.grown(child)))
+        await until(lambda: store.reduced == [child])
         await first.executor.close()
         kept = list(await store.read(child))
         kept[-1] = {**kept[-1], "output": None, "redacted": {"/output": {"capture": "none"}}}
@@ -413,10 +421,12 @@ def test_a_call_is_reduced_when_its_step_was_given_up(tmp_path: Path) -> None:
         bench = Bench(store=store, executors=[works])
         run = await bench.start(deployment)
         await until(lambda: len(works.requests) > 1)
-        assert store.reduced == []
+        ended = called_run("r1/work#1/one", 1)
+        assert store.reduced == [ended]
+        assert store.results == {ended}
         await bench.advance(seconds=2)
         assert run.final is None
-        assert store.reduced == [called_run("r1/work#1/one", 1)]
+        assert store.results == set()
 
     asyncio.run(main())
 
@@ -428,14 +438,45 @@ def test_a_history_that_cannot_be_reduced_is_reported(
     deployment = prepare(reducing(nesting()), tmp_path)
 
     class Stuck(Journal):
-        async def reduce(self, run: str, events: Sequence[JsonObject]) -> None:
+        async def reduce(
+            self, run: str, events: Sequence[JsonObject], result: JsonObject | None = None
+        ) -> None:
             if run == NESTED:
                 raise OSError("read only")
-            await super().reduce(run, events)
+            await super().reduce(run, events, result)
+
+        async def forget(self, run: str) -> None:
+            raise OSError(f"{run} is read only")
 
     async def main() -> None:
         bench = Bench(store=Stuck(), executors=[Works(weighed)])
         assert (await bench.final(await bench.start(deployment)))["output"] == "weigh 1"
         assert f"the history of {NESTED} is not reduced: OSError" in caplog.text
+        assert f"the result of {NESTED} is still kept: OSError" in caplog.text
+
+    asyncio.run(main())
+
+
+@CHILDREN
+def test_a_result_is_kept_when_the_engine_stopped_before_it_reduced_the_child(
+    package: Callable[[], Package], child: str, recorded: str, tmp_path: Path
+) -> None:
+    """The child is in full then; it is reduced when it is taken up, and its result delivered."""
+    deployment = prepare(reducing(package()), tmp_path)
+
+    async def main() -> None:
+        before = Journal()
+        first = Bench(store=before, executors=[Works(weighed)])
+        await first.final(await first.start(deployment))
+        await first.executor.close()
+        store = Journal()
+        await store.append(child, before.grown(child))
+        parents = before.grown("r1")
+        await store.append("r1", parents[: types(parents).index(recorded)])
+        second = Bench(store=store, executors=[Works(forever)])
+        await second.executor.resume(deployment, "r1")
+        assert (await second.final(second.executor.run("r1")))["output"] == "weigh 1"
+        await until(lambda: sorted(store.reduced) == sorted([child, "r1"]))
+        assert store.results == set()
 
     asyncio.run(main())

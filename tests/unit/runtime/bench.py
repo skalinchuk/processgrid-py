@@ -230,9 +230,19 @@ class Journal(MemoryStore):
         await asyncio.sleep(0)  # A store that takes its time shows what did not wait for it.
         await super().append(run, events)
 
-    async def reduce(self, run: str, events: Sequence[JsonObject]) -> None:
+    async def reduce(
+        self, run: str, events: Sequence[JsonObject], result: JsonObject | None = None
+    ) -> None:
         self.reduced.append(run)
-        await super().reduce(run, events)
+        await super().reduce(run, events, result)
+        if result is not None:
+            self.results.add(run)
+
+    async def forget(self, run: str) -> None:
+        await super().forget(run)
+        self.results.discard(run)
+        self.results: set[str] = set()
+        """The runs whose result is kept beside their history."""
 
     def grown(self, run: str) -> list[JsonObject]:
         """Return every event that was appended to ``run``, as it was appended."""

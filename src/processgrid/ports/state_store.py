@@ -30,9 +30,21 @@ class StateStore(Protocol):
         """Return the history of ``run``, empty for a run the store does not know."""
         ...
 
-    async def reduce(self, run: str, events: Sequence[JsonObject]) -> None:
+    async def reduce(
+        self, run: str, events: Sequence[JsonObject], result: JsonObject | None = None
+    ) -> None:
         """Put ``events``, the same events with payloads reduced, in place of an ended history.
 
-        ``StoreConflictError`` when the store holds another number of events for ``run``.
+        In the same change, keep ``result`` beside the history and not in it: the final event in
+        full, which the run that waits for this one has not recorded yet. Without it nothing is
+        kept. ``StoreConflictError`` when the store holds another number of events for ``run``.
         """
+        ...
+
+    async def result(self, run: str) -> JsonObject | None:
+        """Return the final event that ``reduce`` kept for ``run``, ``None`` when there is none."""
+        ...
+
+    async def forget(self, run: str) -> None:
+        """Keep the result of ``run`` no longer, if one is kept: nobody needs it any more."""
         ...
