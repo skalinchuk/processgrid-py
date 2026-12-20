@@ -1337,3 +1337,78 @@ entries:
       - type: fail-run
         cause: 3
         error: {type: expression-error, payload: {code: PGX305}}
+
+- id: decide-subprocess-child-identifier-too-long
+  rules: [I-SUB-1, E-ID-2, I-RETRY-2, I-ENTER-3, I-ERROR-1]
+  reason: The identifier of the child run would have 129 characters, so the step fails with its input recorded, without a timer or a child run, and goes to onError without a retry.
+  given:
+    manifests:
+      processes/handing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: handing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          start: weigh
+          steps:
+            weigh:
+              kind: subprocess
+              uses: sampling@^1.0
+              with: {id: "${ input.id }"}
+              next: done
+              timeout: 2h
+              retry: {maxAttempts: 3}
+              onError: lost
+            done: {kind: end, output: {why: none}}
+            lost: {kind: end, output: {why: "${ steps.weigh.error.type }"}}
+      processes/sampling.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: sampling, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {id: {type: string}}
+            required: [id]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: done
+          steps:
+            done: {kind: end, output: {ok: true}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+        process: {package: lab, name: handing, version: 1.0.0, digest: 'sha256:5ee8c3e177a670ac7b9b6309d68c60f7f489db67ff299fa42a80cfd4c767a03c'}
+        input: {id: s1}
+        pins:
+          - {from: lab, reference: sampling@^1.0, kind: Process, package: lab, name: sampling, version: 1.0.0, digest: 'sha256:dd4b3a3e6b789afddfb95295f6271dae3f64be0380e3599f13bf4dfb6e350fae'}
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - type: schedule-step
+        cause: 1
+        activation: weigh#1
+        attempt: 1
+        kind: subprocess
+        uses: {kind: Process, package: lab, name: sampling, version: 1.0.0, digest: 'sha256:dd4b3a3e6b789afddfb95295f6271dae3f64be0380e3599f13bf4dfb6e350fae'}
+        input: {id: s1}
+      - {type: fail-step, cause: 1, activation: weigh#1, attempt: 1, error: {type: execution-failed}}
+      - {type: schedule-step, cause: 3, activation: lost#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 3, activation: lost#1, attempt: 1, output: {why: execution-failed}}
+      - {type: complete-run, cause: 5, output: {why: execution-failed}}

@@ -423,3 +423,60 @@ entries:
         uses: {kind: Skill, package: lab, name: tare, version: 1.0.0, digest: 'sha256:f02c031eaee2d7fed0c9f2cba4e6d70a72696d047539549d1d1bcee6c224f36f'}
         input: {}
         invocation: {idempotencyKey: run-7/fan#1.b/tareB#1}
+
+- id: decide-set-of-an-absent-field
+  rules: [I-SET-1, I-SET-3, I-ROUTE-1]
+  reason: An assignment whose optional field is absent is as if it had not been written, so note keeps the value it had, tag stays missing, and the member beside them is still set.
+  given:
+    manifests:
+      processes/noting.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: noting, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {note: {type: string}, tag: {type: string}}
+            additionalProperties: false
+          output:
+            type: object
+            properties: {low: {type: integer}}
+            required: [low]
+            additionalProperties: false
+          state:
+            type: object
+            properties: {low: {type: integer}, note: {type: string}, tag: {type: string}}
+            required: [low]
+            additionalProperties: false
+          initialState: {low: 1, note: kept}
+          start: update
+          steps:
+            update:
+              kind: set
+              assign:
+                low: "${ state.low + 1 }"
+                note: "${ input.note }"
+                tag: "${ input.tag }"
+              next: done
+            done: {kind: end, output: {low: "${ state.low }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: noting, version: 1.0.0, digest: 'sha256:cabfac21c11faafff222050ac0495c34a7ba9a387ffbd8cb025ea988f9d52242'}
+        input: {}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: update#1, attempt: 1, kind: set}
+      - type: complete-step
+        cause: 1
+        activation: update#1
+        attempt: 1
+        state: {low: 2, note: kept}
+      - {type: schedule-step, cause: 3, activation: done#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 3, activation: done#1, attempt: 1, output: {low: 2}}
+      - {type: complete-run, cause: 5, output: {low: 2}}

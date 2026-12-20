@@ -20,11 +20,11 @@ Every history satisfies the rules of `semantics/events.md`, and every event and 
 
 The files use only the part of YAML on which YAML 1.1 and YAML 1.2 read the same data: every string that one of them would read as another type, such as a timestamp or the name `n`, is quoted.
 
-[`tests/unit/test_decide_corpus_format.py`](../../unit/test_decide_corpus_format.py) checks the corpus itself: that every file is readable and every entry has the members above in the right shape, that ids are unique, that every rule is one the specification has, that every manifest, event and command is valid under its published schema, that the sequences and causes of a history are in order, that every pin and digest is that of a manifest of the entry, and that the corpus holds at least 60 entries, at least 3 that cite the rules of each step kind and at least 1 for each other group of rules of the interpreter. It decides nothing.
+[`tests/unit/test_decide_corpus_format.py`](../../unit/test_decide_corpus_format.py) checks the corpus itself: that every file is readable and every entry has the members above in the right shape, that ids are unique, that every rule is one the specification has, by a table of identifiers that is itself compared with the rules the pinned release defines (its archive is named by `PROCESSGRID_SPEC_ARCHIVE`, and the comparison fails without it), that every manifest, event and command is valid under its published schema, that the sequences and causes of a history are in order, that every pin and digest is that of a manifest of the entry, and that the corpus holds at least 60 entries, at least 3 that cite the rules of each step kind and at least 1 for each other group of rules of the interpreter. It decides nothing.
 
 ## Provenance
 
-Every entry was written from the specification, version 0.2.0 (`semantics/`, `docs/`, `profiles/` and the schemas under `schemas/`), with the meaning of `given` and `expect` taken from the description of a decide case, without reading the code of this engine. No entry is a copy of a conformance case or an example of the specification. The commands were written by hand from the rules an entry cites and then compared with those of a second reading of the same text, a throw-away interpreter that is not part of this repository; every difference was settled by the text. That independence is the purpose of the corpus: it is a check on the engine that the engine's code did not shape.
+Every entry was written from the specification, version 0.2.0 (`semantics/`, `docs/`, `profiles/` and the schemas under `schemas/`), with the meaning of `given` and `expect` taken from the description of a decide case, without reading the code of this engine. No entry is a copy of a conformance case or an example of the specification. The commands were written by hand from the rules an entry cites. Those of most entries were then compared with those of a second reading of the same text, a throw-away interpreter that is not part of this repository, and every difference was settled by the text; the entries about the rules that the text gained or settled later, I-SCOPE-3 and I-DECIDE-8 among them, had one reading. That independence is the purpose of the corpus: it is a check on the engine that the engine's code did not shape.
 
 ### How the digests were made
 
@@ -32,16 +32,9 @@ The digests in the pins are the content digests of `docs/versioning.md`: the SHA
 
 ## What has no entry
 
-A result that the text leaves undecided has no entry; the corpus does not invent one. When the entries were written, the text of version 0.2.0 left the results below undecided. It has been settled since, and the decide cases of the conformance suite cover them; the corpus still has no entry for them:
+A result that the text leaves undecided has no entry; the corpus does not invent one. At the pinned revision of version 0.2.0 no such result is known.
 
-- a `map` or `parallel` step of which two items or branches end in the same reaction (I-STATE-3, I-SCOPE-3);
-- a `map` step with a `timeout` and an empty list (I-ENTER-3, I-MAP-1);
-- a `subprocess` step whose child run would have an identifier that is too long (I-SUB-1, I-SUB-4);
-- an escalation whose assignees cannot be evaluated or are no principals, and an answer of `onTimeout` that cannot be evaluated (I-HUMAN-3);
-- a `set` step that assigns the value of an absent optional field (I-SET-1);
-- an error whose message evaluates to the empty string, and a refusal whose reason is empty (I-DECIDE-8).
-
-Some rules have no entry of their own because no pair of a history and its commands shows them, or not in a small world: the rules for engines and for every entry alike (I-DECIDE-2, I-DECIDE-3, I-DECIDE-6, I-STATE-1, I-RUN-1), the conversation that a model is given (I-AGENT-2), the loop limit, which takes a thousand visits (I-REACT-5), and the limits of the lengths of identifiers (I-REACT-6).
+Some rules have no entry of their own because no pair of a history and its commands shows them, or not in a small world: the rules for engines and for every entry alike (I-DECIDE-2, I-DECIDE-3, I-DECIDE-6, I-STATE-1, I-RUN-1), the conversation that a model is given (I-AGENT-2), the loop limit, which takes a thousand visits (I-REACT-5), and the limits of the lengths of activations, timers and idempotency keys (I-REACT-6). The too long identifier of a child run has an entry for the first attempt and none for a retry (I-SUB-4). Of I-DECIDE-8, the bound of 16,384 characters of the instructions of a task and the one of 4,096 of the message of an error have none: the entry that cuts a title shows how a text is cut, and the long texts would add nothing but their length.
 
 ## When the corpus and the engine disagree
 

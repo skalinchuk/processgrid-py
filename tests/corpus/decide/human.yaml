@@ -1194,3 +1194,532 @@ entries:
       - type: fail-run
         cause: 3
         error: {type: expression-error, payload: {code: PGX301}}
+
+- id: decide-human-escalation-assignee-fails
+  rules: [I-HUMAN-3, I-ERROR-1, I-ERROR-3]
+  reason: An assignee of the escalation cannot be evaluated, so nothing is escalated, the task times out at level 0, and the step fails with the error of the expression and not with timeout.
+  given:
+    manifests:
+      processes/escalating.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: escalating, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check it
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              dueIn: 2d
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ['group:leads', "${ 'user:b' + string(6 / input.n) }"]
+                timeout: 2h
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: escalating, version: 1.0.0, digest: 'sha256:2d579ed2c112d3248aff7a9f6c173c24cd6fc00d956d6a893fccf1339cbbc943'}
+        input: {"n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - {type: step.scheduled, sequence: 2, time: '2026-05-04T08:00:00Z', cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check it
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/due
+        duration: 172800000
+        fireAt: '2026-05-06T08:00:00Z'
+      - type: timer.started
+        sequence: 5
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: timer.fired
+        sequence: 6
+        time: '2026-05-05T08:00:00Z'
+        timer: ask#1/deadline-0
+  expect:
+    commands:
+      - {type: time-out-human-task, cause: 6, activation: ask#1, level: 0}
+      - type: fail-step
+        cause: 6
+        activation: ask#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - {type: cancel-timer, cause: 8, timer: ask#1/due}
+      - {type: fail-run, cause: 8, error: {type: expression-error, payload: {code: PGX301}}}
+
+- id: decide-human-escalation-to-no-principal
+  rules: [I-HUMAN-3, E-ID-9, I-ERROR-1]
+  reason: One assignee of the escalation is not a principal, so the task is not given to the other either, and the step times out its task and fails with input-invalid, which onError routes.
+  given:
+    manifests:
+      processes/referring.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: referring, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {by: {type: string}}
+            required: [by]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check it
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              timeout: 1d
+              onTimeout:
+                action: escalate
+                assignees: ['group:leads', "${ input.by }"]
+                timeout: 2h
+              onError: left
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+            left: {kind: end, output: {ok: false}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: referring, version: 1.0.0, digest: 'sha256:bae07dfa33b5359d53d6a72c4673eef15e4ef3cf02351e0893519c957c8aed92'}
+        input: {by: ada}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - {type: step.scheduled, sequence: 2, time: '2026-05-04T08:00:00Z', cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check it
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: timer.fired
+        sequence: 5
+        time: '2026-05-05T08:00:00Z'
+        timer: ask#1/deadline-0
+  expect:
+    commands:
+      - {type: time-out-human-task, cause: 5, activation: ask#1, level: 0}
+      - {type: fail-step, cause: 5, activation: ask#1, attempt: 1, error: {type: input-invalid}}
+      - {type: schedule-step, cause: 7, activation: left#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 7, activation: left#1, attempt: 1, output: {ok: false}}
+      - {type: complete-run, cause: 9, output: {ok: false}}
+
+- id: decide-human-timeout-answer-fails
+  rules: [I-HUMAN-3, I-ERROR-1, I-ERROR-3]
+  reason: The answer of onTimeout cannot be evaluated, so the task still times out but the step fails with the error of the expression instead of completing.
+  given:
+    manifests:
+      processes/answering.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: answering, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check it
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              timeout: 1d
+              onTimeout:
+                action: complete
+                answer: {ok: "${ 6 / input.n > 1 }"}
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: answering, version: 1.0.0, digest: 'sha256:580bcff6391ebf6d5c64faa285e00fb6b2a5a61914d16bbb6d6928579cac8a16'}
+        input: {"n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - {type: step.scheduled, sequence: 2, time: '2026-05-04T08:00:00Z', cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - type: human-task.created
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: ask#1
+        title: Check it
+        assignees: ['group:bench']
+      - type: timer.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: ask#1/deadline-0
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: timer.fired
+        sequence: 5
+        time: '2026-05-05T08:00:00Z'
+        timer: ask#1/deadline-0
+  expect:
+    commands:
+      - {type: time-out-human-task, cause: 5, activation: ask#1, level: 0}
+      - type: fail-step
+        cause: 5
+        activation: ask#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - {type: fail-run, cause: 7, error: {type: expression-error, payload: {code: PGX301}}}
+
+- id: decide-human-title-is-cut-in-code-points
+  rules: [I-DECIDE-8, I-HUMAN-1]
+  reason: The title has seventeen times 256 code points and is cut to the first 4096, which are sixteen times the input, counted in code points and not in bytes, in UTF-16 units or in the characters a reader sees.
+  given:
+    manifests:
+      processes/titling.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: titling, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {t: {type: string}}
+            required: [t]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: "${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }${ input.t }"
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: titling, version: 1.0.0, digest: 'sha256:46348c1768fbe085e5cdab6cb79d536891dd1a42716dac11bf1b85272ea9e2f0'}
+        input: {t: "\u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe"}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - type: create-human-task
+        cause: 1
+        activation: ask#1
+        title: "\u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe\
+          \u0301🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪\
+          x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪x🧪xe"
+        assignees: ['group:bench']
+
+- id: decide-human-texts-of-other-types
+  rules: [I-DECIDE-8, I-HUMAN-1]
+  reason: A title that is a number and instructions that are a boolean are written as a template writes them, so the product is not rounded and false is a text and not the absence of one.
+  given:
+    manifests:
+      processes/labelling.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: labelling, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {grams: {type: number}, urgent: {type: boolean}}
+            required: [grams, urgent]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: "${ input.grams * 3.0 }"
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              instructions: "${ input.urgent }"
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: labelling, version: 1.0.0, digest: 'sha256:012c8dc90fd26236f6c3322d621a65114ad45edaebdceb3b236b103ba1438e73'}
+        input: {grams: 1.1, urgent: false}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - type: create-human-task
+        cause: 1
+        activation: ask#1
+        title: '3.3000000000000003'
+        instructions: 'false'
+        assignees: ['group:bench']
+
+- id: decide-human-empty-instructions-are-left-out
+  rules: [I-DECIDE-8, I-HUMAN-1]
+  reason: Instructions that evaluate to the empty string are left out of the task, which is created as if the step had none.
+  given:
+    manifests:
+      processes/briefing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: briefing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {note: {type: string}}
+            required: [note]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: Check it
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              instructions: "${ input.note }"
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: briefing, version: 1.0.0, digest: 'sha256:b2579350861d203cedc840ee62ca3328a485aa2e85997b3930ab3ffe78341a6d'}
+        input: {note: ''}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - {type: create-human-task, cause: 1, activation: ask#1, title: Check it, assignees: ['group:bench']}
+
+- id: decide-human-empty-title
+  rules: [I-HUMAN-1, I-DECIDE-8, I-ERROR-1]
+  reason: A task cannot be without a title, so an empty one is not left out but fails the step with input-invalid, and neither the task nor its timer is created.
+  given:
+    manifests:
+      processes/naming.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: naming, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {t: {type: string}}
+            required: [t]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: "${ input.t }"
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ['group:bench']
+              next: done
+              timeout: 1d
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: naming, version: 1.0.0, digest: 'sha256:eeaf3c163f798d0ec638d9df97fe23044c51b54a1074ad78b4320d8252280d8c'}
+        input: {t: ''}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - {type: fail-step, cause: 1, activation: ask#1, attempt: 1, error: {type: input-invalid}}
+      - {type: fail-run, cause: 3, error: {type: input-invalid}}
+
+- id: decide-human-empty-title-and-failing-assignee
+  rules: [I-HUMAN-1, I-DECIDE-8, I-ERROR-3]
+  reason: The title is judged only when every evaluation has succeeded, so the assignee that cannot be evaluated gives the error although the title before it is empty.
+  given:
+    manifests:
+      processes/addressing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: addressing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {t: {type: string}, "n": {type: integer}}
+            required: [t, "n"]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          start: ask
+          steps:
+            ask:
+              kind: human
+              title: "${ input.t }"
+              form:
+                type: object
+                properties: {ok: {type: boolean}}
+                required: [ok]
+                additionalProperties: false
+              assignees: ["${ 'user:b' + string(6 / input.n) }"]
+              next: done
+            done: {kind: end, output: {ok: "${ steps.ask.output.ok }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: addressing, version: 1.0.0, digest: 'sha256:541b39c9b8d67e3591ad65b5eb1c9dfe2356706fff85224d03d81786b3ccd838'}
+        input: {t: '', "n": 0}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: ask#1, attempt: 1, kind: human}
+      - type: fail-step
+        cause: 1
+        activation: ask#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - {type: fail-run, cause: 3, error: {type: expression-error, payload: {code: PGX301}}}

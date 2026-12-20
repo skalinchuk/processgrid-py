@@ -363,3 +363,115 @@ entries:
         uses: {kind: Skill, package: lab, name: file-note, version: 1.0.0, digest: 'sha256:14d1a59f1038a41d052f3c062d8e40e1d0c0cf11260c22bcfa54fb335cb336b6'}
         input: {text: empty-sample}
         invocation: {idempotencyKey: run-7/note#1}
+
+- id: decide-end-message-is-a-number
+  rules: [I-DECIDE-8, I-END-2, I-END-4]
+  reason: The message is the whole value of a double, which is written as string writes it, without a fraction that is zero.
+  given:
+    manifests:
+      processes/measuring.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: measuring, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {grams: {type: number}}
+            required: [grams]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          errors:
+            refused:
+              description: The failure refused.
+              payload:
+                type: object
+                properties: {kind: {type: string}}
+                required: [kind]
+                additionalProperties: false
+          start: stop
+          steps:
+            stop:
+              kind: end
+              fail:
+                error: refused
+                message: "${ input.grams * 2.0 }"
+                payload: {kind: heavy}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: measuring, version: 1.0.0, digest: 'sha256:664c6d88903797a4fe0f7e5002c48a2b82ca05371cedc5e343224d700e0c08e3'}
+        input: {grams: 2.5}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: stop#1, attempt: 1, kind: end}
+      - type: fail-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        error: {type: refused, message: '5', payload: {kind: heavy}}
+      - {type: fail-run, cause: 3, error: {type: refused, message: '5', payload: {kind: heavy}}}
+
+- id: decide-end-empty-message-is-left-out
+  rules: [I-DECIDE-8, I-END-2, I-END-4]
+  reason: A message that evaluates to the empty string is left out of the error, and an empty string in the payload, which is no text of the rule, stays.
+  given:
+    manifests:
+      processes/refusing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: refusing, version: 1.0.0}
+        spec:
+          input:
+            type: object
+            properties: {why: {type: string}}
+            required: [why]
+            additionalProperties: false
+          output:
+            type: object
+            properties: {ok: {type: boolean}}
+            required: [ok]
+            additionalProperties: false
+          errors:
+            refused:
+              description: The failure refused.
+              payload:
+                type: object
+                properties: {kind: {type: string}}
+                required: [kind]
+                additionalProperties: false
+          start: stop
+          steps:
+            stop:
+              kind: end
+              fail:
+                error: refused
+                message: "${ input.why }"
+                payload: {kind: "${ input.why }"}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: refusing, version: 1.0.0, digest: 'sha256:97165e08de87dc37f71cf356dc67f50a7a4f09fda35eff43f603bddcfdd546e3'}
+        input: {why: ''}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: stop#1, attempt: 1, kind: end}
+      - type: fail-step
+        cause: 1
+        activation: stop#1
+        attempt: 1
+        error: {type: refused, payload: {kind: ''}}
+      - {type: fail-run, cause: 3, error: {type: refused, payload: {kind: ''}}}

@@ -1561,3 +1561,366 @@ entries:
         attempt: 1
         error: {type: unavailable, message: Branch b.}
   expect: {commands: []}
+
+- id: decide-parallel-first-two-branches-end-together
+  rules: [I-SCOPE-3, I-PARALLEL-2, I-PARALLEL-4, I-STATE-3, I-CANCEL-1]
+  reason: The branch b wins when its end is reacted to, the end of c that is still in the queue then leads to nothing, and the join lists c with the branches cancelled although its step completed and is not cancelled.
+  given:
+    manifests:
+      processes/rushing.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: rushing, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {winner: {type: string}}
+            required: [winner]
+            additionalProperties: false
+          errors:
+            refused: {description: The failure refused.}
+          start: race
+          steps:
+            race:
+              kind: parallel
+              join: first
+              branches:
+                a:
+                  start: endA
+                  steps:
+                    endA: {kind: end, fail: {error: refused}}
+                b:
+                  start: endB
+                  steps:
+                    endB: {kind: end, output: 2}
+                c:
+                  start: endC
+                  steps:
+                    endC: {kind: end, output: 3}
+                d:
+                  start: rest
+                  steps:
+                    rest:
+                      kind: wait
+                      until: {type: duration, duration: 1h}
+                      next: endD
+                    endD: {kind: end, output: 4}
+              next: done
+            done: {kind: end, output: {winner: "${ steps.race.output.branch }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: rushing, version: 1.0.0, digest: 'sha256:011af511478f5de408e6d6bd0fbc36592f9df64505984d6abb2bd390a50740fa'}
+        input: {}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: race#1, attempt: 1, kind: parallel}
+      - type: start-parallel
+        cause: 1
+        activation: race#1
+        branches: [a, b, c, d]
+      - {type: schedule-step, cause: 1, activation: race#1.a/endA#1, attempt: 1, kind: end}
+      - type: fail-step
+        cause: 1
+        activation: race#1.a/endA#1
+        attempt: 1
+        error: {type: refused}
+      - {type: schedule-step, cause: 1, activation: race#1.b/endB#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 1, activation: race#1.b/endB#1, attempt: 1, output: 2}
+      - {type: schedule-step, cause: 1, activation: race#1.c/endC#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 1, activation: race#1.c/endC#1, attempt: 1, output: 3}
+      - {type: schedule-step, cause: 1, activation: race#1.d/rest#1, attempt: 1, kind: wait}
+      - {type: start-timer, cause: 1, timer: race#1.d/rest#1/wait, duration: 3600000}
+      - {type: cancel-timer, cause: 7, timer: race#1.d/rest#1/wait}
+      - {type: cancel-step, cause: 7, activation: race#1.d/rest#1, reason: join}
+      - type: join-parallel
+        cause: 7
+        activation: race#1
+        join: first
+        completed: [b]
+        failed: [a]
+        cancelled: [c, d]
+      - type: complete-step
+        cause: 7
+        activation: race#1
+        attempt: 1
+        output: {branch: b, output: 2}
+      - {type: schedule-step, cause: 15, activation: done#1, attempt: 1, kind: end}
+      - type: complete-step
+        cause: 15
+        activation: done#1
+        attempt: 1
+        output: {winner: b}
+      - {type: complete-run, cause: 17, output: {winner: b}}
+
+- id: decide-parallel-queued-ends-stop-their-timers
+  rules: [I-SCOPE-3, I-WAIT-8, I-CANCEL-1, I-PARALLEL-2, I-PARALLEL-4, I-ROUTE-1]
+  reason: The branch a wins while the completion of hold and the failure of gauge are still in the queue, so neither step is cancelled, neither is routed or handled, and each only stops its own timer when its end is reacted to.
+  given:
+    manifests:
+      processes/settling.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: settling, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {winner: {type: string}}
+            required: [winner]
+            additionalProperties: false
+          state:
+            type: object
+            properties: {"n": {type: integer}}
+            required: ["n"]
+            additionalProperties: false
+          initialState: {"n": 0}
+          start: race
+          steps:
+            race:
+              kind: parallel
+              join: first
+              timeout: 1d
+              branches:
+                a:
+                  start: rest
+                  steps:
+                    rest:
+                      kind: wait
+                      until: {type: duration, duration: 1h}
+                      next: bump
+                    bump:
+                      kind: set
+                      assign: {"n": 1}
+                      next: endA
+                    endA: {kind: end, output: 1}
+                b:
+                  start: hold
+                  steps:
+                    hold:
+                      kind: wait
+                      until: {type: condition, condition: "${ state.n > 0 }"}
+                      timeout: 2h
+                      next: endB
+                    endB: {kind: end, output: 2}
+                c:
+                  start: gauge
+                  steps:
+                    gauge:
+                      kind: wait
+                      until: {type: condition, condition: "${ 6 / (state.n - 1) > 5 }"}
+                      timeout: 3h
+                      next: endC
+                      onError: lost
+                    endC: {kind: end, output: 3}
+                    lost: {kind: end, output: 4}
+              next: done
+            done: {kind: end, output: {winner: "${ steps.race.output.branch }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: settling, version: 1.0.0, digest: 'sha256:3794cf550ae31d31c63a438fd717d90a6574d52ddfb279aee9c5d5dd85e93633'}
+        input: {}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+      - {type: step.scheduled, sequence: 2, time: '2026-05-04T08:00:00Z', cause: 1, activation: race#1, attempt: 1, kind: parallel}
+      - type: timer.started
+        sequence: 3
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1/timeout
+        duration: 86400000
+        fireAt: '2026-05-05T08:00:00Z'
+      - type: parallel.started
+        sequence: 4
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        activation: race#1
+        branches: [a, b, c]
+      - {type: step.scheduled, sequence: 5, time: '2026-05-04T08:00:00Z', cause: 1, activation: race#1.a/rest#1, attempt: 1, kind: wait}
+      - type: timer.started
+        sequence: 6
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1.a/rest#1/wait
+        duration: 3600000
+        fireAt: '2026-05-04T09:00:00Z'
+      - {type: step.scheduled, sequence: 7, time: '2026-05-04T08:00:00Z', cause: 1, activation: race#1.b/hold#1, attempt: 1, kind: wait}
+      - type: timer.started
+        sequence: 8
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1.b/hold#1/timeout
+        duration: 7200000
+        fireAt: '2026-05-04T10:00:00Z'
+      - {type: step.scheduled, sequence: 9, time: '2026-05-04T08:00:00Z', cause: 1, activation: race#1.c/gauge#1, attempt: 1, kind: wait}
+      - type: timer.started
+        sequence: 10
+        time: '2026-05-04T08:00:00Z'
+        cause: 1
+        timer: race#1.c/gauge#1/timeout
+        duration: 10800000
+        fireAt: '2026-05-04T11:00:00Z'
+      - type: timer.fired
+        sequence: 11
+        time: '2026-05-04T09:00:00Z'
+        timer: race#1.a/rest#1/wait
+  expect:
+    commands:
+      - {type: complete-step, cause: 11, activation: race#1.a/rest#1, attempt: 1, output: {}}
+      - {type: schedule-step, cause: 12, activation: race#1.a/bump#1, attempt: 1, kind: set}
+      - {type: complete-step, cause: 12, activation: race#1.a/bump#1, attempt: 1, state: {"n": 1}}
+      - {type: schedule-step, cause: 14, activation: race#1.a/endA#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 14, activation: race#1.a/endA#1, attempt: 1, output: 1}
+      - {type: complete-step, cause: 14, activation: race#1.b/hold#1, attempt: 1, output: {}}
+      - type: fail-step
+        cause: 14
+        activation: race#1.c/gauge#1
+        attempt: 1
+        error: {type: expression-error, payload: {code: PGX301}}
+      - type: join-parallel
+        cause: 16
+        activation: race#1
+        join: first
+        completed: [a]
+        failed: []
+        cancelled: [b, c]
+      - type: complete-step
+        cause: 16
+        activation: race#1
+        attempt: 1
+        output: {branch: a, output: 1}
+      - {type: cancel-timer, cause: 17, timer: race#1.b/hold#1/timeout}
+      - {type: cancel-timer, cause: 18, timer: race#1.c/gauge#1/timeout}
+      - {type: cancel-timer, cause: 20, timer: race#1/timeout}
+      - {type: schedule-step, cause: 20, activation: done#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 20, activation: done#1, attempt: 1, output: {winner: a}}
+      - {type: complete-run, cause: 25, output: {winner: a}}
+
+- id: decide-parallel-state-of-a-cancelled-branch-holds
+  rules: [I-SCOPE-3, I-WAIT-8, I-PARALLEL-2, I-STATE-3, I-STATE-8]
+  reason: The set step of the branch q has changed the state before p wins, so its end enters no step of q but still ends the wait on the condition in the enclosing branch a.
+  given:
+    manifests:
+      processes/watching.yaml:
+        apiVersion: processgrid/v1alpha1
+        kind: Process
+        metadata: {name: watching, version: 1.0.0}
+        spec:
+          input: {type: object, properties: {}, additionalProperties: false}
+          output:
+            type: object
+            properties: {seen: {type: boolean}}
+            required: [seen]
+            additionalProperties: false
+          state:
+            type: object
+            properties: {ready: {type: boolean}}
+            required: [ready]
+            additionalProperties: false
+          initialState: {ready: false}
+          start: both
+          steps:
+            both:
+              kind: parallel
+              branches:
+                a:
+                  start: watch
+                  steps:
+                    watch:
+                      kind: wait
+                      until: {type: condition, condition: "${ state.ready }"}
+                      timeout: 1h
+                      next: endA
+                    endA: {kind: end, output: "${ state.ready }"}
+                b:
+                  start: race
+                  steps:
+                    race:
+                      kind: parallel
+                      join: first
+                      branches:
+                        p:
+                          start: endP
+                          steps:
+                            endP: {kind: end, output: 1}
+                        q:
+                          start: mark
+                          steps:
+                            mark:
+                              kind: set
+                              assign: {ready: true}
+                              next: endQ
+                            endQ: {kind: end, output: 2}
+                      next: endB
+                    endB: {kind: end, output: "${ steps.race.output.branch }"}
+              next: done
+            done: {kind: end, output: {seen: "${ steps.both.output.a }"}}
+    history:
+      - type: run.started
+        sequence: 1
+        time: '2026-05-04T08:00:00Z'
+        runId: run-7
+        process: {package: lab, name: watching, version: 1.0.0, digest: 'sha256:4fd2929f6f61d1415fc0c1cd5c8041857bf934e1e60f4cdf8fb441214f819623'}
+        input: {}
+        pins: []
+        environment: bench
+        trigger: {type: manual}
+  expect:
+    commands:
+      - {type: schedule-step, cause: 1, activation: both#1, attempt: 1, kind: parallel}
+      - {type: start-parallel, cause: 1, activation: both#1, branches: [a, b]}
+      - {type: schedule-step, cause: 1, activation: both#1.a/watch#1, attempt: 1, kind: wait}
+      - {type: start-timer, cause: 1, timer: both#1.a/watch#1/timeout, duration: 3600000}
+      - {type: schedule-step, cause: 1, activation: both#1.b/race#1, attempt: 1, kind: parallel}
+      - {type: start-parallel, cause: 1, activation: both#1.b/race#1, branches: [p, q]}
+      - {type: schedule-step, cause: 1, activation: both#1.b/race#1.p/endP#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 1, activation: both#1.b/race#1.p/endP#1, attempt: 1, output: 1}
+      - {type: schedule-step, cause: 1, activation: both#1.b/race#1.q/mark#1, attempt: 1, kind: set}
+      - type: complete-step
+        cause: 1
+        activation: both#1.b/race#1.q/mark#1
+        attempt: 1
+        state: {ready: true}
+      - type: join-parallel
+        cause: 9
+        activation: both#1.b/race#1
+        join: first
+        completed: [p]
+        failed: []
+        cancelled: [q]
+      - type: complete-step
+        cause: 9
+        activation: both#1.b/race#1
+        attempt: 1
+        output: {branch: p, output: 1}
+      - {type: complete-step, cause: 11, activation: both#1.a/watch#1, attempt: 1, output: {}}
+      - {type: schedule-step, cause: 13, activation: both#1.b/endB#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 13, activation: both#1.b/endB#1, attempt: 1, output: p}
+      - {type: cancel-timer, cause: 14, timer: both#1.a/watch#1/timeout}
+      - {type: schedule-step, cause: 14, activation: both#1.a/endA#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 14, activation: both#1.a/endA#1, attempt: 1, output: true}
+      - type: join-parallel
+        cause: 19
+        activation: both#1
+        join: all
+        completed: [a, b]
+        failed: []
+        cancelled: []
+      - type: complete-step
+        cause: 19
+        activation: both#1
+        attempt: 1
+        output: {a: true, b: p}
+      - {type: schedule-step, cause: 21, activation: done#1, attempt: 1, kind: end}
+      - {type: complete-step, cause: 21, activation: done#1, attempt: 1, output: {seen: true}}
+      - {type: complete-run, cause: 23, output: {seen: true}}

@@ -2,12 +2,15 @@
 
 The corpus pairs the manifests and the history of a run with the commands that the semantics of the
 specification give for them. These tests check the corpus itself and nothing else: they decide
-nothing, and they use the published schemas and no code of the engine.
+nothing, and they use the published schemas and no code of the engine. The rules that an entry may
+cite are compared with those that the pinned release of the specification defines, for which the
+environment variable ``PROCESSGRID_SPEC_ARCHIVE`` names its archive; that test fails without it.
 """
 
 import copy
 import hashlib
 import json
+import os
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -21,6 +24,7 @@ from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import Schema, SchemaRegistry
+from tests.unit.release import ENVIRONMENT, unpack
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS_DIR = ROOT / "tests" / "corpus" / "decide"
@@ -29,16 +33,17 @@ SCHEMA_DIR = ROOT / "src" / "processgrid" / "_spec"
 type Object = dict[str, JsonValue]
 
 # The rules of the semantics: the number of rules of each area, which are counted from 1.
+# `test_rules_are_those_of_the_release` compares them with the text of the pinned release.
 EVENT_AREAS = {"E-HIST": 10, "E-ORD": 2, "E-ID": 10, "E-KEY": 4, "E-RED": 5, "E-ERR": 1}
 COMMAND_AREAS = {"C-APPLY": 11}
 INTERPRETER_AREAS = {
-    "I-DECIDE": 7,
+    "I-DECIDE": 8,
     "I-REACT": 6,
     "I-STATE": 8,
     "I-RUN": 5,
     "I-ENTER": 3,
     "I-ROUTE": 1,
-    "I-SCOPE": 2,
+    "I-SCOPE": 3,
     "I-ERROR": 3,
     "I-RETRY": 4,
     "I-TIMEOUT": 2,
@@ -64,6 +69,10 @@ RULES = frozenset(
     for area, count in areas.items()
     for number in range(1, count + 1)
 )
+
+# The definition of a rule: a paragraph that begins with its identifier in bold, as `**I-ROUTE-1.**`
+# or `**I-STATE-1. The run.**`.
+DEFINITION = re.compile(r"^\*\*([A-Z]+-[A-Z]+-[0-9]+)\.", re.MULTILINE)
 
 # The events recorded from outside only, and those that a command can record too (E-HIST-6).
 EXTERNAL = frozenset(
@@ -468,6 +477,82 @@ def test_corpus_is_well_formed() -> None:
     print(f"decide corpus: {counts.describe()}")
     assert counts.entries >= MIN_ENTRIES
     assert counts.commands > 0
+
+
+# --- The rules of the pinned release -------------------------------------------------------------
+
+
+def defined_rules(chapters: Mapping[str, str]) -> frozenset[str]:
+    """Return the rules that the chapters of the semantics define; raise CorpusError for none."""
+    if not chapters:
+        raise CorpusError("the specification has no chapter of the semantics")
+    places: dict[str, list[str]] = {}
+    for name, text in chapters.items():
+        for rule in DEFINITION.findall(text):
+            places.setdefault(rule, []).append(name)
+    if not places:
+        raise CorpusError(f"{len(chapters)} chapters of the semantics define no rule")
+    twice = [f"{rule} is defined twice: {', '.join(at)}" for rule, at in places.items() if at[1:]]
+    if twice:
+        raise CorpusError("\n".join(twice))
+    return frozenset(places)
+
+
+def check_rules(table: frozenset[str], defined: frozenset[str]) -> None:
+    """Raise CorpusError naming every rule that only the table or only the specification has."""
+    problems = [
+        f"{rule} is defined by the specification and missing here"
+        for rule in sorted(defined - table)
+    ]
+    problems += [
+        f"{rule} is listed here and not defined by the specification"
+        for rule in sorted(table - defined)
+    ]
+    if problems:
+        raise CorpusError(
+            f"{len(table)} rules here, {len(defined)} in the specification:\n" + "\n".join(problems)
+        )
+
+
+def test_rules_are_those_of_the_release(tmp_path: Path) -> None:
+    directory = unpack("semantics", tmp_path)
+    digest = hashlib.sha256(Path(os.environ[ENVIRONMENT]).read_bytes()).hexdigest()
+    pinned = json.loads((SCHEMA_DIR / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert digest == pinned["archiveSha256"], "the archive is not the pinned release"
+    chapters = {
+        path.relative_to(directory).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(directory.rglob("*.md"))
+    }
+    defined = defined_rules(chapters)
+    print(f"rules of the semantics: {len(defined)} in {len(chapters)} chapters")
+    check_rules(RULES, defined)
+
+
+def test_a_rule_on_one_side_only_is_rejected() -> None:
+    text = "**I-SCOPE-1.** When *X* ends.\n\n**I-STATE-1. The run.** As **I-END-9.** says.\n"
+    defined = defined_rules({"interpreter.md": text})
+    assert defined == {"I-SCOPE-1", "I-STATE-1"}
+    check_rules(defined, defined)
+    with pytest.raises(CorpusError, match=r"I-STATE-1 is defined .* and missing here"):
+        check_rules(frozenset({"I-SCOPE-1"}), defined)
+    with pytest.raises(CorpusError, match=r"I-SCOPE-2 is listed here and not defined"):
+        check_rules(defined | {"I-SCOPE-2"}, defined)
+
+
+@pytest.mark.parametrize(
+    ("chapters", "message"),
+    [
+        ({}, r"no chapter of the semantics"),
+        ({"a.md": "See I-SCOPE-1.\n"}, r"1 chapters of the semantics define no rule"),
+        (
+            {"a.md": "**I-END-1.** One.\n", "b.md": "**I-END-1.** Two.\n"},
+            r"I-END-1 is defined twice: a\.md, b\.md",
+        ),
+    ],
+)
+def test_unusable_semantics_are_rejected(chapters: dict[str, str], message: str) -> None:
+    with pytest.raises(CorpusError, match=message):
+        defined_rules(chapters)
 
 
 # --- Seeded violations: each must be rejected with a message that names its cause. ---------------
