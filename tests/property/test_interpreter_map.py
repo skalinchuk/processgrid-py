@@ -9,24 +9,36 @@ from processgrid.core._json import JsonObject, JsonValue
 
 def _entered(commands: list[JsonObject]) -> set[int]:
     """Return the indexes of the items whose first step ``commands`` schedule."""
+    return set(_inputs(commands))
+
+
+def _inputs(commands: list[JsonObject]) -> dict[int, JsonValue]:
+    """Return the input of the first step of every item that ``commands`` start."""
     return {
-        int(str(each["activation"]).split("[")[1].split("]")[0])
+        int(str(each["activation"]).split("[")[1].split("]")[0]): each["input"]
         for each in commands
         if each["type"] == "schedule-step" and each["kind"] == "skill"
     }
 
 
 @given(
-    count=st.integers(1, 4),
-    concurrency=st.integers(1, 5) | st.just("unbounded"),
-    failing=st.none() | st.integers(0, 3),
+    items=st.lists(st.integers(-(10**6), 10**6), min_size=1, max_size=6),
+    concurrency=st.integers(1, 7) | st.just("unbounded"),
+    failing=st.none() | st.integers(0, 5),
     data=st.data(),
 )
 def test_the_items_run_within_the_concurrency_and_join_in_the_order_of_the_list(
-    count: int, concurrency: int | str, failing: int | None, data: st.DataObject
+    items: list[int], concurrency: int | str, failing: int | None, data: st.DataObject
 ) -> None:
+    """Whatever the items hold, each is given to the body, and what that returns is joined."""
+    count = len(items)
     body: JsonObject = {
-        "weigh": {"kind": "skill", "uses": "weigh@^1", "next": "out"},
+        "weigh": {
+            "kind": "skill",
+            "uses": "weigh@^1",
+            "with": {"item": "${ item }"},
+            "next": "out",
+        },
         "out": {"kind": "end", "output": "${ steps.weigh.output }"},
     }
     each: JsonObject = {
@@ -37,17 +49,22 @@ def test_the_items_run_within_the_concurrency_and_join_in_the_order_of_the_list(
         "next": "done",
     }
     steps: JsonObject = {"each": each, "done": {"kind": "end", "output": "${ steps.each.output }"}}
-    items: JsonObject = {"type": "array", "items": {"type": "integer"}}
-    input_type: JsonObject = {"type": "object", "properties": {"list": items}, "required": ["list"]}
+    numbers: JsonObject = {"type": "array", "items": {"type": "integer"}}
+    input_type: JsonObject = {
+        "type": "object",
+        "properties": {"list": numbers},
+        "required": ["list"],
+    }
     run = Run(
         process(steps, input_type=input_type),
         skill("weigh", output_type={"type": "integer"}),
         pins=[pin("weigh")],
-        data={"list": list[JsonValue](range(count))},
+        data={"list": list[JsonValue](items)},
     )
     most = concurrency if isinstance(concurrency, int) else count
     commands = run.start()
     running, started, completed = _entered(commands), min(count, most), 0
+    given_to, outputs = _inputs(commands), dict[int, int]()
     while running:
         assert running <= set(range(started))
         assert len(running) == min(most, count - completed)
@@ -61,10 +78,14 @@ def test_the_items_run_within_the_concurrency_and_join_in_the_order_of_the_list(
             assert command("join-map", activation="each#1", **join) in commands
             assert commands[-1]["type"] == "fail-run"
             return
-        commands = run.send("step.completed", **step, output=index * 7)
+        outputs[index] = data.draw(st.integers(-(10**6), 10**6), label="what it returns")
+        commands = run.send("step.completed", **step, output=outputs[index])
+        given_to |= _inputs(commands)
         entered = _entered(commands)
         # The next item is the one of the lowest index that was not started.
         assert entered == ({started} if started < count else set())
         started, completed = started + len(entered), completed + 1
         running = running - {index} | entered
-    assert commands[-1] == command("complete-run", output=[index * 7 for index in range(count)])
+    assert given_to == {index: {"item": item} for index, item in enumerate(items)}
+    joined: list[JsonValue] = [outputs[index] for index in range(count)]
+    assert commands[-1] == command("complete-run", output=joined)
