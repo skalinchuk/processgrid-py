@@ -28,7 +28,7 @@ from processgrid.ports import (
 )
 from processgrid.runtime.deployment import Deployment, InvalidPackageError, Support, load
 from processgrid.runtime.executor import EngineError, Executor
-from processgrid.runtime.jsondata import NotJsonError, json_data
+from processgrid.runtime.jsondata import NotJsonError, copied, json_data
 from processgrid.runtime.people import Approval, Task
 from processgrid.runtime.redaction import Redactor
 from processgrid.runtime.skills import Skills
@@ -210,7 +210,7 @@ class Engine:
         return run
 
     async def result(self, run: str) -> JsonValue:
-        """Wait for the end of ``run`` and return its output.
+        """Wait for the end of ``run`` and return its output, a copy that is the caller's.
 
         Raises:
             RunFailedError: when the run failed.
@@ -222,10 +222,13 @@ class Engine:
         final = await self._executor.outcome(self._executor.run(run))
         match final:
             case EventRunCompleted():
-                return final.output
+                return copied(final.output)
             case EventRunFailed():
                 error = final.error
-                failure = TypedError(error.type, error.message, given(error, "payload"))
+                payload = given(error, "payload")
+                if payload is not ABSENT:
+                    payload = copied(payload)
+                failure = TypedError(error.type, error.message, payload)
                 raise RunFailedError(run, failure)
             case _:
                 reason: object = getattr(final, "reason", None)

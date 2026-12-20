@@ -88,7 +88,7 @@ from processgrid.runtime.capture import Capture, reduce
 from processgrid.runtime.conversation import agent_request
 from processgrid.runtime.deployment import Bindings, Deployment
 from processgrid.runtime.failures import describe, error_json
-from processgrid.runtime.jsondata import NotJsonError, json_data
+from processgrid.runtime.jsondata import NotJsonError, copied, json_data
 from processgrid.runtime.ledger import (
     FINAL,
     Key,
@@ -946,7 +946,11 @@ class Executor:
         """Return the calls that wait for an approval, in ``run`` and the runs it started."""
         return [
             Approval(
-                each.id, approval_id(event), event.skill.name, tuple(event.effects), event.arguments
+                each.id,
+                approval_id(event),
+                event.skill.name,
+                tuple(event.effects),
+                copied(event.arguments),
             )
             for each in run.tree
             if not each.done.is_set()
@@ -1225,4 +1229,4 @@ def _form(run: Run, activation: str) -> JsonValue:
     program = run.place.program
     step = program.steps[parse_activation(activation).step]
     found = declared(program.context, program.process, f"{step.pointer}/form")
-    return None if found is None else found.schema
+    return None if found is None else copied(found.schema)

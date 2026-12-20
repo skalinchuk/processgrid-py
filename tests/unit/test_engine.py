@@ -6,10 +6,11 @@ import subprocess
 import sys
 import threading
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from tests.unit.runtime.bench import (
@@ -481,3 +482,84 @@ def test_a_skill_in_the_loop_of_the_blocking_engine_is_refused(
             run = engine.start("check", VIAL)
             with pytest.raises(RunFailedError, match=outcome or "has no run 'x'"):
                 engine.result(run)
+
+
+LISTED = "def weigh(sample):\n    return {'weights': [1, 2]}\n"
+FAILING = (
+    "from processgrid import TypedError\n\ndef weigh(sample):\n"
+    "    raise TypedError('lab/broken', None, {'weights': [1, 2]})\n"
+)
+
+
+def spoil(value: object) -> None:
+    """Change a JSON object everywhere in it."""
+    assert isinstance(value, dict)
+    found = cast("JsonObject", value)
+    weights = found["weights"]
+    assert isinstance(weights, list)
+    weights.append(3)
+    found["more"] = 1
+
+
+def listing(code: str) -> Package:
+    weights = record(weights={"type": "array", "items": NUMBER})
+    steps: JsonObject = {"weigh": call("weigh"), "done": done("weigh")}
+    skill = code_skill("weigh", output_type=weights)
+    return Package([skill, process(steps, output_type=weights)], code)
+
+
+def test_a_caller_cannot_change_how_a_run_ended(tmp_path: Path) -> None:
+    """Every read is that of the recorded outcome, whatever was done with the one before."""
+    completes = listing(LISTED).write(tmp_path / "completes")
+    fails = listing(FAILING).write(tmp_path / "fails")
+
+    async def work(engine: Engine) -> None:
+        await engine.load(completes)
+        run = await engine.start("check", VIAL)
+        spoil(await engine.result(run))
+        assert await engine.result(run) == {"weights": [1, 2]}
+        assert (await engine.history(run))[-1]["output"] == {"weights": [1, 2]}
+        await engine.load(fails)
+        run = await engine.start("check", VIAL)
+        for spoiled in (True, False):
+            with pytest.raises(RunFailedError) as failed:
+                await engine.result(run)
+            assert failed.value.error.payload == {"weights": [1, 2]}
+            if spoiled:
+                spoil(failed.value.error.payload)
+
+    use(work)
+    with blocking.Engine() as engine:
+        engine.load(completes)
+        run = engine.start("check", VIAL)
+        spoil(engine.result(run))
+        assert engine.result(run) == {"weights": [1, 2]}
+
+
+def test_a_caller_cannot_change_what_people_are_asked(tmp_path: Path) -> None:
+    """The form of a task, and the arguments of a call that waits for an approval."""
+    root = asking().write(tmp_path / "task")
+    agent = agent_package(skills=["weigh"], approvals=[{"effect": "network.write"}])
+    agent.code = WEIGH
+
+    async def tasks(engine: Engine) -> None:
+        await engine.load(root)
+        run = await engine.start("check", VIAL)
+        await engine.settled(run)
+        [task] = await engine.tasks(run)
+        form = deepcopy(task.form)
+        assert isinstance(task.form, dict)
+        task.form.clear()
+        assert (await engine.tasks(run))[0].form == form
+
+    async def approvals(engine: Engine) -> None:
+        await engine.load(agent.write(tmp_path / "approval"))
+        run = await engine.start("check", VIAL)
+        await engine.settled(run)
+        [approval] = await engine.approvals(run)
+        assert isinstance(approval.arguments, dict)
+        approval.arguments["vial"] = "V-2"
+        assert (await engine.approvals(run))[0].arguments == VIAL
+
+    use(tasks)
+    use(approvals, Engine(models=Answers([asks(("weigh", {"vial": "V-1"}))])))
