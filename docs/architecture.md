@@ -33,7 +33,8 @@ The asynchronous protocols (`typing.Protocol`) through which the runtime reaches
 | `StateStore` | Keeping the history of each run: events are appended, read, and replaced once by their reduced form, beside which the result is kept until the run that waits for it has recorded it |
 | `Timers` | The time, and being called when a time is reached |
 | `ModelProvider` | One call of a model: the conversation in, an output or tool calls out |
-| `SkillExecutor` | Running a skill whose code the engine does not run itself, with the connections that it declares; a `SkillReplay` gives back recorded results and is given none |
+| `SkillExecutor` | Running a skill whose code the engine does not run itself, with the connections that it declares |
+| `SkillReplay` | A `SkillExecutor` that executes nothing: it gives back recorded results, and is given no connections |
 | `SecretStore` | The value of a secret by its name |
 | `Telemetry` | What happened in a run, for whoever watches it |
 
