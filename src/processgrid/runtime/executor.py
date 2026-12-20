@@ -267,8 +267,10 @@ class Executor:
     async def resume(self, deployment: Deployment, identifier: str) -> None:
         """Take up the run ``identifier`` from its history in the store (``C-APPLY-8``).
 
-        The secrets of its connections are resolved before: what is recorded from now on may hold
-        one that was resolved for the run before the engine stopped (``E-RED-1``).
+        ``EngineError`` when ``deployment`` does not have the very content that the run is pinned
+        to (``I-DECIDE-5``). The secrets of its connections are resolved before: what is recorded
+        from now on may hold one that was resolved for the run before the engine stopped
+        (``E-RED-1``).
         """
         history = read_history(await self._store.read(identifier))
         if not history:
@@ -287,6 +289,7 @@ class Executor:
             run.done.set()
             self._spawn(run, self._tidy(run, history))
         else:
+        _check_pins(deployment, history[0])
             self._spawn(run, self._take_up(run))
         return run
 
@@ -1176,6 +1179,27 @@ def _outstanding(run: Run) -> list[Event]:
                 EventAgentModelCallRequested()
                 | EventAgentToolCallRequested()
                 | EventAgentGuardrailRequested()
+def _check_pins(deployment: Deployment, started: Event) -> None:
+    """Raise ``EngineError`` unless ``deployment`` has every content that the run is pinned to.
+
+    A package may be changed without a new version; a run goes on with what it began with, or not.
+    """
+    # A history begins with run.started.
+    assert isinstance(started, EventRunStarted)  # noqa: S101 - see above
+    process = started.process
+    wanted = {("Process", process.package, process.name, process.version): process.digest}
+    wanted |= {(pin.kind, pin.package, pin.name, pin.version): pin.digest for pin in started.pins}
+    for identity, digest in wanted.items():
+        content = deployment.contents.get(identity)
+        if content is None or content.digest != digest:
+            kind, package, name, version = identity
+            what = "is not there" if content is None else "has another content"
+            raise EngineError(
+                f"the run {started.run_id} cannot be taken up: the {kind} {package}/{name}"
+                f" {version} that it is pinned to {what}"
+            )
+
+
             ):
                 active = state.activations[event.activation].active
                 if active and run.ledger.asked(call_key(event)) is event:

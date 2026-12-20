@@ -878,6 +878,73 @@ def test_a_run_is_held_once(tmp_path: Path) -> None:
     asyncio.run(main())
 
 
+# --- The content that a run is pinned to ---------------------------------------------------------
+
+
+def spec(of_manifest: JsonObject) -> JsonObject:
+    found = of_manifest["spec"]
+    assert isinstance(found, dict)
+    return found
+
+
+@pytest.mark.parametrize("change", ["process", "skill", "gone", "nothing"])
+def test_a_run_goes_on_with_the_content_it_is_pinned_to_or_not_at_all(
+    change: str, tmp_path: Path
+) -> None:
+    """I-DECIDE-5: the same names and versions with another content are another package."""
+
+    def package(changed: str) -> Package:
+        steps: JsonObject = {
+            "rest": {"kind": "wait", "until": {"type": "signal", "signal": "go"}, "next": "inside"},
+            "inside": {
+                "kind": "subprocess",
+                "uses": "inner@^1",
+                "with": "${ input }",
+                "next": "done",
+            },
+            "done": {"kind": "end", "output": "new" if changed == "process" else "old"},
+        }
+        inner = process({"weigh": call("weigh"), "done": done("weigh")}, name="inner")
+        weigh = code_skill("weigh")
+        if changed == "skill":
+            spec(weigh)["description"] = "Works otherwise."
+        if changed == "gone":
+            metadata = weigh["metadata"]
+            assert isinstance(metadata, dict)
+            metadata["version"] = "1.0.1"
+        return Package([process(steps), inner, weigh])
+
+    old = prepare(package("nothing"), tmp_path / "old")
+    new = prepare(package(change), tmp_path / "new")
+
+    async def main() -> None:
+        store = MemoryStore()
+        first = Bench(store=store)
+        await first.start(old)
+        await first.executor.close()
+        before = await store.read("r1")
+        second = Bench(store=store, executors=[Works(weighed)])
+        if change == "nothing":
+            await second.executor.resume(new, "r1")
+            run = second.executor.run("r1")
+            await second.executor.signal(run, "go", {}, None)
+            assert (await second.final(run))["output"] == "old"
+            return
+        what = {
+            "process": "Process lab/check 1.0.0 that it is pinned to has another content",
+            "skill": "Skill lab/weigh 1.0.0 that it is pinned to has another content",
+            "gone": "Skill lab/weigh 1.0.0 that it is pinned to is not there",
+        }
+        with pytest.raises(EngineError, match=what[change]):
+            await second.executor.resume(new, "r1")
+        await quiet()
+        assert await store.read("r1") == before
+        with pytest.raises(UnknownRunError):
+            second.executor.run("r1")
+
+    asyncio.run(main())
+
+
 # --- A clock that is set back --------------------------------------------------------------------
 
 
