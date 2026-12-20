@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from processgrid.core._json import JsonObject, JsonValue
 
@@ -45,8 +45,8 @@ class SkillRequest:
 class SkillExecutor(Protocol):
     """Runs skills in place of the engine, such as those of a runtime it does not have.
 
-    The engine validates the input before and the output after, and gives an executor no
-    connections: one that needs to reach a system is configured by its owner.
+    The engine validates the input before and the output after. An executor is given what a skill
+    of the engine is: the connections that the skill declares, with their secrets (``C-APPLY-7``).
     """
 
     def runs(self, package: str, name: str) -> bool:
@@ -56,3 +56,14 @@ class SkillExecutor(Protocol):
     async def run(self, request: SkillRequest) -> JsonValue:
         """Run the skill and return its output; ``TypedError`` for a typed failure."""
         ...
+
+
+@runtime_checkable
+class SkillReplay(SkillExecutor, Protocol):
+    """A ``SkillExecutor`` that executes nothing: it gives back results that were recorded.
+
+    It is given no connections, so a run with recordings needs no secret of the skills they stand
+    for.
+    """
+
+    replays: Literal[True]

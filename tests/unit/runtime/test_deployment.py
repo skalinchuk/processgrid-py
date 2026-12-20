@@ -20,12 +20,16 @@ from tests.unit.runtime.bench import (
     record,
 )
 from tests.unit.runtime.test_agents import agent_package
+from tests.unit.runtime.test_skills import prompt
 
+from processgrid.adapters.memory import RecordedSkillResult, ScriptedSkills
 from processgrid.authoring import addition_of, skill
-from processgrid.core._json import JsonObject
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.ports import Connection, SkillRequest
 from processgrid.runtime.deployment import Addition, Deployment, InvalidPackageError, Support, load
 from processgrid.runtime.directories import PathError
 
+WEIGH = "def weigh(sample):\n    return sample['vial']\n"
 STEPS: JsonObject = {"weigh": call("weigh"), "done": done("weigh")}
 
 
@@ -270,3 +274,146 @@ def test_the_newest_version_of_a_process_is_the_last(tmp_path: Path) -> None:
     deployment = prepare(Package([code_skill("weigh"), new], files=files), tmp_path)
     assert [str(each.version) for each in deployment.processes("check")] == ["0.9.0", "1.0.0"]
     assert deployment.processes("other") == []
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["declared", "none"])
+@pytest.mark.parametrize("other", ["aaa", "zzz"])
+def test_the_environment_is_never_that_of_a_dependency(
+    other: str, tmp_path: Path, *, own: bool
+) -> None:
+    """Whichever of the packages comes first, and also when the package itself declares none."""
+
+    def local(mode: str, *principals: str) -> JsonObject:
+        capture: JsonObject = {"payloadCapture": {"inputs": mode}}
+        return manifest("Environment", "local", {**capture, "principals": [*principals]}, None)
+
+    beside = Package([code_skill("weigh"), local("none", "user:theirs")], WEIGH, name=other)
+    beside.spec = {"exports": {"skills": ["weigh"]}}
+    beside.write(tmp_path)
+    manifests = [process(STEPS), *([local("digest", "user:ours")] if own else [])]
+    package = Package(manifests, spec={"dependencies": {other: "^1"}})
+    deployment = prepare(package, tmp_path)
+    assert deployment.environment.root == "lab"
+    assert deployment.capture.inputs == ("digest" if own else "full")
+    assert deployment.principals == (frozenset({"user:ours"}) if own else None)
+
+
+def connected(*, through: bool = False) -> Package:
+    """Return a package whose skill has a connection, under another name ``through`` a composite."""
+    secrets: JsonObject = {"password": {"description": "One.", "required": True}}
+    declared: JsonObject = {
+        "lab/lims": {"description": "It.", "configuration": record(host=TEXT), "secrets": secrets}
+    }
+    connection: JsonObject = {
+        "type": "lab/lims",
+        "configuration": {"host": "lims.example"},
+        "secrets": {"password": {"secret": "pin"}},
+    }
+    name = "system" if through else "lims"
+    bound: JsonObject = {
+        "connections": {name: {"connection": "prod"}},
+        "secretStore": {"store": "v"},
+    }
+    both = code_skill("both", connections={"system": "lab/lims"})
+    assert isinstance(both["spec"], dict)
+    element: JsonObject = {
+        "id": "one",
+        "uses": "weigh@^1",
+        "with": "${ input }",
+        "connections": {"lims": "system"},
+    }
+    both["spec"]["implementation"] = {
+        "kind": "composite",
+        "steps": [element],
+        "result": "${ steps.one.output }",
+    }
+    used = "both" if through else "weigh"
+    return Package(
+        [
+            code_skill("weigh", connections={"lims": "lab/lims"}),
+            *([both] if through else []),
+            process({"work": call(used), "done": done("work")}),
+            manifest("Connection", "prod", connection, None),
+            manifest("Environment", "bench", bound, None),
+        ],
+        spec={"connectionTypes": declared},
+    )
+
+
+class Weighs:
+    """An executor of ``weigh`` alone, which keeps what it was asked."""
+
+    def __init__(self) -> None:
+        self.requests: list[SkillRequest] = []
+
+    def runs(self, package: str, name: str) -> bool:
+        return (package, name) == ("lab", "weigh")
+
+    async def run(self, request: SkillRequest) -> JsonValue:
+        self.requests.append(request)
+        return "1 g"
+
+
+@pytest.mark.parametrize("through", [False, True], ids=["step", "composite"])
+def test_an_executor_is_given_the_connections_that_the_skill_declares(
+    tmp_path: Path, *, through: bool
+) -> None:
+    """C-APPLY-7: exactly those, by their local names, with their secrets; none to a replay."""
+    deployment = prepare(connected(through=through), tmp_path)
+
+    async def main() -> None:
+        works = Weighs()
+        bench = Bench(executors=[works], secrets={"pin": "1234"})
+        assert (await bench.final(await bench.start(deployment)))["output"] == "1 g"
+        [request] = works.requests
+        configuration: JsonObject = {"host": "lims.example"}
+        given = Connection("prod", "lab/lims", configuration, {"password": "1234"})
+        assert request.call.connections == {"lims": given}
+        bench = Bench(executors=[Weighs()])
+        error = (await bench.final(await bench.start(deployment)))["error"]
+        assert error == {"type": "unavailable", "message": "The secret 'pin' is not there."}
+        replay = ScriptedSkills([RecordedSkillResult(skill="weigh", output="2 g")])
+        bench = Bench(executors=[replay])
+        assert (await bench.final(await bench.start(deployment)))["output"] == "2 g"
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("through", [False, True], ids=["step", "composite"])
+def test_what_an_executor_needs_is_looked_at_before(tmp_path: Path, *, through: bool) -> None:
+    """Its connections and their secrets, as for code; a replay needs neither."""
+    runs = Weighs().runs
+    secret = nothing().secret
+    missing = [("PGV041", "/spec/secrets/password/secret")]
+    deployment = prepare(connected(through=through), tmp_path / "bound")
+    assert codes(deployment, Support(runs, lambda _: False, secret)) == missing
+    assert codes(deployment, Support(runs, lambda _: False, secret, replays=runs)) == []
+
+    package = connected()
+    package.manifests.pop()
+    unbound = prepare(package, tmp_path / "unbound")
+    assert codes(unbound, Support(runs, lambda _: False, secret)) == [("PGV047", "/spec")]
+    assert codes(unbound, Support(runs, lambda _: False, secret, replays=runs)) == []
+
+
+def test_an_executor_of_a_prompt_is_given_the_key_of_the_model(tmp_path: Path) -> None:
+    """It calls the model by itself, so the engine need not reach the provider."""
+    package = prompt("Is it {{note}}?", {"note": "${ input.note }"})
+    environment, connection = package.manifests[-2]["spec"], package.manifests[-1]["spec"]
+    assert isinstance(environment, dict)
+    assert isinstance(connection, dict)
+    package.manifests[-2]["spec"] = {**environment, "secretStore": {"store": "v"}}
+    package.manifests[-1]["spec"] = {**connection, "secrets": {"credentials": {"secret": "key"}}}
+    deployment = prepare(package, tmp_path)
+
+    async def there(name: str) -> str:
+        return name
+
+    def every(package: str, name: str) -> bool:
+        return bool(package and name)
+
+    missing = [("PGV041", "/spec/secrets/credentials/secret")]
+    assert codes(deployment, Support(every, lambda _: False, nothing().secret)) == missing
+    assert codes(deployment, Support(every, lambda _: False, there)) == []
+    unreached = [("PGV042", "/spec/configuration/provider")]
+    assert codes(deployment, Support(runs_none, lambda _: False, there)) == unreached

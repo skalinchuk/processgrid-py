@@ -134,6 +134,8 @@ class Support:
     """Whether a model provider of this name is reached."""
     secret: Callable[[str], Awaitable[str | None]]
     """The value of a secret, by its full name."""
+    replays: Callable[[str, str], bool] = lambda _package, _name: False
+    """Whether the executor of this skill gives back recorded results, and needs no connection."""
 
 
 @dataclass(frozen=True)
@@ -269,6 +271,10 @@ class Deployment:
         _, package, name, _ = self.identity(skill)
         return support.runs(package, name)
 
+    def _replayed(self, manifest: Manifest, support: Support) -> bool:
+        _, package, name, _ = self.identity(manifest)
+        return manifest.kind == "Skill" and support.replays(package, name)
+
     def _code(self, process: Manifest, support: Support) -> Iterator[Diagnostic]:
         for skill in reachable_skills(self.context, process):
             code = member(spec_of(skill), "implementation")
@@ -313,14 +319,14 @@ class Deployment:
                     yield target
 
     def _connections(self, process: Manifest, support: Support) -> Iterator[Diagnostic]:
-        seen: set[str] = set()
+        seen: set[tuple[str, bool]] = set()
         source = self.environment.source
         for need in needs_of(self.context, process).needs:
-            if need.name in seen or (
-                need.manifest.kind == "Skill" and self._executed(need.manifest, support)
-            ):
+            # An executor is given the connections too, but calls a model by itself.
+            executed = need.manifest.kind == "Skill" and self._executed(need.manifest, support)
+            if (need.name, executed) in seen or self._replayed(need.manifest, support):
                 continue
-            seen.add(need.name)
+            seen.add((need.name, executed))
             at = child("/spec/connections", need.name)
             bound = self.bindings.get(need.name)
             if bound is None or spec_of(bound).get("type") != need.type:
@@ -330,7 +336,7 @@ class Deployment:
                     f" '{need.manifest.name}' needs, {what} in the environment."
                 )
                 yield error("PGV047", "/spec" if bound is None else at, message, source=source)
-            elif need.type == MODEL_PROVIDER:
+            elif need.type == MODEL_PROVIDER and not executed:
                 provider = text(member(spec_of(bound), "configuration"), "provider")
                 if not support.serves(str(provider)):
                     message = f"The provider '{provider}' is not known to this engine."
@@ -340,11 +346,12 @@ class Deployment:
     def _secrets(
         self, manifest: Manifest, bindings: Bindings, support: Support, seen: set[str]
     ) -> Iterator[tuple[Manifest, str, str]]:
-        """Yield the secrets that the code run by the engine is given: where each is named."""
-        if manifest.kind == "Skill" and self._executed(manifest, support):
+        """Yield the secrets that code and executors are given: where each is named."""
+        if self._replayed(manifest, support):
             return
         implementation = member(spec_of(manifest), "implementation")
-        if implementation.get("kind") == "code":
+        executed = manifest.kind == "Skill" and self._executed(manifest, support)
+        if executed or implementation.get("kind") == "code":
             for name in member(spec_of(manifest), "connections"):
                 for key, secret in connection_secrets(bindings.get(name)):
                     yield bindings[name], child(child("/spec/secrets", key), "secret"), secret

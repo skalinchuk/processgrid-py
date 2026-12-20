@@ -39,6 +39,7 @@ from processgrid.ports import (
     ModelResponse,
     SecretStore,
     SkillExecutor,
+    SkillReplay,
     SkillRequest,
     ToolCall,
     TypedError,
@@ -154,6 +155,10 @@ class Skills:
         """Return the first executor that runs the skill ``name`` of ``package``."""
         return next((each for each in self._executors if each.runs(package, name)), None)
 
+    def replays(self, package: str, name: str) -> bool:
+        """Whether recorded results stand for the skill, so that nothing executes it."""
+        return isinstance(self.executor(package, name), SkillReplay)
+
     async def find(self, full: str) -> str | None:
         """Return the value that the store has under the name ``full``, to see whether it does."""
         return await self._secrets.get(full)
@@ -209,18 +214,7 @@ class Skills:
         pin, manifest = callee.pin, callee.manifest
         executor = self.executor(pin.package, pin.name)
         if executor is not None:
-            call = Call(invocation.key, invocation.attempt)
-            content = place.deployment.content(pin)
-            return await executor.run(
-                SkillRequest(
-                    pin.package,
-                    pin.name,
-                    pin.version,
-                    content.manifest,
-                    copied(invocation.input),
-                    call,
-                )
-            )
+            return await self._executor_run(executor, place, callee, invocation)
         match member(spec_of(manifest), "implementation").get("kind"):
             case "code":
                 return await self._code(place, callee, invocation)
@@ -231,6 +225,22 @@ class Skills:
             case _:
                 raise TypedError("unavailable", "This engine calls no remote skills.")
 
+    async def _executor_run(
+        self, executor: SkillExecutor, place: Place, callee: Callee, invocation: Invocation
+    ) -> JsonValue:
+        pin, content = callee.pin, place.deployment.content(callee.pin)
+
+        async def deliver() -> JsonValue:
+            call = Call(invocation.key, invocation.attempt)
+            if not isinstance(executor, SkillReplay):
+                call = replace(call, connections=await self._connections(place, callee.manifest))
+            given = copied(invocation.input)
+            return await executor.run(
+                SkillRequest(pin.package, pin.name, pin.version, content.manifest, given, call)
+            )
+
+        return await deliver()
+
     # --- Code --------------------------------------------------------------------------------
 
     async def _code(self, place: Place, callee: Callee, invocation: Invocation) -> object:
@@ -238,9 +248,13 @@ class Skills:
         if content.digest != callee.pin.digest or not content.is_intact():
             raise TypedError("execution-failed", "The code is not that of the pinned skill.")
         function = content.function or await self._function(content)
-        connections = await self._connections(place, callee.manifest)
-        call = Call(invocation.key, invocation.attempt, connections)
-        return await call_function(function, invocation.input, call)
+
+        async def deliver() -> object:
+            connections = await self._connections(place, callee.manifest)
+            call = Call(invocation.key, invocation.attempt, connections)
+            return await call_function(function, invocation.input, call)
+
+        return await deliver()
 
     async def _function(self, content: Content) -> SkillCode:
         """Return the function of the files of ``content``, which are verified."""
@@ -367,13 +381,14 @@ class Skills:
 
     async def ask(self, request: ModelRequest) -> ModelResponse:
         """Call the model; its answer holds JSON data, and either an output or tool calls."""
-        if self._models is None or not self._models.serves(request.connection.provider):
+        models = self._models
+        if models is None or not models.serves(request.connection.provider):
             raise TypedError(
                 "unavailable",
                 f"No model provider for '{request.connection.provider}' is configured.",
             )
         # The provider may change what it is given: the history it comes from must not change.
-        response = await self._models.complete(deepcopy(request))
+        response = await models.complete(deepcopy(request))
         asked, what = list(response.tool_calls), f"the model of '{request.caller}'"
         if (response.output is ABSENT) == (not asked):
             raise TypedError(

@@ -26,7 +26,7 @@ from processgrid.ports.models import (
     Usage,
 )
 from processgrid.ports.secret_store import SecretStore
-from processgrid.ports.skills import Call, Connection, SkillExecutor, SkillRequest
+from processgrid.ports.skills import Call, Connection, SkillExecutor, SkillReplay, SkillRequest
 from processgrid.ports.state_store import StateStore, StoreConflictError
 from processgrid.ports.telemetry import Telemetry
 from processgrid.ports.timers import Fire, Timers
@@ -41,6 +41,7 @@ __all__ = [
     "ModelResponse",
     "SecretStore",
     "SkillExecutor",
+    "SkillReplay",
     "SkillRequest",
     "StateStore",
     "StoreConflictError",

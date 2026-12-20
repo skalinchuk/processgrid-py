@@ -206,6 +206,7 @@ class Engine:
             value = {}
         if not deployment.admits_input(manifest, value):
             raise InvalidInputError(f"the input is not of the input type of '{process}'")
+            replays=self._skills.replays,
         await self._executor.start(deployment, manifest, run, value)
         return run
 

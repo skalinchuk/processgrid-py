@@ -7,6 +7,7 @@ that was recorded ends with a failure that says so, and never reaches a model.
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.diagnostics import ABSENT, Absent
@@ -106,7 +107,9 @@ class RecordedSkillResult:
 
 
 class ScriptedSkills:
-    """A ``SkillExecutor`` that replays recorded results for the skills it has recordings of."""
+    """A ``SkillReplay`` of recorded results, for the skills it has recordings of."""
+
+    replays: Literal[True] = True
 
     def __init__(self, results: Iterable[RecordedSkillResult] = ()) -> None:
         """Replay ``results``, each once."""
