@@ -9,6 +9,7 @@ returns. Only a skill that runs in the loop of the engine itself cannot use it, 
 import asyncio
 import threading
 from collections.abc import Coroutine, Iterable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Self
 
@@ -23,6 +24,7 @@ from processgrid.ports import (
     Telemetry,
     Timers,
 )
+from processgrid.runtime import redelivery
 from processgrid.runtime.executor import EngineError
 from processgrid.runtime.people import Approval, Task
 
@@ -42,6 +44,7 @@ class Engine:
         store: StateStore | None = None,
         timers: Timers | None = None,
         telemetry: Telemetry | None = None,
+        redeliver_after: timedelta = redelivery.DEFAULT,
     ) -> None:
         """Start the event loop of the engine; ``processgrid.Engine`` explains the parameters."""
         self._engine = engine.Engine(
@@ -52,6 +55,7 @@ class Engine:
             store=store,
             timers=timers,
             telemetry=telemetry,
+            redeliver_after=redeliver_after,
         )
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._serve, name="processgrid", daemon=True)

@@ -53,6 +53,7 @@ from processgrid.runtime.failures import describe
 from processgrid.runtime.functions import SkillCode, call_function, in_thread
 from processgrid.runtime.jsondata import NotJsonError, copied, json_data
 from processgrid.runtime.redaction import Redactor
+from processgrid.runtime.redelivery import Redelivery
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,8 +144,10 @@ class Skills:
         secrets: SecretStore,
         executors: Sequence[SkillExecutor],
         redactor: Redactor,
+        redelivery: Redelivery,
     ) -> None:
         """Run skills with these adapters; ``redactor`` is told of every secret resolved."""
+        self._redelivery = redelivery
         self._models = models
         self._secrets = secrets
         self._executors = executors
@@ -239,7 +242,7 @@ class Skills:
                 SkillRequest(pin.package, pin.name, pin.version, content.manifest, given, call)
             )
 
-        return await deliver()
+        return await self._redelivery.answer(invocation.key, deliver)
 
     # --- Code --------------------------------------------------------------------------------
 
@@ -254,7 +257,7 @@ class Skills:
             call = Call(invocation.key, invocation.attempt, connections)
             return await call_function(function, invocation.input, call)
 
-        return await deliver()
+        return await self._redelivery.answer(invocation.key, deliver)
 
     async def _function(self, content: Content) -> SkillCode:
         """Return the function of the files of ``content``, which are verified."""
@@ -388,7 +391,9 @@ class Skills:
                 f"No model provider for '{request.connection.provider}' is configured.",
             )
         # The provider may change what it is given: the history it comes from must not change.
-        response = await models.complete(deepcopy(request))
+        response = await self._redelivery.answer(
+            request.key, lambda: models.complete(deepcopy(request))
+        )
         asked, what = list(response.tool_calls), f"the model of '{request.caller}'"
         if (response.output is ABSENT) == (not asked):
             raise TypedError(

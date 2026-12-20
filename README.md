@@ -120,6 +120,7 @@ if __name__ == "__main__":
 - `load` validates the package and refuses it with its diagnostics (`InvalidPackageError`) before anything of it runs. The packages that it depends on are read from the directories of their names beside it.
 - `result` returns the output of the process, or raises `RunFailedError` with the typed error of the process. A number with a fraction is a `decimal.Decimal`.
 - A human step waits until `answer_task` answers one of the `tasks`; an agent's call that needs an approval waits for `decide_approval`; `signal` sends a signal. What cannot be recorded, such as data that is not JSON, is raised to the caller, and the run goes on.
+- A skill or a model that does not answer is called again with the same idempotency key, after 15 minutes and then after twice as long each time; `Engine(redeliver_after=...)` changes that. A skill that takes longer has to expect a second call.
 - A model is called through a `ModelProvider` given to `Engine(models=...)`. `processgrid.adapters.memory.ScriptedModels` replays recorded responses.
 - A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports: as it is, as Python and JSON quote it in a text, and as a URL quotes it. Other encodings of it, such as base64 or a hash, are not recognised: a skill must not return them.
 

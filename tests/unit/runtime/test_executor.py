@@ -1,6 +1,7 @@
 """How the executor applies commands and keeps a history (``C-APPLY``, ``E-HIST``)."""
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -984,3 +985,100 @@ def test_a_duration_runs_from_the_clock_that_was_set_back(kind: str, tmp_path: P
         await bench.final(run)
 
     asyncio.run(main())
+
+
+# --- A call that nobody answers ------------------------------------------------------------------
+
+
+def test_a_call_without_an_answer_is_delivered_again(tmp_path: Path) -> None:
+    """C-APPLY-8: the same key and attempt, one result, and nothing of the one that came late."""
+    steps: JsonObject = {
+        "weigh": call("weigh", "rest"),
+        "rest": {"kind": "wait", "until": {"type": "duration", "duration": "1h"}, "next": "done"},
+        "done": done("weigh"),
+    }
+    deployment = prepare(Package([code_skill("weigh"), process(steps)]), tmp_path)
+
+    async def main() -> None:
+        late = asyncio.Event()
+
+        async def work(_: SkillRequest) -> JsonValue:
+            if len(works.requests) < 3:
+                while not late.is_set():
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await late.wait()
+                return "late"
+            return "third"
+
+        works = Works(work)
+        bench = Bench(executors=[works], redeliver_after=timedelta(minutes=1))
+        run = await bench.start(deployment)
+        try:
+            # Each has twice as long as the one before.
+            for seconds, deliveries in ((59, 1), (1, 2), (119, 2), (1, 3)):
+                await bench.advance(seconds=seconds)
+                assert len(works.requests) == deliveries
+        finally:
+            late.set()
+        calls = {(each.call.key, each.call.attempt) for each in works.requests}
+        assert calls == {("r1/weigh#1", 1)}
+        await bench.advance(hours=2)
+        assert (await bench.final(run))["output"] == "third"
+        history = await bench.history()
+        assert len([e for e in of(history, "step.completed") if "cause" not in e]) == 1
+        assert len(works.requests) == 3
+        follows_the_interpreter(deployment.manifests, history)
+
+    asyncio.run(main())
+
+
+def test_a_failure_is_an_answer(tmp_path: Path) -> None:
+    deployment = prepare(one_step(tmp_path), tmp_path)
+
+    async def main() -> None:
+        async def work(_: SkillRequest) -> JsonValue:
+            if len(works.requests) == 1:
+                await asyncio.Event().wait()
+            raise TypedError("lost")
+
+        works = Works(work)
+        bench = Bench(executors=[works], redeliver_after=timedelta(minutes=1))
+        run = await bench.start(deployment)
+        await bench.advance(minutes=1)
+        assert (await bench.final(run))["error"] == {"type": "lost"}
+        assert len(works.requests) == 2
+
+    asyncio.run(main())
+
+
+def test_every_delivery_is_given_up_with_the_step(tmp_path: Path) -> None:
+    """C-APPLY-6: none executes any more, and none is made, after a timeout."""
+    deployment = prepare(one_step(tmp_path, timeout="5m"), tmp_path)
+
+    async def main() -> None:
+        stopped: list[int] = []
+
+        async def work(_: SkillRequest) -> JsonValue:
+            number = len(works.requests)
+            try:
+                return await forever(_)
+            finally:
+                stopped.append(number)
+
+        works = Works(work)
+        bench = Bench(executors=[works], redeliver_after=timedelta(minutes=1))
+        run = await bench.start(deployment)
+        for minutes in (1, 2, 2):
+            await bench.advance(minutes=minutes)
+        assert (await bench.final(run))["error"] == {"type": "timeout"}
+        await bench.advance(hours=9)
+        assert sorted(stopped) == list(range(1, len(works.requests) + 1))
+        assert len(stopped) == 3
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("after", [timedelta(0), timedelta(days=-1), timedelta(days=366)])
+def test_the_time_before_another_delivery_is_bounded(after: timedelta) -> None:
+    with pytest.raises(ValueError, match="a call is delivered again after"):
+        Bench(redeliver_after=after)

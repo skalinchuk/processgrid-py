@@ -29,6 +29,7 @@ from processgrid.runtime.deployment import Deployment, load
 from processgrid.runtime.executor import Executor, Run
 from processgrid.runtime.jsondata import json_data, write_json
 from processgrid.runtime.redaction import Redactor
+from processgrid.runtime.redelivery import DEFAULT, Redelivery
 from processgrid.runtime.skills import Skills
 
 API = "processgrid/v1alpha1"
@@ -148,15 +149,23 @@ class Bench:
         groups: Mapping[str, Iterable[str]] | None = None,
         store: StateStore | None = None,
         clock: ManualClock | None = None,
+        redeliver_after: timedelta = DEFAULT,
     ) -> None:
         self.store = store or MemoryStore()
         self.clock = clock or ManualClock()
         self.telemetry = MemoryTelemetry()
         self.redactor = Redactor()
-        self.skills = Skills(models, MemorySecrets(secrets or {}), tuple(executors), self.redactor)
+        timers = MemoryTimers(self.clock)
+        self.skills = Skills(
+            models,
+            MemorySecrets(secrets or {}),
+            tuple(executors),
+            self.redactor,
+            Redelivery(timers, redeliver_after),
+        )
         self.executor = Executor(
             store=self.store,
-            timers=MemoryTimers(self.clock),
+            timers=timers,
             skills=self.skills,
             redactor=self.redactor,
             telemetry=self.telemetry,
@@ -224,6 +233,8 @@ class Journal(MemoryStore):
         super().__init__()
         self.appended: list[tuple[str, list[JsonObject]]] = []
         self.reduced: list[str] = []
+        self.results: set[str] = set()
+        """The runs whose result is kept beside their history."""
 
     async def append(self, run: str, events: Sequence[JsonObject]) -> None:
         self.appended.append((run, deepcopy(list(events))))
@@ -241,8 +252,6 @@ class Journal(MemoryStore):
     async def forget(self, run: str) -> None:
         await super().forget(run)
         self.results.discard(run)
-        self.results: set[str] = set()
-        """The runs whose result is kept beside their history."""
 
     def grown(self, run: str) -> list[JsonObject]:
         """Return every event that was appended to ``run``, as it was appended."""

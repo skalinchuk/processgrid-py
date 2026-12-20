@@ -8,6 +8,7 @@ model unless it is given a ``ModelProvider``.
 import asyncio
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Self
 
@@ -26,6 +27,7 @@ from processgrid.ports import (
     Timers,
     TypedError,
 )
+from processgrid.runtime import redelivery
 from processgrid.runtime.deployment import Deployment, InvalidPackageError, Support, load
 from processgrid.runtime.executor import EngineError, Executor
 from processgrid.runtime.jsondata import NotJsonError, copied, json_data
@@ -78,6 +80,7 @@ class Engine:
         store: StateStore | None = None,
         timers: Timers | None = None,
         telemetry: Telemetry | None = None,
+        redeliver_after: timedelta = redelivery.DEFAULT,
     ) -> None:
         """Make an engine that has loaded nothing.
 
@@ -90,14 +93,24 @@ class Engine:
             store: what keeps the histories, by default the memory of the process.
             timers: what wakes the runs that wait, by default the clock of the system.
             telemetry: what is told every event, with its payloads reduced.
+            redeliver_after: how long a skill or a model has to answer before the same call is made
+                again, with the same idempotency key, beside the first; the time doubles with each.
+                The first answer counts. Make it longer than the slowest of them takes.
 
         """
         redactor = self._redactor = Redactor()
         self._models = models
-        self._skills = Skills(models, secrets or EnvironmentSecrets(), tuple(executors), redactor)
+        timers = timers or MemoryTimers()
+        self._skills = Skills(
+            models,
+            secrets or EnvironmentSecrets(),
+            tuple(executors),
+            redactor,
+            redelivery.Redelivery(timers, redeliver_after),
+        )
         self._executor = Executor(
             store=store or MemoryStore(),
-            timers=timers or MemoryTimers(),
+            timers=timers,
             skills=self._skills,
             redactor=redactor,
             telemetry=telemetry,
@@ -193,6 +206,7 @@ class Engine:
             runs=lambda package, name: self._skills.executor(package, name) is not None,
             serves=lambda provider: self._models is not None and self._models.serves(provider),
             secret=self._skills.find,
+            replays=self._skills.replays,
         )
         obstacles = await deployment.obstacles(manifest, support)
         if obstacles:
@@ -206,7 +220,6 @@ class Engine:
             value = {}
         if not deployment.admits_input(manifest, value):
             raise InvalidInputError(f"the input is not of the input type of '{process}'")
-            replays=self._skills.replays,
         await self._executor.start(deployment, manifest, run, value)
         return run
 
