@@ -100,11 +100,6 @@ def _replays(executor: SkillExecutor | None) -> bool:
     return isinstance(executor, SkillReplay) and bool(executor.replays)
 
 
-def _own(connections: Mapping[str, Connection]) -> dict[str, Connection]:
-    """Return a copy of ``connections`` for one delivery, which may change what it is given."""
-    return deepcopy(dict(connections))
-
-
 def _prompt_text(value: JsonValue) -> str:
     """Return the text that a variable of a prompt puts in the place of a placeholder."""
     match value:
@@ -241,12 +236,10 @@ class Skills:
         self, executor: SkillExecutor, place: Place, callee: Callee, invocation: Invocation
     ) -> JsonValue:
         pin, content = callee.pin, place.deployment.content(callee.pin)
-        connections: Mapping[str, Connection] = {}
-        if not _replays(executor):
-            connections = await self._connections(place, callee.manifest)
+        connections = self._once(place, None if _replays(executor) else callee.manifest)
 
         async def deliver() -> JsonValue:
-            call = Call(invocation.key, invocation.attempt, _own(connections))
+            call = Call(invocation.key, invocation.attempt, await connections())
             given = copied(invocation.input)
             return await executor.run(
                 SkillRequest(pin.package, pin.name, pin.version, content.manifest, given, call)
@@ -261,11 +254,10 @@ class Skills:
         if content.digest != callee.pin.digest or not content.is_intact():
             raise TypedError("execution-failed", "The code is not that of the pinned skill.")
         function = content.function or await self._function(content)
-        # Resolved once: a store of secrets that fails later fails no delivery that still works.
-        connections = await self._connections(place, callee.manifest)
+        connections = self._once(place, callee.manifest)
 
         async def deliver() -> object:
-            call = Call(invocation.key, invocation.attempt, _own(connections))
+            call = Call(invocation.key, invocation.attempt, await connections())
             return await call_function(function, invocation.input, call)
 
         return await self._redelivery.answer(invocation.key, deliver)
@@ -289,6 +281,26 @@ class Skills:
             except CodeError as problem:
                 raise TypedError("execution-failed", f"{problem}.") from None
         return self._functions[content.digest]
+
+    def _once(
+        self, place: Place, skill: Manifest | None
+    ) -> Callable[[], Awaitable[dict[str, Connection]]]:
+        """Return what gives each delivery of a call its own copy of the connections of ``skill``.
+
+        There are none without a skill. They are resolved until that succeeds once: a store of
+        secrets that hangs is asked again by the next delivery, and one that fails later fails no
+        delivery that still works.
+        """
+        found: Mapping[str, Connection] | None = {} if skill is None else None
+
+        async def resolved() -> dict[str, Connection]:
+            nonlocal found
+            if found is None and skill is not None:
+                now = await self._connections(place, skill)
+                found = now if found is None else found
+            return deepcopy(dict(found or {}))
+
+        return resolved
 
     async def _connections(self, place: Place, skill: Manifest) -> Mapping[str, Connection]:
         """Return the connections that ``skill`` declares, with their secrets resolved."""

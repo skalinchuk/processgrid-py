@@ -25,7 +25,7 @@ from tests.unit.runtime.bench import (
     until,
     within,
 )
-from tests.unit.runtime.test_agents import Answers
+from tests.unit.runtime.test_agents import Answers, agent_package
 from tests.unit.runtime.test_called import CHILDREN, NESTED, calling, nesting, reducing
 from tests.unit.runtime.test_child_runs import parent
 from tests.unit.runtime.test_executor import Works, forever, weighed
@@ -311,6 +311,8 @@ def test_the_run_of_a_called_agent_is_found_again_when_its_caller_has_ended(tmp_
 def reducing_agent() -> Package:
     """Return a package whose process calls an agent as a skill, and keeps no payload."""
     package = calling()
+    # They are shared with other tests.
+    package.manifests = deepcopy(package.manifests)
     for each in package.manifests:
         if each["kind"] == "Environment":
             assert isinstance(each["spec"], dict)
@@ -322,6 +324,71 @@ class Builds(Protocol):
     """Makes a package whose step has further members."""
 
     def __call__(self, **members: JsonValue) -> Package: ...
+
+
+def test_a_run_has_not_ended_before_what_it_left_is_taken_up(tmp_path: Path) -> None:
+    """Also when it is cancelled while the engine still reads the runs that it started."""
+    deployment = prepare(with_far("child", waits=True), tmp_path)
+
+    class Gated(Journal):
+        go: asyncio.Event | None = None
+
+        async def read(self, run: str) -> tuple[JsonObject, ...]:
+            if self.go is not None and run == "r1~1":
+                await self.go.wait()
+            return await super().read(run)
+
+    async def main() -> None:
+        store = Gated()
+        first = Bench(store=store, executors=[Works(forever)])
+        await first.start(deployment)
+        await until(lambda: "timer.started" in types(store.grown("r1")))
+        await quiet()
+        await first.executor.close()
+        store.go = asyncio.Event()
+        second = Bench(store=store, executors=[Works(forever)])
+        await second.executor.resume(deployment, "r1")
+        run = second.executor.run("r1")
+        await second.executor.cancel(run, None, None)
+        await quiet()
+        assert types(store.grown("r1"))[-1] == "run.cancelled"
+        assert not run.done.is_set()
+        store.go.set()
+        await second.final(run)
+        assert {each.id for each in run.tree} >= {"r1", "r1~1"}
+
+    asyncio.run(main())
+
+
+def test_a_called_run_may_be_taken_up_before_its_caller(tmp_path: Path) -> None:
+    """The caller finds it, has its result, and then it is kept no longer."""
+    steps: JsonObject = {
+        "work": call("inner", "rest"),
+        "rest": {"kind": "wait", "until": {"type": "duration", "duration": "1h"}, "next": "done"},
+        "done": done("work"),
+    }
+    inner: JsonObject = {"weigh": call("weigh"), "done": done("weigh")}
+    package = Package([code_skill("weigh"), process(steps), process(inner, name="inner")])
+    deployment = prepare(reducing(package), tmp_path)
+
+    async def main() -> None:
+        store = Fails("r1", "step.completed")
+        first = Bench(store=store, executors=[Works(weighed)])
+        with pytest.raises(EngineError, match="reset"):
+            await first.final(await first.start(deployment))
+        await first.executor.close()
+        second = Bench(store=store, executors=[Works(forever)])
+        for name in (NESTED, "r1"):
+            await second.executor.resume(deployment, name)
+            await quiet()
+        run = second.executor.run("r1")
+        assert types(store.grown("r1"))[-1] == "timer.started"
+        assert [each.id for each in run.tree] == ["r1", NESTED]
+        assert store.results == set()
+        await second.advance(hours=2)
+        assert (await second.final(run))["output"] == "weigh 1"
+
+    asyncio.run(main())
 
 
 # --- A store that fails --------------------------------------------------------------------------
@@ -558,9 +625,182 @@ def test_a_run_goes_on_when_one_it_called_cannot_be_read(
         second = Bench(store=store)
         await second.executor.resume(deployment, "r1")
         await quiet()
-        assert "a run that r1 started is not taken up: OSError" in caplog.text
+        assert f"the run {NESTED} cannot be read: OSError" in caplog.text
         await second.advance(hours=2)
         assert (await second.final(second.executor.run("r1")))["output"] == "weigh 1"
+
+    asyncio.run(main())
+
+
+class Unread(Journal):
+    """A store that cannot read ``lost``, once, as soon as that is set."""
+
+    lost: str | None = None
+
+    async def read(self, run: str) -> tuple[JsonObject, ...]:
+        if run == self.lost:
+            self.lost = None
+            raise OSError("reset")
+        return await super().read(run)
+
+
+@pytest.mark.parametrize("ended", [True, False], ids=["ended", "executes"])
+@CHILDREN
+def test_a_child_that_cannot_be_read_is_no_failure_of_the_step(
+    package: Callable[[], Package], child: str, recorded: str, tmp_path: Path, *, ended: bool
+) -> None:
+    """The run stops where it is; the next engine reads the child and has its result."""
+    deployment = prepare(reducing(package()), tmp_path)
+
+    class Stuck(Unread):
+        stuck = True
+
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            if run == "r1" and events[0]["type"] == recorded and self.stuck:
+                await asyncio.Event().wait()
+            await super().append(run, events)
+
+    async def main() -> None:
+        store = Stuck()
+        first = Bench(store=store, executors=[Works(weighed if ended else forever)])
+        await first.start(deployment)
+        await quiet()
+        assert (types(await store.read(child))[-1] == "run.completed") is ended
+        await first.executor.close()
+        store.stuck, store.lost = False, child
+        second = Bench(store=store, executors=[Works(weighed)])
+        await second.executor.resume(deployment, "r1")
+        with pytest.raises(EngineError, match=f"the run {child} cannot be read"):
+            await second.final(second.executor.run("r1"))
+        await second.executor.close()
+        third = Bench(store=store, executors=[Works(weighed)])
+        await third.executor.resume(deployment, "r1")
+        assert (await third.final(third.executor.run("r1")))["output"] == "weigh 1"
+        await quiet()
+        assert store.results == set()
+
+    asyncio.run(main())
+
+
+def test_a_detached_run_that_cannot_be_read_stops_nothing(tmp_path: Path) -> None:
+    """Its input stays where it is until an engine knows that it was created."""
+    deployment = prepare(reducing(parent(mode="detached")), tmp_path)
+
+    async def main() -> None:
+        store = Unread()
+        store.lost = "r1~1"
+        first = Bench(store=store, executors=[Works(weighed)])
+        assert (await first.final(await first.start(deployment)))["type"] == "run.completed"
+        await first.executor.close()
+        assert store.reduced == []
+        second = Bench(store=store, executors=[Works(weighed)])
+        await second.executor.resume(deployment, "r1")
+        await until(lambda: sorted(store.reduced) == ["r1", "r1~1"])
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("written", [False, True], ids=["refused", "unsure"])
+def test_an_attempt_whose_run_was_not_created_is_over(tmp_path: Path, *, written: bool) -> None:
+    """C-APPLY-8: it is given up, so no later engine creates its run, or lets that go on."""
+    deployment = prepare(parent(retry={"maxAttempts": 2}), tmp_path)
+
+    class Refuses(Journal):
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            refused = run == "r1~1" and events[0]["type"] == "run.started"
+            if not refused or written:
+                await super().append(run, events)
+            if refused:
+                raise OSError("reset")
+
+    async def main() -> None:
+        store, works = Refuses(), Works(forever)
+        first = Bench(store=store, executors=[works])
+        await first.start(deployment)
+        await first.advance(seconds=5)
+        assert [each.call.key for each in works.requests] == ["r1~2/weigh#1"]
+        await first.executor.close()
+        again = Works(weighed)
+        second = Bench(store=store, executors=[again])
+        await second.executor.resume(deployment, "r1")
+        assert (await second.final(second.executor.run("r1")))["output"] == "weigh 1"
+        await quiet()
+        assert "r1~2/weigh#1" in [each.call.key for each in again.requests]
+        left = types(await store.read("r1~1"))
+        assert left[-1:] == (["run.cancelled"] if written else [])
+
+    asyncio.run(main())
+
+
+def test_a_call_that_was_given_up_is_cancelled_by_the_next_engine(tmp_path: Path) -> None:
+    """The first one stopped before it could ask for that; its skill would never answer."""
+    deployment = prepare(nesting(timeout="1s"), tmp_path)
+
+    class Stuck(Journal):
+        stuck = True
+
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            if events[0]["type"] == "run.cancel-requested" and self.stuck:
+                await asyncio.Event().wait()
+            await super().append(run, events)
+
+    async def main() -> None:
+        store = Stuck()
+        first = Bench(store=store, executors=[Works(forever)])
+        await first.start(deployment)
+        await first.advance(seconds=2)
+        await first.executor.close()
+        store.stuck = False
+        second = Bench(store=store, executors=[Works(forever)])
+        await second.executor.resume(deployment, "r1")
+        await quiet()
+        assert types(await store.read(NESTED))[-1] == "run.cancelled"
+
+    asyncio.run(main())
+
+
+def test_a_run_that_is_about_to_end_has_no_open_tasks(tmp_path: Path) -> None:
+    """Its end is recorded, and only its child is still to be asked to end."""
+    human: JsonObject = {
+        "kind": "human",
+        "title": "Approve",
+        "form": {"type": "object", "properties": {}, "additionalProperties": False},
+        "assignees": ["user:cleo"],
+        "next": "askEnd",
+    }
+    ended: JsonObject = {"kind": "end", "output": "asked"}
+    ask: JsonObject = {"start": "ask", "steps": {"ask": human, "askEnd": ended}}
+    steps: JsonObject = {
+        "both": {
+            "kind": "parallel",
+            "branches": {"one": _branch("one"), "two": ask},
+            "next": "done",
+        },
+        "done": {"kind": "end", "output": "ok"},
+    }
+    inner: JsonObject = {"x": call("weigh"), "done": done("x")}
+    package = Package([code_skill("weigh"), process(steps), process(inner, name="one")])
+    deployment = prepare(package, tmp_path)
+
+    class Slow(Journal):
+        go = asyncio.Event()
+
+        async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+            if events[0]["type"] == "run.cancel-requested" and run != "r1":
+                await self.go.wait()
+            await super().append(run, events)
+
+    async def main() -> None:
+        store = Slow()
+        bench = Bench(store=store, executors=[Works(forever)])
+        run = await bench.start(deployment)
+        await quiet()
+        assert [each.step for each in bench.executor.tasks(run)] == ["ask"]
+        await bench.executor.cancel(run, None, None)
+        assert not run.done.is_set()
+        assert bench.executor.tasks(run) == []
+        store.go.set()
+        await bench.final(run)
 
     asyncio.run(main())
 
@@ -622,6 +862,181 @@ def test_nothing_is_recorded_or_begun_once_the_engine_closes(tmp_path: Path) -> 
         await second.executor.resume(deployment, "r1")
         assert (await second.final(second.executor.run("r1")))["output"] == "ok"
         assert types(await store.read("r1"))[-1] == "run.completed"
+
+    asyncio.run(main())
+
+
+class Slow(Journal):
+    """A store that takes a moment to add an event of the type ``slow`` to ``at``."""
+
+    def __init__(self, slow: str, at: str = "r1") -> None:
+        super().__init__()
+        self.slow, self.at, self.begun = slow, at, asyncio.Event()
+
+    async def append(self, run: str, events: Sequence[JsonObject]) -> None:
+        if run == self.at and self.slow in types(events):
+            self.begun.set()
+            await asyncio.sleep(0.05)
+        await super().append(run, events)
+
+
+def slow_timers(bench: Bench) -> None:
+    """Make cancelling a timer take longer than a change of the store."""
+
+    async def cancel(run: str, timer: str) -> None:
+        del run, timer
+        await asyncio.sleep(0.15)
+
+    bench.executor._timers = _Timers(bench, cancel)  # type: ignore[assignment]
+
+
+@pytest.mark.parametrize("last", ["step.completed", "step.scheduled"])
+@pytest.mark.parametrize("fails", [False, True], ids=["slow", "fails"])
+def test_a_change_that_was_under_way_is_the_last_one(
+    last: str, tmp_path: Path, caplog: pytest.LogCaptureFixture, *, fails: bool
+) -> None:
+    """Nothing follows it, however long the timers take, or if they fail."""
+    steps: JsonObject = {
+        "one": call("weigh", "two", timeout="1h"),
+        "two": call("weigh"),
+        "done": done("two"),
+    }
+    deployment = prepare(Package([code_skill("weigh"), process(steps)]), tmp_path)
+
+    async def main() -> None:
+        answer = asyncio.Event()
+
+        async def work(request: SkillRequest) -> JsonValue:
+            await answer.wait()
+            return "weighed"
+
+        async def cancel(run: str, timer: str) -> None:
+            raise OSError("reset")
+
+        store, works = Slow("never"), Works(work)
+        bench = Bench(store=store, executors=[works])
+        run = await bench.start(deployment)
+        await until(lambda: bool(works.requests))
+        store.slow = last
+        answer.set()
+        await within(store.begun.wait())
+        slow_timers(bench)
+        if fails:
+            bench.executor._timers.cancel = cancel  # type: ignore[method-assign]
+        await within(bench.executor.close())
+        await asyncio.sleep(0.2)
+        seen = types(store.grown("r1"))
+        assert seen.count("step.scheduled") == (2 if last == "step.scheduled" and not fails else 1)
+        assert len(works.requests) == 1
+        with pytest.raises(EngineError, match="the engine was closed"):
+            await within(bench.executor.outcome(run))
+        assert ("a timer of r1 is not cancelled: OSError" in caplog.text) is fails
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("timers", [False, True], ids=["quick", "slow"])
+@pytest.mark.parametrize("what", ["start", "cancel"])
+def test_a_caller_is_told_that_the_engine_was_closed(
+    what: str, tmp_path: Path, *, timers: bool
+) -> None:
+    """It was not cancelled itself, and is not told so, whether its change was made or not."""
+    deployment = prepare(parent(timeout="1h"), tmp_path)
+
+    async def main() -> None:
+        store = Slow("run.started" if what == "start" else "run.cancel-requested")
+        bench = Bench(store=store, executors=[Works(forever)])
+        await bench.start(deployment, run="r0")
+        if what == "cancel":
+            await bench.start(deployment)
+        await quiet()
+
+        async def act() -> None:
+            if what == "start":
+                await bench.start(deployment)
+            else:
+                await bench.executor.cancel(bench.executor.run("r1"), None, None)
+
+        acting = asyncio.create_task(act())
+        await within(store.begun.wait())
+        if timers:
+            slow_timers(bench)
+        await within(bench.executor.close())
+        with pytest.raises(EngineError, match="the engine was closed"):
+            await within(acting)
+
+    asyncio.run(main())
+
+
+def test_no_history_is_reduced_once_the_engine_closes(tmp_path: Path) -> None:
+    """The run had ended, and its child was about to be asked to end."""
+    deployment = prepare(reducing(parent()), tmp_path)
+    steps: JsonObject = {"weigh": call("weigh", timeout="1h"), "done": done("weigh")}
+    other = prepare(Package([code_skill("weigh"), process(steps)]), tmp_path / "other")
+
+    async def main() -> None:
+        store = Slow("run.cancel-requested", "r1~1")
+        bench = Bench(store=store, executors=[Works(forever)])
+        await bench.start(other, run="r0")
+        run = await bench.start(deployment)
+        await quiet()
+        await bench.executor.cancel(run, None, None)
+        await within(store.begun.wait())
+        slow_timers(bench)
+        await within(bench.executor.close())
+        assert types(store.grown("r1"))[-1] == "run.cancelled"
+        assert types(store.grown("r1~1"))[-1] == "run.cancel-requested"
+        assert store.reduced == []
+
+    asyncio.run(main())
+
+
+def test_no_model_is_called_once_the_engine_closes(tmp_path: Path) -> None:
+    """The request was being recorded; the next engine makes the call."""
+    deployment = prepare(agent_package(), tmp_path)
+    steps: JsonObject = {"weigh": call("weigh", timeout="1h"), "done": done("weigh")}
+    other = prepare(Package([code_skill("weigh"), process(steps)]), tmp_path / "other")
+
+    async def main() -> None:
+        store, models = Slow("agent.model-call-requested"), Answers(["fine"])
+        bench = Bench(store=store, models=models, executors=[Works(forever)])
+        await bench.start(other, run="r0")
+        await quiet()
+        starting = asyncio.create_task(bench.start(deployment))
+        await within(store.begun.wait())
+        slow_timers(bench)
+        await within(bench.executor.close())
+        with pytest.raises(EngineError, match="the engine was closed"):
+            await within(starting)
+        assert "agent.model-call-requested" in types(store.grown("r1"))
+        assert models.requests == []
+
+    asyncio.run(main())
+
+
+def test_closing_does_not_wait_for_code_that_never_heeds_it(tmp_path: Path) -> None:
+    steps: JsonObject = {"weigh": call("weigh"), "done": done("weigh")}
+    deployment = prepare(Package([code_skill("weigh"), process(steps)]), tmp_path)
+
+    async def main() -> None:
+        release = asyncio.Event()
+
+        async def work(request: SkillRequest) -> JsonValue:
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    continue
+            return "late"
+
+        works = Works(work)
+        bench = Bench(executors=[works])
+        await bench.start(deployment)
+        await until(lambda: bool(works.requests))
+        closing = asyncio.create_task(bench.executor.close())
+        done, _ = await asyncio.wait({closing}, timeout=4)
+        release.set()
+        assert done
 
     asyncio.run(main())
 
@@ -689,6 +1104,36 @@ def test_a_store_of_secrets_that_fails_later_fails_no_delivery(
         monkeypatch.setattr(bench.skills, "_secrets", MemorySecrets({}))
         await bench.advance(seconds=11)
         assert (await bench.final(run))["output"] == {"host": "lims.example!"}
+
+    asyncio.run(main())
+
+
+def test_a_store_of_secrets_that_hangs_is_asked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By the next delivery of the call, which the executor never saw."""
+    deployment = prepare(secretive("def weigh(*_): ..."), tmp_path)
+
+    class Hangs(MemorySecrets):
+        asked = 0
+
+        async def get(self, name: str) -> str | None:
+            self.asked += 1
+            if self.asked == 1:
+                await asyncio.Event().wait()
+            return await super().get(name)
+
+    async def main() -> None:
+        async def work(request: SkillRequest) -> JsonValue:
+            return {"with": ",".join(request.call.connections)}
+
+        bench = Bench(executors=[Works(work)], redeliver_after=timedelta(seconds=10))
+        store = Hangs({"lab/lims/password": "s3cret-value"})
+        monkeypatch.setattr(bench.skills, "_secrets", store)
+        run = await bench.start(deployment)
+        await bench.advance(seconds=11)
+        assert (await bench.final(run))["output"] == {"with": "lims"}
+        assert store.asked == 2
 
     asyncio.run(main())
 
@@ -763,7 +1208,6 @@ def test_a_run_has_ended_when_its_child_was_asked_to_be_cancelled(tmp_path: Path
         await quiet()
         assert types(store.grown("r1"))[-1] == "run.cancelled"
         assert not run.done.is_set()
-        assert bench.executor.tasks(run) == []
         store.go.set()
         await bench.final(run)
         assert "run.cancel-requested" in types(await store.read("r1~1"))

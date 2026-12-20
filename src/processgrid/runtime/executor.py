@@ -117,6 +117,9 @@ _LOG = logging.getLogger("processgrid")
 _EVENT = "schemas/semantics/event.schema.json"
 
 
+CLOSED = "the engine was closed"
+
+
 class EngineError(Exception):
     """The engine cannot go on with a run; the run has not ended, and never will."""
 
@@ -171,6 +174,10 @@ class Run:
         yield self
         for each in self.started:
             yield from each.tree
+
+
+class _UnreadError(EngineError):
+    """The store did not say whether it has a run, or what became of it."""
 
 
 class _Stored(NamedTuple):
@@ -252,6 +259,9 @@ class Executor:
         event = self._external({"type": "run.started", **members}, [])
         run = self._hold(origin, event)
         await self._uncancelled(run, self._begin(origin, run, event))
+        if self._closing:
+            # It is in the store, for the next engine.
+            raise EngineError(CLOSED)
         return run
 
     def _hold(self, origin: _Origin, started: Event) -> Run:
@@ -263,7 +273,7 @@ class Executor:
         assert isinstance(started, EventRunStarted)  # noqa: S101 - see above
         identifier = started.run_id
         if self._closing:
-            raise EngineError("the engine was closed")
+            raise EngineError(CLOSED)
         if identifier in self._runs:
             raise EngineError(f"the engine has a run '{identifier}' already")
         place = Place(origin.manifests.program(started), origin.deployment, origin.bindings)
@@ -340,6 +350,10 @@ class Executor:
             # What the reaction gave up did not begin: its runs are still to be cancelled.
             waited = {e.sequence for e in outstanding if _delivery(e) in (None, *run.deliveries)}
             settled = [event for event in history if event.sequence not in waited]
+            if not run.ledger.ended:
+                self._hand(run, self._take_up_below(run, settled))
+                return
+        # Nothing waits for what is handed over now; it is done again when it is not finished.
         await self._take_up_below(run, settled)
 
     async def _end_again(self, run: Run, history: tuple[Event, ...]) -> None:
@@ -367,6 +381,9 @@ class Executor:
                         detached = mode == "detached"
                         members = _start_of_child(run, run.events, event) if detached else None
                         await self._start_child(run, event, members)
+                        child = self._runs.get(event.run_id)
+                        if child is not None and not detached and not child.ledger.ended:
+                            await self._cancel_child(child.id)
                     case EventSubprocessCancelRequested():
                         origin = _Origin(
                             place.deployment, run.manifests, place.bindings, holder=run
@@ -425,9 +442,12 @@ class Executor:
         runs = list(self._runs.values())
         for run in runs:
             if not run.done.is_set() and run.broken is None:
-                run.broken = EngineError("the engine was closed")
+                run.broken = EngineError(CLOSED)
         for run in runs:
-            await self._stop(run)
+            try:
+                await self._stop(run)
+            except Exception as problem:
+                _LOG.error("a timer of %s is not cancelled: %s", run.id, _name(problem))
         cancelled: set[asyncio.Task[object]] = set()
         loop = asyncio.get_running_loop()
         # Code that does not heed its cancellation is left behind.
@@ -524,13 +544,23 @@ class Executor:
 
         A change of a history is never left half done.
         """
-        result = await asyncio.shield(self._spawn(run, work))
+        task = self._spawn(run, work)
+        try:
+            result = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if task.cancelled() and self._closing and current and not current.cancelling():
+                # Nobody cancelled the caller.
+                raise EngineError(CLOSED) from None
+            raise
         if isinstance(result, Exception):
             raise result
         return result  # type: ignore[return-value]  # what the work returned, as nothing was raised
 
     async def _append(self, run: Run, events: list[Event]) -> None:
         """Append ``events`` to the history of ``run`` in one change (``C-APPLY-1``)."""
+        if self._closing:
+            raise EngineError(CLOSED)
         written = [event_json(event) for event in events]
         await self._store.append(run.id, written)
         for event, data in zip(events, written, strict=True):
@@ -889,6 +919,12 @@ class Executor:
                 if members is None:
                     return
                 child = await self._create(origin, members)
+        except _UnreadError:
+            # It may have ended: this is no failure of the step, and a later engine reads it.
+            if event.mode == "sync":
+                raise
+            run.owing = True
+            return
         except Exception as problem:
             _LOG.warning("the run %s was not created: %s", event.run_id, type(problem).__name__)
             run.owing = event.mode == "detached" or run.owing
@@ -914,7 +950,13 @@ class Executor:
         One that only the store has is taken up. ``pin`` is what it was called for; the process of
         an agent is made again.
         """
-        stored = None if identifier in self._runs else await self._stored(identifier)
+        stored = None
+        if identifier not in self._runs:
+            try:
+                stored = await self._stored(identifier)
+            except Exception as problem:
+                _LOG.error("the run %s cannot be read: %s", identifier, _name(problem))
+                raise _UnreadError(f"the run {identifier} cannot be read") from None
         child = self._runs.get(identifier)
         if child is None:
             if stored is None or not stored.events:
@@ -1051,6 +1093,10 @@ class Executor:
                 if identifier in self._unwanted:
                     return EngineError(f"the run '{identifier}' was given up")
                 child = await self._create(origin, members)
+        except _UnreadError as problem:
+            # No failure of the step: the run may have ended, and a later engine reads it.
+            await self._break(run, problem)
+            return problem
         except Exception as problem:
             return problem
         self._notify()
@@ -1089,7 +1135,7 @@ class Executor:
         """Return the open tasks of ``run`` and of the runs it started."""
         found: list[Task] = []
         for each in run.tree:
-            if each.done.is_set() or each.ledger.ended:
+            if each.done.is_set():
                 continue
             for activation, task in each.ledger.tasks.items():
                 found.append(
@@ -1117,7 +1163,7 @@ class Executor:
                 copied(event.arguments),
             )
             for each in run.tree
-            if not (each.done.is_set() or each.ledger.ended)
+            if not each.done.is_set()
             for _, event in each.ledger.awaited
             if isinstance(event, EventAgentApprovalRequested)
         ]
@@ -1371,9 +1417,12 @@ def _outstanding(run: Run) -> list[Event]:
     found: list[Event] = []
     for event in run.events:
         match event:
-            case EventSubprocessStarted() | EventSubprocessCancelRequested():
-                # A child run that ended in the meantime is found ended.
-                found.append(event)
+            case EventSubprocessStarted(mode=mode):
+                # A child run that ended in the meantime is found ended. One that was given up, or
+                # could not be created, is not created any more.
+                key = child_key(event.activation, event.attempt)
+                if mode == "detached" or run.ledger.asked(key) is event:
+                    found.append(event)
             case EventStepScheduled():
                 at = state.activations[event.activation]
                 if at.active and at.attempt == event.attempt and not at.attempt_failed:
