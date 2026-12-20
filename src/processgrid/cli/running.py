@@ -19,13 +19,16 @@ from processgrid.runtime.people import Approval, Task, TaskError
 
 
 class _People:
-    """Answers tasks and approvals from the recordings, each of these used once."""
+    """Answers tasks and approvals from the recordings, each of these used once.
+
+    One that is refused is not used: another instance of the same step may be what it is for.
+    """
 
     def __init__(self, recordings: Recordings) -> None:
         self._tasks = list(recordings.tasks)
         self._approvals = list(recordings.approvals)
         self._refused: list[str] = []
-        """Why answers were refused: without them the run may go no further, now or later."""
+        """Why answers were refused the last time that the run needed somebody."""
 
     async def act(self, engine: Engine, run: str) -> str | None:
         """Give one answer to ``run``; return why that cannot be done, if it cannot.
@@ -33,6 +36,7 @@ class _People:
         Every open task and approval is tried: the file need not answer one that the run can do
         without.
         """
+        self._refused = []
         tasks, approvals = await engine.tasks(run), await engine.approvals(run)
         for task in tasks:
             if await self._answer(engine, task):
@@ -48,7 +52,6 @@ class _People:
     async def _answer(self, engine: Engine, task: Task) -> bool:
         """Whether an answer of the file was taken for ``task``."""
         for found in [each for each in self._tasks if each.step == task.step]:
-            self._tasks.remove(found)
             try:
                 await engine.answer_task(task, found.answer, by=found.by)
             except (TaskError, ValueError) as refusal:
@@ -56,13 +59,13 @@ class _People:
                     f"The answer for the step '{task.step}' is refused: {refusal}."
                 )
             else:
+                self._tasks.remove(found)
                 return True
         return False
 
     async def _decide(self, engine: Engine, approval: Approval) -> bool:
         """Whether a decision of the file was taken for ``approval``."""
         for found in [each for each in self._approvals if each.skill == approval.skill]:
-            self._approvals.remove(found)
             try:
                 await engine.decide_approval(
                     approval, granted=found.granted, by=found.by, reason=found.reason
@@ -72,6 +75,7 @@ class _People:
                     f"The decision on the call of '{approval.skill}' is refused: {refusal}."
                 )
             else:
+                self._approvals.remove(found)
                 return True
         return False
 

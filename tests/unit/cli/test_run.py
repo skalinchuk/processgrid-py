@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 from tests.unit.release import unpack
-from tests.unit.runtime.bench import Package, call, code_skill, done, process
+from tests.unit.runtime.bench import Package, call, code_skill, done, process, record
 from tests.unit.runtime.test_agents import agent_package
 from tests.unit.test_engine import WEIGH, weighing
 
@@ -417,3 +417,42 @@ def test_recorded_errors_are_replayed(tmp_path: Path) -> None:
     found = read_recordings(str(path), None)
     assert found.models[0].error == {"type": "model-refused"}
     assert found.skills[0].error == {"type": "lost", "message": "Gone.", "payload": None}
+
+
+def test_an_answer_that_one_task_refuses_is_left_for_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two items open one step for different people, and the answers come in the other order."""
+    ask: JsonObject = {
+        "kind": "human",
+        "title": "Look at it",
+        "form": {"type": "string"},
+        "assignees": ["${ item }"],
+        "next": "out",
+    }
+    out: JsonObject = {"kind": "end", "output": "${ steps.ask.output }"}
+    each: JsonObject = {
+        "kind": "map",
+        "items": "${ input.people }",
+        "concurrency": 2,
+        "body": {"start": "ask", "steps": {"ask": ask, "out": out}},
+        "next": "done",
+    }
+    people: JsonObject = {"type": "array", "items": {"type": "string"}}
+    answers_type: JsonObject = {"type": "array", "items": {"type": "string"}}
+    steps: JsonObject = {"each": each, "done": {"kind": "end", "output": "${ steps.each.output }"}}
+    package = Package([process(steps, input_type=record(people=people), output_type=answers_type)])
+    root = package.write(tmp_path)
+    given, answers = tmp_path / "i.json", tmp_path / "a.json"
+    given.write_text(json.dumps({"people": ["user:ada", "user:bob"]}))
+    tasks = [{"step": "ask", "by": f"user:{name}", "answer": name} for name in ("bob", "ada")]
+    answers.write_text(json.dumps({"tasks": tasks}))
+    assert pg(capsys, root, "check", "--input", given, "--answers", answers)[:2] == (
+        0,
+        ["ada", "bob"],
+    )
+    answers.write_text(json.dumps({"tasks": tasks[:1]}))
+    status, result, _ = pg(capsys, root, "check", "--input", given, "--answers", answers)
+    assert status == 1
+    why = "No answer is given for the task of the step 'ask'."
+    assert result == {"error": {"type": "cancelled", "message": why}}
