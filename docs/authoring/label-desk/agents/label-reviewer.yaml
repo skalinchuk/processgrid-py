@@ -1,0 +1,27 @@
+apiVersion: processgrid/v1alpha1
+kind: Agent
+metadata:
+  name: label-reviewer
+  version: 1.0.0
+spec:
+  description: Says whether the text of a label can be read without doubt.
+  model:
+    connection: label-model
+    parameters:
+      temperature: 0
+  instructions: Read the label. Say whether a technician can read it without doubt, and why.
+  input:
+    type: object
+    properties:
+      label: {type: string}
+    required: [label]
+    additionalProperties: false
+  output:
+    type: object
+    properties:
+      legible: {type: boolean}
+      reason: {type: string}
+    required: [legible, reason]
+    additionalProperties: false
+  policy:
+    maxTurns: 1

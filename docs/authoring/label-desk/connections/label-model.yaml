@@ -1,0 +1,13 @@
+apiVersion: processgrid/v1alpha1
+kind: Connection
+metadata:
+  name: label-model
+  description: The model that the reviewer of labels calls.
+spec:
+  type: model-provider
+  configuration:
+    provider: example
+    model: example-small
+  secrets:
+    credentials:
+      secret: label-model/api-key

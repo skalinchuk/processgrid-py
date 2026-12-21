@@ -1,0 +1,12 @@
+apiVersion: processgrid/v1alpha1
+kind: Trigger
+metadata:
+  name: by-hand
+  description: Lets a technician print a label by hand.
+spec:
+  type: manual
+  target:
+    process: print-label
+    channel: stable
+  allowed:
+    - group:technicians

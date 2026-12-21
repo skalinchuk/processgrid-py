@@ -1,0 +1,11 @@
+apiVersion: processgrid/v1alpha1
+kind: Policy
+metadata:
+  name: development
+  description: Lets every version that passes static validation run in the development environment.
+spec:
+  environments:
+    - dev
+  allowUnreleased: true
+  gates:
+    static: {}

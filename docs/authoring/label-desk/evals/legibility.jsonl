@@ -1,0 +1,2 @@
+{"id": "clear", "input": {"label": "S-000001 / WATER"}, "expected": {"legible": true, "reason": "Identifier and matrix are both printed in full."}}
+{"id": "empty", "input": {"label": ""}, "expected": {"legible": false, "reason": "The label has no text."}}

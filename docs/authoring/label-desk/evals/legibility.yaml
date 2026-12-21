@@ -1,0 +1,16 @@
+apiVersion: processgrid/v1alpha1
+kind: EvalSuite
+metadata:
+  name: legibility
+  description: Whether the reviewer judges labels as the technicians did.
+spec:
+  target:
+    kind: agent
+    uses: label-reviewer@^1
+  dataset:
+    file: legibility.jsonl
+  metrics:
+    legible-match:
+      class: deterministic
+      uses: match-label@^1
+      threshold: 0.9

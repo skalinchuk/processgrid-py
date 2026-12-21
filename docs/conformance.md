@@ -1,0 +1,77 @@
+# Conformance
+
+This engine implements one release of the ProcessGrid specification, pinned in [`conformance/spec-release.txt`](../conformance/spec-release.txt) with the SHA-256 of its release archive, and is tested against the whole conformance suite of that release. The figures (the version, the digest and how many cases pass) are in the [README](../README.md#conformance); a test runs the suite and fails when they differ from what it finds.
+
+## What the suite tests
+
+The conformance suite is part of the specification: a set of cases, each a YAML document with what is `given` to an engine and what it must `expect`. There are three types of case:
+
+- **validation**: manifests (and the files they refer to, and what the case says about the engine and the registry) are given, and the outcome, `valid` or `invalid`, and the diagnostics of static validation are expected, each with its code, severity and JSON pointer;
+- **expression**: an expression of the CEL profile, with the types and values of its variables, is given, and its type and value, or the diagnostics of a type error or an evaluation error, are expected;
+- **decide**: the manifests of a run and its history of events are given, and the commands that the interpreter decides next are expected.
+
+The engine passes a case only when its whole output matches, by the comparison rules of the specification; a case that the engine skipped counts as not passed. What the suite does not test is what this engine does beyond the interpreter: how the embedded runtime carries the commands out, the adapters, `@skill`, the embedded API and `pg`. Those are tested by the tests of this repository.
+
+## Running it
+
+In a clone of this repository, with [uv](https://docs.astral.sh/uv/):
+
+<!-- test: skip runs the whole suite in a clone; the conformance check and a test of this repository run it -->
+```sh
+uv sync --locked
+scripts/verify.sh conformance
+```
+
+The check downloads the release archive, fails unless its SHA-256 is the pinned one, runs every case and fails unless every case passes. With `PROCESSGRID_SPEC_ARCHIVE` set to a local copy of the archive, that copy is used instead of the download, with the same check of its digest. `scripts/verify.sh conformance <spec-dir> <result-file>` runs the suite of a release already unpacked in `<spec-dir>` and writes the result, in the specification's conformance result format, to `<result-file>`. [conformance/README.md](../conformance/README.md) describes the check, and what 100 % means, in full.
+
+## `processgrid.checking`
+
+A tool that judges manifests without running them, such as a checker of an authoring benchmark or an editor, needs the engine's verdict and nothing else. `processgrid.checking` gives it in the formats of the conformance cases: each function takes the `given` of a case as JSON data and returns what such a case expects of an engine. The conformance check calls the same functions for its validation and expression cases, so the suite tests them too.
+
+| Function | Takes | Returns |
+|---|---|---|
+| `validate(given)` | the `given` of a `validation` case: `{"manifests": {<name>: <manifest>, ...}}`, and the `files`, `environment`, `registry` and `now` that the case format allows | `{"outcome": "valid" \| "invalid", "diagnostics": [...]}`, the diagnostics in the specification's format and order; `invalid` when one of them is an error |
+| `evaluate(given)` | the `given` of an `expression` case: `language` (only `cel`), `expression`, optionally `form`, and `variables`, each with its `type` and `value` | `{"outcome": "value", "value": ..., "type": ...}`, `{"outcome": "absent", "type": ...}`, or `type-error` or `evaluation-error` with `diagnostics` |
+| `scopes(given)` | the `given` of a `validation` case | for every place of a manifest that holds expressions: `manifest`, `pointer`, the schema of each variable there (`variables`), the type the place `requires`, and the `form` in which a string there is read |
+
+A `given` that its case format rejects is a mistake of the caller, and raises `ValueError`. The manifests are given as JSON data, by their file names; the files that they refer to, and the documents of a package that are read from its files, are given with their text under `files`.
+
+```python
+from processgrid.checking import evaluate, scopes, validate
+
+greet = {
+    "apiVersion": "processgrid/v1alpha1",
+    "kind": "Process",
+    "metadata": {"name": "greet", "version": "1.0.0"},
+    "spec": {
+        "input": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+        "output": {"type": "string"},
+        "start": "done",
+        "steps": {"done": {"kind": "end", "output": "Hello, ${ input.nme }!"}},
+    },
+}
+
+verdict = validate({"manifests": {"greet.yaml": greet}})
+print(verdict["outcome"])
+for diagnostic in verdict["diagnostics"]:
+    print(diagnostic["code"], diagnostic["pointer"], diagnostic["message"])
+
+for place in scopes({"manifests": {"greet.yaml": greet}}):
+    print(place["pointer"], sorted(place["variables"]))
+
+numbers = {"type": {"type": "array", "items": {"type": "integer"}}, "value": [1, 2, 3]}
+print(evaluate({"language": "cel", "expression": "size(n) > 2", "variables": {"n": numbers}}))
+```
+
+<!-- test: output -->
+```text
+invalid
+PGX202 /spec/steps/done/output The field 'nme' does not exist on input; did you mean 'name'?
+/spec/steps/done/output ['input', 'steps']
+{'outcome': 'value', 'value': True, 'type': {'type': 'boolean'}}
+```

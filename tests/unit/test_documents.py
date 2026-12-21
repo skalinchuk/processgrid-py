@@ -18,16 +18,20 @@ def blocks(document: str, language: str) -> list[str]:
     return re.findall(rf"^```{language}\n(.*?)^```$", text, flags=re.MULTILINE | re.DOTALL)
 
 
-def test_the_example_of_the_readme_is_the_one_that_runs() -> None:
+def test_the_example_of_getting_started_is_the_one_that_runs() -> None:
     """The tests of the engine run the two programs of ``examples/quotes``."""
-    assert blocks("README.md", "python") == [(EXAMPLES / "quote.py").read_text()]
-    manifest = (EXAMPLES / "package" / "processes" / "quote.yaml").read_text()
-    assert blocks("README.md", "yaml") == [manifest]
+    assert (EXAMPLES / "quote.py").read_text() in blocks("docs/getting-started.md", "python")
+    yaml = blocks("docs/getting-started.md", "yaml")
+    assert (EXAMPLES / "package" / "processes" / "quote.yaml").read_text() in yaml
+    assert (EXAMPLES / "package" / "processgrid.yaml").read_text() in yaml
 
 
-def test_the_commands_of_the_readme_run(tmp_path: Path) -> None:
-    """``pg validate`` and ``pg run`` as they are written, beside the worked packages."""
-    (commands,) = [each for each in blocks("README.md", "sh") if each.startswith("pg ")]
+def test_the_commands_of_the_worked_example_run(tmp_path: Path) -> None:
+    """``pg validate`` and ``pg run`` as the command line reference writes them, beside the worked
+    packages."""
+    (commands,) = [
+        each for each in blocks("docs/cli.md", "sh") if "packages/sample-reception" in each
+    ]
     unpack("examples/packages", tmp_path / "packages")
     (tmp_path / "tests").symlink_to(ROOT / "tests")
     path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
