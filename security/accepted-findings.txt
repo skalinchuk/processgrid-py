@@ -10,3 +10,5 @@
 #
 # Example (commented out):
 # deps  GHSA-xxxx-xxxx-xxxx  2027-01-31  No fixed release yet; the affected function is never called (see issue 42).
+secrets  a770c8a4888a36c3464c100764ac8ce17942e498:src/processgrid/_spec/MANIFEST.json:generic-api-key:63  2027-03-31  Not a secret: the SHA-256 digest of the vendored schema schemas/triggers/api.schema.json, which the rule takes for a key because the file name holds "api".
+secrets  bde3f0c8408394e579bac35de10399e2bad751ac:src/processgrid/_spec/MANIFEST.json:generic-api-key:63  2027-03-31  Not a secret: the same digest of the vendored schema schemas/triggers/api.schema.json, at an earlier vendoring.
