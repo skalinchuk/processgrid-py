@@ -1,6 +1,6 @@
 [project]
 name = "processgrid"
-version = "0.1.0"
+version = "0.1.0a1"
 description = "The Python engine of ProcessGrid: typed, versioned process manifests, validated before they run and executed by a pure interpreter."
 keywords = ["processgrid", "workflow", "process automation", "agents", "conformance", "cel", "json-schema"]
 readme = "README.md"
