@@ -48,10 +48,10 @@ check_architecture() { run lint-imports; }
 
 # Unit tests with the coverage gate on each part of the package that scripts/coverage_gate.py names
 # (lines and branches, each at least its minimum), the tests of the gate scripts, and the comparator
-# of conformance results against its corpus.
+# of conformance results against its corpus, and the documents' code blocks and conformance statement.
 check_tests() {
   mkdir -p reports
-  run pytest tests/unit tests/scripts tests/corpus --cov=processgrid.core --cov=processgrid.cli \
+  run pytest tests/unit tests/scripts tests/corpus tests/docs --cov=processgrid.core --cov=processgrid.cli \
     --cov=processgrid.runtime --cov=processgrid.adapters --cov=processgrid.ports \
     --cov=processgrid.authoring --cov=processgrid.engine --cov=processgrid.sync --cov-report=term-missing \
     --cov-report=xml:reports/coverage.xml --cov-report=json:reports/coverage.json || return 1
