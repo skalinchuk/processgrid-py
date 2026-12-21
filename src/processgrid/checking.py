@@ -8,9 +8,13 @@ case formats: ``validate`` the outcome and the diagnostics of the manifests and 
 the outcome, the type and the value of one expression. ``scopes`` gives, for every place of a
 manifest that holds expressions, the types of the variables that validation derives there.
 
-A ``given`` that its case format rejects is a defect of the caller: ``ValueError``.
+Each ``given`` is first validated against its definition in the release's
+``conformance/case.schema.json`` (``validationGiven`` or ``expressionGiven``): a ``given`` that its
+case format rejects is a defect of the caller, ``ValueError`` naming the first thing wrong with it.
+Every ``given`` the format accepts has a result.
 """
 
+from functools import cache
 from typing import TYPE_CHECKING
 
 from processgrid import _spec
@@ -19,6 +23,7 @@ from processgrid.core.cel import Checked, Failed, Form, check
 from processgrid.core.cel import evaluate as run
 from processgrid.core.cel.types import export
 from processgrid.core.diagnostics import ABSENT, Diagnostic
+from processgrid.core.schema.reduction import shown
 from processgrid.core.schema.types import Type
 from processgrid.core.validator import World, accept
 from processgrid.core.validator import validate as checked
@@ -29,8 +34,37 @@ if TYPE_CHECKING:
 
 __all__ = ["evaluate", "scopes", "validate"]
 
+_CASES = "conformance/case.schema.json"
+_SHARED = ("schemas/common/diagnostic.schema.json",)
+"""The schemas the case format refers to, beside its own."""
+_GIVEN = "urn:processgrid:checking:given"
+
 _LANGUAGE = "cel"
 _FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
+
+
+@cache
+def _documents(definition: str) -> dict[str, JsonValue]:
+    """Return the schemas of the case format, by their ``$id``, and one that is ``definition``."""
+    documents: dict[str, JsonValue] = {}
+    for path in (_CASES, *_SHARED):
+        schema = _object(_spec.read(path), path)
+        documents[str(schema["$id"])] = schema
+    case = str(_object(_spec.read(_CASES), _CASES)["$id"])
+    documents[_GIVEN] = {"$ref": f"{case}#/$defs/{definition}"}
+    return documents
+
+
+def _conforming(given: JsonValue, definition: str, what: str) -> None:
+    """Refuse ``given`` with ``ValueError`` unless the case format's ``definition`` accepts it."""
+    found = _spec.schema_set().validate_value(given, _documents(definition), _GIVEN)
+    if found is None:
+        raise ValueError(f"{what} cannot be checked against the case format")
+    if found:
+        first = found[0]
+        raise ValueError(
+            f"{what} is not of the case format at {shown(first.pointer)}: {first.message}"
+        )
 
 
 def _object(value: JsonValue, what: str) -> JsonObject:
@@ -51,7 +85,9 @@ def _diagnostics(found: tuple[Diagnostic, ...] | list[Diagnostic]) -> list[JsonV
 
 
 def _world(given: JsonValue) -> World:
-    return World.from_case(_object(given, "the given of a validation case"))
+    what = "the given of a validation case"
+    _conforming(given, "validationGiven", what)
+    return World.from_case(_object(given, what))
 
 
 def validate(given: JsonValue) -> JsonObject:
@@ -73,7 +109,9 @@ def evaluate(given: JsonValue) -> JsonObject:
     ``type``, ``absent`` with ``type``, or ``type-error`` or ``evaluation-error`` with
     ``diagnostics``. Only the language ``cel`` is known.
     """
-    case = _object(given, "the given of an expression case")
+    what = "the given of an expression case"
+    _conforming(given, "expressionGiven", what)
+    case = _object(given, what)
     language = case.get("language")
     if language != _LANGUAGE:
         raise ValueError(f"the expression language {language!r} is not known; only 'cel' is")

@@ -264,7 +264,7 @@ def test_an_adapter_is_declared_and_its_configuration_valid() -> None:
             "lab/b.yaml",
             "/spec/implementation/configuration/operation",
             "The configuration is not valid for the adapter 'lab/tool': Value has the wrong type:"
-            " 1 is not of type 'string'.",
+            ' 1 is not of type "string".',
             Fix("Write the configuration as the schema of the adapter 'lab/tool' requires."),
         ),
         (
@@ -272,7 +272,7 @@ def test_an_adapter_is_declared_and_its_configuration_valid() -> None:
             "lab/c.yaml",
             "/spec/implementation",
             "The configuration is not valid for the adapter 'lab/tool': Required property is"
-            " missing: 'operation' is a required property.",
+            ' missing: the required members ["operation"] are missing.',
             Fix("Write the configuration as the schema of the adapter 'lab/tool' requires."),
         ),
         (
@@ -762,7 +762,7 @@ def test_a_channel_trigger_has_a_declared_type_and_a_valid_config() -> None:
             "lab/b.yaml",
             "/spec/config/room",
             "The configuration is not valid for 'lab/mention': Value has the wrong type: 1 is not"
-            " of type 'string'.",
+            ' of type "string".',
             Fix("Write the configuration as the schema of 'lab/mention' requires."),
         ),
         (
@@ -770,7 +770,7 @@ def test_a_channel_trigger_has_a_declared_type_and_a_valid_config() -> None:
             "lab/c.yaml",
             "/spec",
             "The configuration is not valid for 'lab/mention': Required property is missing:"
-            " 'room' is a required property.",
+            ' the required members ["room"] are missing.',
             Fix("Write the configuration as the schema of 'lab/mention' requires."),
         ),
         (

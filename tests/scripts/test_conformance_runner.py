@@ -1554,7 +1554,7 @@ def test_an_expression_in_another_language_is_skipped() -> None:
 
 
 def test_an_expression_of_an_unknown_form_is_refused() -> None:
-    with pytest.raises(runner.CaseError, match="the form 'text' is not one of"):
+    with pytest.raises(runner.CaseError, match=r'at "/form": .*"text" is not one of'):
         runner.expression(expression_case({"expression": "1", "form": "text"}))
 
 

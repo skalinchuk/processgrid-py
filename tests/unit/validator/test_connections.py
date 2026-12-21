@@ -522,16 +522,16 @@ def test_a_configuration_is_valid_against_the_schema_of_its_type() -> None:
     port = by[("lab/a.yaml", "/spec/configuration/port")]
     assert port.message == (
         "The configuration is not valid for 'lab/freezer': Number is out of range:"
-        " 10 is greater than the maximum of 9."
+        " 10 is greater than the maximum 9."
     )
     assert port.fix == Fix("Write the configuration as the schema of 'lab/freezer' requires.")
     assert by[("lab/b.yaml", "/spec")].message == (
         "The configuration is not valid for 'lab/freezer': Required property is missing:"
-        " 'unit' is a required property."
+        ' the required members ["unit"] are missing.'
     )
     assert by[("lab/n.yaml", "/spec")].message == (
         "The configuration is not valid for 'model-provider': Required property is missing:"
-        " 'provider' is a required property."
+        ' the required members ["provider", "model"] are missing.'
     )
 
 

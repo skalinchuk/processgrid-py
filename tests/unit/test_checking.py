@@ -1,5 +1,6 @@
 """The functions for tools that judge manifests: the formats of the conformance cases."""
 
+import re
 from copy import deepcopy
 from pathlib import Path
 
@@ -116,29 +117,139 @@ def test_an_absent_value_has_a_type() -> None:
     assert checking.evaluate(given) == {"outcome": "absent", "type": {"type": "string"}}
 
 
+EXPRESSION = 'the given of an expression case is not of the case format at "'
+
+
 @pytest.mark.parametrize(
     ("given", "message"),
     [
-        ([], "the given of an expression case is not an object"),
+        ([], f'{EXPRESSION}": Value has the wrong type: [] is not of type "object"'),
         ({"language": "jsonata", "expression": "1"}, "'jsonata' is not known"),
-        ({"language": "cel", "expression": "1", "form": "template"}, "'template' is not one of"),
-        ({"language": "cel", "expression": 1}, "the expression is not a string"),
-        ({"language": "cel", "expression": "1", "variables": []}, "the variables is not an"),
-        ({"language": "cel", "expression": "x", "variables": {"x": 1}}, "the variable x is not"),
-        ({"language": "cel", "expression": "x", "variables": {"x": {"value": 1}}}, "lacks its"),
-        ({"language": "cel", "expression": "x", "variables": {"x": {"type": {}}}}, "lacks its"),
+        (
+            {"language": "cel", "expression": "1", "form": "template"},
+            f'{EXPRESSION}/form": Value is not one of the allowed values: "template" is not one of'
+            ' ["expression", "manifest-string", "member"]',
+        ),
+        (
+            {"language": "cel", "expression": 1},
+            f'{EXPRESSION}/expression": Value has the wrong type: 1 is not of type "string"',
+        ),
+        ({"language": "cel", "expression": ""}, f'{EXPRESSION}/expression": String is too'),
+        (
+            {"language": "cel", "expression": "", "form": "member"},
+            f'{EXPRESSION}/expression": String is too',
+        ),
+        ({"language": "cel", "expression": "1", "variables": []}, f'{EXPRESSION}/variables": '),
+        (
+            {"language": "cel", "expression": "x", "variables": {"x": 1}},
+            f'{EXPRESSION}/variables/x"',
+        ),
+        (
+            {"language": "cel", "expression": "x", "variables": {"x": {"value": 1}}},
+            f'{EXPRESSION}/variables/x": Required property is missing: the required members'
+            ' ["type"] are missing',
+        ),
+        (
+            {"language": "cel", "expression": "x", "variables": {"x": {"type": {}}}},
+            f'{EXPRESSION}/variables/x": Required property is missing: the required members'
+            ' ["value"] are missing',
+        ),
+        (
+            {"language": "cel", "expression": "x", "variables": {"x": variable(5, 1)}},
+            f'{EXPRESSION}/variables/x/type": Value has the wrong type: 5 is not of type "object"',
+        ),
+        (
+            {"language": "cel", "expression": "x", "variables": {"x": variable(True, 1)}},
+            f'{EXPRESSION}/variables/x/type": Value has the wrong type',
+        ),
+        (
+            {
+                "language": "cel",
+                "expression": "x",
+                "variables": {"x": {"type": {}, "value": 1, "valueOutsideTyp": True}},
+            },
+            f'{EXPRESSION}/variables/x/valueOutsideTyp": Object has a property that is not allowed',
+        ),
+        (
+            {"language": "cel", "expression": "1", "langauge": "cel"},
+            f'{EXPRESSION}/langauge": Object has a property that is not allowed: "langauge"',
+        ),
     ],
 )
 def test_an_expression_case_that_its_format_rejects(given: JsonValue, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=re.escape(message)):
         checking.evaluate(given)
 
 
-def test_a_validation_case_that_its_format_rejects() -> None:
-    with pytest.raises(ValueError, match="the given of a validation case is not an object"):
-        checking.validate([])
-    with pytest.raises(ValueError, match="not an object"):
-        checking.scopes({"manifests": []})
+def test_a_variable_that_lies_outside_its_type_on_purpose_is_evaluated() -> None:
+    given: JsonObject = {
+        "language": "cel",
+        "expression": "x",
+        "variables": {"x": {"type": {"type": "integer"}, "value": "a", "valueOutsideType": True}},
+    }
+    assert checking.evaluate(given)["outcome"] == "evaluation-error"
+
+
+VALIDATION = 'the given of a validation case is not of the case format at "'
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ([], f'{VALIDATION}": Value has the wrong type: [] is not of type "object"'),
+        ({}, f'{VALIDATION}": Required property is missing: the required members ["manifests"]'),
+        ({"manifests": []}, f'{VALIDATION}/manifests": Value has the wrong type'),
+        (
+            {"manifests": {}, "environment": {}},
+            f'{VALIDATION}/environment": Required property is missing: the required members'
+            ' ["name"] are missing',
+        ),
+        (
+            {"manifests": {}, "enviroment": {"name": "dev"}},
+            f'{VALIDATION}/enviroment": Object has a property that is not allowed: "enviroment"',
+        ),
+        (
+            {"manifests": {}, "environment": {"name": "dev", "secrets": "not-a-list"}},
+            f'{VALIDATION}/environment/secrets": Value has the wrong type: "not-a-list" is not of'
+            ' type "array"',
+        ),
+        (
+            {"manifests": {}, "registry": {}},
+            f'{VALIDATION}/registry": Required property is missing: the required members'
+            ' ["versions"] are missing',
+        ),
+        (
+            {"manifests": {}, "registry": {"versions": [], "transition": {}}},
+            f'{VALIDATION}/registry/transition": Required property is missing: the required'
+            ' members ["kind", "name", "version", "to"] are missing',
+        ),
+        (
+            {"manifests": {}, "files": {"../../etc/passwd": "x"}},
+            f'{VALIDATION}/files": Property name is not allowed',
+        ),
+        ({"manifests": {"A.yaml": {}}}, f'{VALIDATION}/manifests": Property name is not allowed'),
+        ({"manifests": {}, "now": "not a time"}, f'{VALIDATION}/now": String does not match'),
+        ({"manifests": {}, "files": {"a": 1}}, f'{VALIDATION}/files/a": '),
+    ],
+)
+def test_a_validation_case_that_its_format_rejects(given: JsonValue, message: str) -> None:
+    for function in (checking.validate, checking.scopes):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            function(given)
+
+
+def test_a_registry_and_an_environment_in_the_case_format_are_taken() -> None:
+    given: JsonObject = {
+        "manifests": {"count.yaml": process("${ input.n }")},
+        "environment": {"name": "dev", "secrets": ["dev/a"], "principals": ["user:a"]},
+        "registry": {
+            "versions": [],
+            "transition": {"kind": "Process", "name": "count", "version": "1.0.0", "to": "draft"},
+        },
+        "now": "2026-03-01T10:00:00Z",
+    }
+    # Every context is taken: the transition of the registry is checked, and found not allowed.
+    assert found(given) == ("invalid", [("PGV061", "count.yaml", "/metadata/version")])
 
 
 def test_the_scope_of_each_place_is_that_of_validation() -> None:
@@ -275,3 +386,56 @@ def test_a_file_and_a_manifest_of_one_name_are_refused() -> None:
     }
     with pytest.raises(ValueError, match=r"the file a\.yaml is also the name of an embedded"):
         checking.validate(given)
+
+
+def test_a_number_of_too_many_digits_to_write_is_reported_as_not_canonical() -> None:
+    files = label_desk()
+    files["processgrid.yaml"] = (LABEL_DESK / "processgrid.yaml").read_text(encoding="utf-8")
+    skill = str(files["skills/match-label.yaml"])
+    files["skills/match-label.yaml"] = skill.replace("maximum: 1", "maximum: 1" + "0" * 5000)
+    outcome, listed = found({"manifests": {}, "files": files})
+    assert outcome == "invalid"
+    assert ("PGV058", "skills/match-label.yaml", "/spec/output/properties/score/maximum") in listed
+    [diagnostic] = [
+        d
+        for d in diagnostics(checking.validate({"manifests": {}, "files": files}))
+        if d["code"] == "PGV058"
+    ]
+    assert diagnostic["message"] == (
+        "The number 1.0000000000000000\u2026e+5000 cannot be written exactly in canonical JSON."
+    )
+
+
+def test_a_number_of_too_many_digits_in_a_wrong_place_is_shown_cut_short() -> None:
+    given: JsonObject = {"manifests": {"count.yaml": process(1)}}
+    manifest = given["manifests"]
+    assert isinstance(manifest, dict)
+    assert isinstance(manifest["count.yaml"], dict)
+    manifest["count.yaml"]["metadata"] = {"name": 10**5000, "version": "1.0.0"}
+    [diagnostic] = diagnostics(checking.validate(given))
+    assert (diagnostic["code"], diagnostic["pointer"]) == ("PGS002", "/metadata/name")
+    assert str(diagnostic["message"]).endswith("0" * 98 + '\u2026 is not of type "string"')
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new", "codes"),
+    [
+        ("skills/match-label.yaml", "maximum: 1", "maximum: 1" + "0" * 5000, {"PGV022", "PGV058"}),
+        ("skills/match-label.yaml", "maximum: 1", "maximum: 1e999999", {"PGV022", "PGV058"}),
+        ("skills/match-label.yaml", "version: 1.0.0", 'version: "\\ud800"', {"PGV001", "PGV015"}),
+        ("skills/match-label.yaml", "kind: Skill", "a: &x {b: *x}\nkind: Skill", {"PGV003"}),
+        ("processgrid.yaml", "    - evals", "    - evals\n    - ../../../etc", {"PGS014"}),
+        ("processgrid.yaml", "    - evals", "    - evals\n    - /etc", {"PGS014"}),
+    ],
+)
+def test_a_file_wrong_in_any_way_has_a_result(
+    path: str, old: str, new: str, codes: set[str]
+) -> None:
+    files = label_desk()
+    files["processgrid.yaml"] = (LABEL_DESK / "processgrid.yaml").read_text(encoding="utf-8")
+    assert old in str(files[path])
+    files[path] = str(files[path]).replace(old, new, 1)
+    as_files: JsonObject = {"manifests": {}, "files": files}
+    for given in (as_files, embedded(files)):
+        outcome, listed = found(given)
+        assert (outcome, {str(code) for code, _, _ in listed} >= codes) == ("invalid", True)
