@@ -214,6 +214,100 @@ class VersionCommand(Repository):
         self.assertEqual(status, 0, out)
         self.assertIn("first release", out)
 
+    def pre_release(self, version: str, tag: str) -> tuple[int, str]:
+        """Set the version, commit, tag the commit with ``tag`` and check the tag."""
+        self.set_version(version)
+        self.commit(f"chore: release {version}")
+        self.git("tag", tag)
+        return self.check("version", tag)
+
+    def test_an_alpha_tag_matches_its_pep_440_version(self) -> None:
+        status, out = self.pre_release("0.1.0a1", "v0.1.0-alpha.1")
+        self.assertEqual(status, 0, out)
+        self.assertIn("v0.1.0-alpha.1 is version 0.1.0a1 of pyproject.toml", out)
+        self.assertIn("first release", out)
+
+    def test_beta_and_rc_tags_match_their_pep_440_versions(self) -> None:
+        self.assertEqual(self.pre_release("0.1.0b2", "v0.1.0-beta.2")[0], 0)
+        self.assertEqual(self.pre_release("0.1.0rc10", "v0.1.0-rc.10")[0], 0)
+
+    def test_an_alpha_tag_with_another_number_fails(self) -> None:
+        status, out = self.pre_release("0.1.0a2", "v0.1.0-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn(
+            "tag v0.1.0-alpha.1 is version 0.1.0a1 but pyproject.toml says 0.1.0a2",
+            out,
+        )
+
+    def test_a_beta_tag_on_an_alpha_version_fails(self) -> None:
+        status, out = self.pre_release("0.1.0a1", "v0.1.0-beta.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("is version 0.1.0b1 but pyproject.toml says 0.1.0a1", out)
+
+    def test_a_pre_release_tag_on_a_final_version_fails(self) -> None:
+        status, out = self.pre_release("0.1.0", "v0.1.0-rc.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("is version 0.1.0rc1 but pyproject.toml says 0.1.0", out)
+
+    def test_a_label_without_a_pep_440_form_fails(self) -> None:
+        for label in ("dev.1", "pre.1", "alpha", "alpha.01", "alpha.1.2", "Alpha.1"):
+            with self.subTest(label=label):
+                tag = f"v0.1.0-{label}"
+                status, out = self.pre_release("0.1.0a1", tag)
+                self.assertEqual(status, 1, out)
+                self.assertIn(f"the pre-release label '{label}' of {tag}", out)
+                self.assertIn("use alpha.N, beta.N or rc.N", out)
+
+    def test_a_metadata_version_not_in_normal_form_fails(self) -> None:
+        status, out = self.pre_release("0.1.0-alpha.1", "v0.1.0-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("is version 0.1.0a1 but pyproject.toml says 0.1.0-alpha.1", out)
+
+    def test_a_package_json_version_is_compared_as_written(self) -> None:
+        (self.root / "pyproject.toml").unlink()
+        package = self.root / "package.json"
+        package.write_text('{"version": "0.1.0-alpha.1"}', encoding="utf-8")
+        self.commit("chore: release 0.1.0-alpha.1")
+        self.git("tag", "v0.1.0-alpha.1")
+        status, out = self.check("version", "v0.1.0-alpha.1")
+        self.assertEqual(status, 0, out)
+        package.write_text('{"version": "0.1.0a1"}', encoding="utf-8")
+        status, out = self.check("version", "v0.1.0-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("but package.json says 0.1.0a1", out)
+
+    def test_a_pre_release_is_compared_with_the_release_before_it(self) -> None:
+        self.release("0.1.0", "feat: one")
+        self.set_version("0.1.1a1")
+        self.commit("feat: two")
+        self.git("tag", "v0.1.1-alpha.1")
+        status, out = self.check("version", "v0.1.1-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("v0.1.0 -> v0.1.1-alpha.1 is a patch step; minor needed", out)
+        status, out = self.pre_release("0.2.0a1", "v0.2.0-alpha.1")
+        self.assertEqual(status, 0, out)
+
+
+class Pep440Version(unittest.TestCase):
+    """The PEP 440 form of a release tag."""
+
+    def test_the_forms_of_the_three_labels(self) -> None:
+        cases = {
+            "v1.2.3": "1.2.3",
+            "v0.1.0-alpha.1": "0.1.0a1",
+            "v0.1.0-alpha.0": "0.1.0a0",
+            "v2.0.0-beta.3": "2.0.0b3",
+            "v1.0.0-rc.12": "1.0.0rc12",
+        }
+        for tag, version in cases.items():
+            with self.subTest(tag=tag):
+                self.assertEqual(releasing.pep440_version(tag), version)
+
+    def test_other_labels_and_malformed_tags_are_refused(self) -> None:
+        for tag in ("v0.1.0-a1", "v0.1.0-alpha-1", "v0.1.0-rc", "0.1.0", "v0.1"):
+            with self.subTest(tag=tag), self.assertRaises(releasing.ReleaseError):
+                releasing.pep440_version(tag)
+
 
 class ApiCommand(Repository):
     """``release/check.sh api`` passes the release before the tag to the engine."""

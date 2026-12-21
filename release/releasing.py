@@ -574,22 +574,50 @@ def cmd_previous(args: list[str]) -> int:
     return 0
 
 
-def metadata_version() -> str:
-    """Return the version in the package metadata of the repository."""
+def metadata_version() -> tuple[str, str]:
+    """Return the version in the package metadata and the file it was read from."""
     pyproject, package = Path("pyproject.toml"), Path("package.json")
     if pyproject.is_file():
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         version = (as_dict(data.get("project")) or {}).get("version")
+        source = pyproject.name
     elif package.is_file():
         package_data = json.loads(package.read_text(encoding="utf-8"))
         version = (as_dict(package_data) or {}).get("version")
+        source = package.name
     else:
         message = "no pyproject.toml or package.json at the repository root"
         raise ReleaseError(message)
     if not isinstance(version, str):
         message = "the package metadata has no static version"
         raise ReleaseError(message)
-    return version
+    return version, source
+
+
+# The pre-release labels of Semantic Versioning that have a PEP 440 form, and that form.
+PRE_RELEASE = re.compile(r"^(?P<label>alpha|beta|rc)\.(?P<number>0|[1-9]\d*)$")
+PEP440_LABELS = {"alpha": "a", "beta": "b", "rc": "rc"}
+
+
+def pep440_version(tag: str) -> str:
+    """Return the PEP 440 version of a release tag, in its normal form.
+
+    ``v1.2.3`` is ``1.2.3``; the pre-releases ``-alpha.N``, ``-beta.N`` and ``-rc.N``
+    are ``aN``, ``bN`` and ``rcN``. Any other pre-release label has no agreed PEP 440
+    form and is refused rather than guessed.
+    """
+    major, minor, patch, pre = parse_version(tag)
+    release = f"{major}.{minor}.{patch}"
+    if not pre:
+        return release
+    match = PRE_RELEASE.match(pre)
+    if match is None:
+        message = (
+            f"the pre-release label '{pre}' of {tag} has no PEP 440 form;"
+            " use alpha.N, beta.N or rc.N"
+        )
+        raise ReleaseError(message)
+    return f"{release}{PEP440_LABELS[match.group('label')]}{match.group('number')}"
 
 
 def bump_level(old: tuple[int, int, int], new: tuple[int, int, int]) -> str:
@@ -605,11 +633,17 @@ def cmd_version(args: list[str]) -> int:
     """Check that a release tag matches the metadata and is a large enough bump."""
     tag = args[0]
     major, minor, patch, _pre = parse_version(tag)
-    expected = tag[1:]
-    actual = metadata_version()
+    actual, source = metadata_version()
+    # A Python package's version is PEP 440: the tag is compared in that form, and its
+    # semantic-versioning pre-release label is mapped to the PEP 440 one.
+    expected = pep440_version(tag) if source == "pyproject.toml" else tag[1:]
     if actual != expected:
-        print(f"version: FAIL (tag {tag} but the package metadata says {actual})")
+        print(
+            f"version: FAIL (tag {tag} is version {expected}"
+            f" but {source} says {actual})"
+        )
         return 1
+    print(f"version: {tag} is version {actual} of {source}")
     previous = previous_tag(tag)
     if previous is None:
         print(f"version: OK ({tag} is the first release)")
