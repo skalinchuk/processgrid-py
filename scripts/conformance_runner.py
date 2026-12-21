@@ -23,13 +23,16 @@ never counted in the result.
 The handlers are what the engine implements so far, and a handler awards a pass only when it has
 established the whole verdict.
 
+Validation and expression cases are handed to the public API of the engine that tools use for
+the same purpose (``processgrid.checking``), so the suite checks that API too.
+
 An expression case in the language ``cel`` is type-checked against the types of its variables and,
 when the checker accepts it, evaluated with their values. The type the checker gives a value is
 compared with ``expect.type`` as the case format defines (``conformance_compare.type_problems``):
 it must be a schema of the type profile, and each type must be assignable to the other.
 
 A validation case is run through the engine's static validator
-(``processgrid.core.validator.validate``) with every context it gives, and its verdict is what the
+(``processgrid.checking.validate``) with every context it gives, and its verdict is what the
 validator reports; a rule the validator does not implement yet reports nothing, so a case passes or
 fails on its merits. The count of the codes of static validation that are implemented and pending
 is printed before the suite.
@@ -69,9 +72,7 @@ from conformance_compare import (
     manifest_names,
 )
 from conformance_schema import plain, schema_errors, schema_validator
-from processgrid import _spec
-from processgrid.core.cel import Checked, Failed, Form, check, evaluate
-from processgrid.core.diagnostics import ABSENT, Diagnostic
+from processgrid import _spec, checking
 from processgrid.core.documents import JsonObject, JsonValue, Parsed, Syntax, read_document
 from processgrid.core.interpreter import (
     Manifests,
@@ -81,16 +82,14 @@ from processgrid.core.interpreter import (
     decide,
     read_history,
 )
-from processgrid.core.schema.types import Type
 from processgrid.core.schema.validation import SchemaSet
-from processgrid.core.validator import Catalogue, World, discover, validate
+from processgrid.core.validator import Catalogue, discover
 
 ROOT = Path(__file__).resolve().parent.parent
 PIN = ROOT / "conformance" / "spec-release.txt"
 ENGINE = "processgrid"
 CASE_TYPES = ("validation", "expression", "decide")
 LANGUAGE = "cel"
-FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
 CASE_SUFFIX = ".yaml"
 CODES = "schemas/common/diagnostic-codes.json"
 STUB_MESSAGE = "Reported by the stub engine."
@@ -223,59 +222,23 @@ def _list(value: JsonValue) -> list[JsonValue]:
 # --- handlers --------------------------------------------------------------------------------
 
 
-def _diagnostics(found: Sequence[Diagnostic]) -> list[JsonValue]:
-    return [diagnostic.to_json() for diagnostic in found]
-
-
-def _form(value: JsonValue) -> Form:
-    for form in FORMS:
-        if form == value:
-            return form
-    raise CaseError(f"the form {value!r} is not one of {', '.join(FORMS)}")
-
-
 def expression(case: Case) -> Handled:
     """Check the expression of ``case`` against the types of its variables, then evaluate it."""
-    given = case.given
-    language = given.get("language")
+    language = case.given.get("language")
     if language != LANGUAGE:
         return Skip(f"the expression language {language!r} is not implemented")
-    form = _form(given.get("form", "expression"))
-    variables = as_object(given.get("variables", {}), "given.variables")
-    types: dict[str, Type] = {}
-    values: dict[str, JsonValue] = {}
-    for name, variable in variables.items():
-        declared = as_object(variable, f"the variable {name}")
-        types[name] = Type(declared["type"])
-        values[name] = declared["value"]
-    checked = check(str(given["expression"]), types, form=form)
-    if not isinstance(checked, Checked):
-        return Output({"outcome": "type-error", "diagnostics": _diagnostics(checked.diagnostics)})
-    result = evaluate(checked, values)
-    if isinstance(result, Failed):
-        return Output(
-            {"outcome": "evaluation-error", "diagnostics": _diagnostics(result.diagnostics)}
-        )
-    if result is ABSENT:
-        return Output({"outcome": "absent", "type": checked.schema()})
-    return Output({"outcome": "value", "value": result, "type": checked.schema()})
+    try:
+        return Output(checking.evaluate(case.given))
+    except ValueError as problem:
+        raise CaseError(str(problem)) from problem
 
 
-def validation_handler(schemas: SchemaSet) -> Handler:
-    """Return the handler of validation cases: every case is validated by the engine's validator.
-
-    The world of the case is built from its ``given`` (``World.from_case``), with every context it
-    gives; ``schemas`` are the schemas of the specification.
-    """
-
-    def validation(case: Case) -> Handled:
-        found = validate(World.from_case(case.given), schemas)
-        errors = any(diagnostic.severity == "error" for diagnostic in found)
-        return Output(
-            {"outcome": "invalid" if errors else "valid", "diagnostics": _diagnostics(found)}
-        )
-
-    return validation
+def validation(case: Case) -> Handled:
+    """Validate the manifests and files of ``case`` with the engine's validator."""
+    try:
+        return Output(checking.validate(case.given))
+    except ValueError as problem:
+        raise CaseError(str(problem)) from problem
 
 
 def _pinned(given: JsonObject, history: Sequence[JsonObject]) -> list[PinnedManifest]:
@@ -311,7 +274,7 @@ def decision_handler(schemas: SchemaSet) -> Handler:
 def engine_handlers(schemas: SchemaSet) -> dict[str, Handler]:
     """Return the engine's handler of every case type; ``schemas`` as for ``validation_handler``."""
     return {
-        "validation": validation_handler(schemas),
+        "validation": validation,
         "expression": expression,
         "decide": decision_handler(schemas),
     }
