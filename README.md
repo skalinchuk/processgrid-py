@@ -83,7 +83,7 @@ The engine implements one release of the specification and is tested against the
 
 <!-- conformance -->
 - Specification: `processgrid-spec` 0.2.0.
-- Release archive: `sha256:1cbf950aa662fa86a216c409839bdcd7f0fd53dedbf696c9db8b939d7e741a59`.
+- Release archive: `sha256:594219249d27b6311f6f25c356ef6eb45582fa16f2c51511bc8e7e6e88e949aa`.
 - Conformance suite: 1137 of 1137 cases pass (100 %).
 <!-- /conformance -->
 
