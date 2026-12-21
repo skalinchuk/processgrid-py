@@ -122,7 +122,7 @@ What it does not do:
 
 ## The public API
 
-The public API is what these modules export in `__all__`: `processgrid`, `processgrid.sync`, `processgrid.checking`, `processgrid.ports` and `processgrid.adapters.memory`. Everything else (`processgrid.core`, `processgrid.runtime`, `processgrid.authoring`, `processgrid.cli` and the modules of the packages above that their `__all__` does not name) is internal: it may change in any release. The `api` check compares the public API with the previous release.
+The public API is what these modules export in `__all__`: `processgrid`, `processgrid.sync`, `processgrid.checking`, `processgrid.ports` and `processgrid.adapters.memory`. Everything else is internal and may change in any release: `processgrid.core`, `processgrid.runtime`, `processgrid.authoring`, `processgrid.cli`, `processgrid.engine` (whose names `processgrid` exports) and the modules below the public ones. `tests/unit/test_public_api.py` records the public names, and the `api` check compares the public API with the previous release.
 
 ## Package layout
 
@@ -207,8 +207,6 @@ scripts/verify.sh api --against v1.2.0
 ```
 
 The named tag must be a release tag on an ancestor of `HEAD`, other than `HEAD`. Before the first release there is no previous release, nothing is compared and the check passes: the first release defines the API. That is decided only from a successful listing of the tags with no release tag in it, and a failure of git to read `HEAD` or to list the tags fails the check with git's error. A breaking change passes only when the version in `pyproject.toml` bumps the major part over the release's; below 1.0.0 a minor bump counts as major. The check needs the tags, so CI checks out the full history. `tests/unit/test_public_api.py` lists the public names, and fails when one of them lacks a docstring or a type annotation.
-
-Notes on the API as it stands: `processgrid.core.cel` exports `CelValue`, the type of a value within an evaluation, and its `evaluate` takes an optional `converted`, a dictionary of the CEL values of variables that it reuses and fills in, so that a value read by several expressions is converted once.
 
 ### Benchmarks
 

@@ -2,8 +2,23 @@
 
 ``Engine`` loads a package, runs its processes and takes the answers of people; ``@skill`` makes a
 Python function a skill; ``processgrid.sync.Engine`` is the engine for a program without an event
-loop. The public API is what this module exports, and the API check compares it with the last
-release. The adapters below ``processgrid.adapters`` implement the ports that are exported here.
+loop.
+
+The public API is what these modules export in ``__all__``, and nothing else:
+
+- ``processgrid``: the engine, ``@skill``, the errors that they raise and the ports that a program
+  implements;
+- ``processgrid.sync``: the engine for a program without an event loop;
+- ``processgrid.checking``: validation and expressions on data, in the formats of the conformance
+  cases of the specification;
+- ``processgrid.ports``: every port, for a program that implements an adapter;
+- ``processgrid.adapters.memory``: the adapters in memory, among them the replay of recorded
+  answers of models and skills.
+
+Every other module is internal and may change in any release: ``processgrid.core``,
+``processgrid.runtime``, ``processgrid.authoring``, ``processgrid.cli``, ``processgrid.engine``
+(whose names are exported here) and the modules below the public ones. The API check compares the
+public API with the last release.
 
 A name is loaded when it is first used, so that importing a module of the pure core loads neither
 the runtime nor what it needs.

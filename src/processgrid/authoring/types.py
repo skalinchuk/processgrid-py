@@ -21,7 +21,7 @@ class SkillError(Exception):
         """Say what is wrong; each of ``diagnostics`` is at its place in the emitted schema."""
         lines = [f"{each.code} at '{each.pointer}': {each.message}" for each in diagnostics]
         super().__init__("\n".join([message, *lines]))
-        self.diagnostics = diagnostics
+        self.diagnostics: tuple[Diagnostic, ...] = diagnostics
 
 
 def type_name(native: object) -> str:

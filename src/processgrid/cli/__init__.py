@@ -7,4 +7,6 @@ process in the command with the embedded engine (``processgrid.cli.running``), w
 skills of other runtimes and people say read from files (``processgrid.cli.recordings``).
 ``pg version`` names
 the engine and the specification it implements. The entry point is ``processgrid.cli.main.main``.
+
+Internal: the command line is public as the command ``pg``, not as Python modules.
 """

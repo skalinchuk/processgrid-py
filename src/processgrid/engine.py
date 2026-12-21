@@ -42,8 +42,8 @@ class RunFailedError(Exception):
     def __init__(self, run: str, error: TypedError) -> None:
         """Describe the failure of ``run``."""
         super().__init__(f"the run {run} failed: {error}")
-        self.run = run
-        self.error = error
+        self.run: str = run
+        self.error: TypedError = error
 
 
 class RunCancelledError(Exception):
@@ -52,8 +52,8 @@ class RunCancelledError(Exception):
     def __init__(self, run: str, reason: str | None) -> None:
         """Say why ``run`` was cancelled, if somebody said so."""
         super().__init__(f"the run {run} was cancelled" + (f": {reason}" if reason else ""))
-        self.run = run
-        self.reason = reason
+        self.run: str = run
+        self.reason: str | None = reason
 
 
 class InvalidInputError(ValueError):
