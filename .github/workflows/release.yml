@@ -1,4 +1,4 @@
-# Release: build, sign, attach provenance, publish the GitHub release.
+# Release: build, sign, attach provenance, publish to PyPI and the GitHub release.
 #
 # The only trigger is a version tag (v<major>.<minor>.<patch>[-<pre-release>]) pushed by a
 # maintainer. There is deliberately no schedule, no manual dispatch and no other event: a
@@ -8,8 +8,9 @@
 # The tag alone does not publish. Signing and publishing run in the `release` environment,
 # whose required reviewers must approve the run in GitHub before the job starts; the approval
 # is recorded on the run. The job first confirms that the environment does require a
-# reviewer and refuses to go on otherwise. The repository settings this needs are listed in
-# release/README.md.
+# reviewer and refuses to go on otherwise. The wheel and the source distribution that were
+# checked and signed are uploaded to PyPI by trusted publishing, with no stored token. The
+# repository and PyPI settings this needs are listed in release/README.md.
 name: release
 
 on:
@@ -77,7 +78,7 @@ jobs:
     environment: release
     permissions:
       contents: write # create the release
-      id-token: write # Sigstore keyless signing and provenance
+      id-token: write # Sigstore keyless signing, provenance and PyPI trusted publishing
       attestations: write # store the provenance attestation
       actions: read # read the protection of the release environment
     steps:
@@ -99,6 +100,24 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/dist/*
+      # Exactly the wheel and the source distribution that were checked and signed go to PyPI;
+      # their signatures, the SBOM and the notes stay on the GitHub release.
+      - name: Select the distributions for PyPI
+        if: hashFiles('pyproject.toml') != ''
+        run: |
+          shopt -s nullglob
+          wheels=("$RUNNER_TEMP"/release/dist/*.whl)
+          sdists=("$RUNNER_TEMP"/release/dist/*.tar.gz)
+          if [[ ${#wheels[@]} -ne 1 || ${#sdists[@]} -ne 1 ]]; then
+            echo "::error::expected one wheel and one source distribution, found ${#wheels[@]} and ${#sdists[@]}"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/pypi"
+          cp "${wheels[0]}" "${sdists[0]}" "$RUNNER_TEMP/pypi/"
+      - if: hashFiles('pyproject.toml') != ''
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: ${{ runner.temp }}/pypi/
       - run: release/check.sh publish "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/dist" "$RUNNER_TEMP/release/notes.md"
         env:
           GH_TOKEN: ${{ github.token }}
