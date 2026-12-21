@@ -9,8 +9,8 @@ HTML comments on the lines just before a block change what is done with it:
   the blocks after it run. A Python or shell block with it is run too, as that file.
 - ``<!-- test: skip <reason> -->`` does not run the block; the reason is reported.
 - ``<!-- test: exit <code> -->`` expects the block to exit with ``<code>``; by default ``0``.
-- ``<!-- test: output -->`` marks a block as the standard output of the block run before it,
-  which must be exactly that.
+- ``<!-- test: output -->`` marks a block as the standard output of the block just before it,
+  which must be run and must write exactly that.
 
 A block of another language without a comment (YAML, JSON, plain text) is shown, not run. A comment
 of another form, or one before no block, is an error, so a mistyped one cannot hide a block.
@@ -194,8 +194,10 @@ def run_document(blocks: list[Block], directory: Path, tally: Tally) -> None:
             tally.written.append(block)
         if block.skip is not None:
             tally.skipped.append(block)
-            continue
         if not block.runs:
+            # An output marker after a block that was not run has no output to be compared with,
+            # whatever ran before it.
+            previous, previous_block = None, None
             continue
         script = (
             directory / block.file
