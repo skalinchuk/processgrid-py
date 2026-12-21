@@ -11,9 +11,12 @@ Without a previous release, nothing is compared and the check passes; the first 
 the API. That holds only when git lists the tags and none is a release tag: a failure to read
 ``HEAD`` or to list the tags fails the check, with git's error.
 
-A breaking change is allowed when the version in ``pyproject.toml`` bumps the major part over the
-previous release's, or, while that release is below 1.0.0, bumps the minor part (semantic
-versioning treats ``0.y`` minor releases as major ones).
+A release tag is ``vX.Y.Z`` or a pre-release ``vX.Y.Z-alpha.N``, ``-beta.N`` or ``-rc.N`` (the
+version ``X.Y.ZaN``, ``bN`` or ``rcN`` in ``pyproject.toml``); a pre-release sorts before its
+release. A breaking change is allowed when the version in ``pyproject.toml`` bumps the major part
+over the previous release's, or, while that release is below 1.0.0, bumps the minor part (semantic
+versioning treats ``0.y`` minor releases as major ones), or when the previous release is a
+pre-release, which promises no API.
 """
 
 import argparse
@@ -27,9 +30,30 @@ import griffe
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "processgrid"
-TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(0|[1-9]\d*))?$")
+METADATA = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(0|[1-9]\d*))?$")
+FINAL = 3
+"""The rank of a release; a pre-release ranks below it (``alpha`` 0, ``beta`` 1, ``rc`` 2)."""
+RANKS = {"alpha": 0, "a": 0, "beta": 1, "b": 1, "rc": 2}
+LETTERS = ("a", "b", "rc")
 
-Version = tuple[int, int, int]
+Version = tuple[int, int, int, int, int]
+"""Major, minor, patch, the rank of the pre-release (``FINAL`` for a release) and its number."""
+
+
+def to_version(match: re.Match[str]) -> Version:
+    """Return the version of a matched tag or metadata version."""
+    major, minor, patch, label, number = match.groups()
+    if label is None:
+        return int(major), int(minor), int(patch), FINAL, 0
+    return int(major), int(minor), int(patch), RANKS[label], int(number)
+
+
+def shown(version: Version) -> str:
+    """Write the version as ``pyproject.toml`` does."""
+    major, minor, patch, rank, number = version
+    release = f"{major}.{minor}.{patch}"
+    return release if rank == FINAL else f"{release}{LETTERS[rank]}{number}"
 
 
 class ApiCheckError(Exception):
@@ -54,10 +78,7 @@ def git_or_fail(root: Path, what: str, *args: str) -> str:
 def tag_version(tag: str) -> Version | None:
     """Return the version a release tag names, or None when ``tag`` is not a release tag."""
     match = TAG.match(tag)
-    if match is None:
-        return None
-    major, minor, patch = (int(part) for part in match.groups())
-    return major, minor, patch
+    return None if match is None else to_version(match)
 
 
 def commit_of(root: Path, ref: str) -> str | None:
@@ -93,7 +114,10 @@ def named_release(root: Path, tag: str) -> tuple[str, Version]:
     """Return ``tag`` and its version after checking that it can be the previous release."""
     version = tag_version(tag)
     if version is None:
-        raise ApiCheckError(f"--against {tag!r}: a tag v<major>.<minor>.<patch> expected")
+        raise ApiCheckError(
+            f"--against {tag!r}: a release tag "
+            "v<major>.<minor>.<patch>[-alpha.N|-beta.N|-rc.N] expected"
+        )
     commit = commit_of(root, f"refs/tags/{tag}")
     if commit is None:
         raise ApiCheckError(f"--against {tag}: no such tag")
@@ -105,18 +129,19 @@ def named_release(root: Path, tag: str) -> tuple[str, Version]:
 
 
 def current_version(root: Path) -> Version:
-    """Return the version of the project in ``pyproject.toml`` (its release part)."""
+    """Return the version of the project in ``pyproject.toml``."""
     with (root / "pyproject.toml").open("rb") as stream:
         version = str(tomllib.load(stream)["project"]["version"])
-    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
+    match = METADATA.match(version)
     if match is None:
         raise ApiCheckError(f"cannot read the version {version!r} in pyproject.toml")
-    major, minor, patch = (int(part) for part in match.groups())
-    return major, minor, patch
+    return to_version(match)
 
 
 def allows_breaking(old: Version, new: Version) -> bool:
-    """Tell whether going from ``old`` to ``new`` is a major bump."""
+    """Tell whether going from ``old`` to ``new`` may break the API."""
+    if old[3] != FINAL:
+        return True
     if new[0] != old[0]:
         return new[0] > old[0]
     return old[0] == 0 and new[1] > old[1]
@@ -133,18 +158,18 @@ def check(root: Path, against: str | None) -> int:
     previous = griffe.load_git(PACKAGE, ref=tag, repo=root, search_paths=["src"])
     breakages = list(griffe.find_breaking_changes(previous, current))
     new_version = current_version(root)
-    shown = ".".join(str(part) for part in new_version)
+    written = shown(new_version)
     for breakage in breakages:
         print(breakage.explain())
     if not breakages:
         print(f"api: PASS: no breaking change since {tag}")
         return 0
     if allows_breaking(old_version, new_version):
-        print(f"api: PASS: {len(breakages)} breaking change(s) since {tag}, allowed by {shown}")
+        print(f"api: PASS: {len(breakages)} breaking change(s) since {tag}, allowed by {written}")
         return 0
     print(
         f"api: FAIL: {len(breakages)} breaking change(s) since {tag}; "
-        f"version {shown} is not a major bump"
+        f"version {written} is not a major bump"
     )
     return 1
 

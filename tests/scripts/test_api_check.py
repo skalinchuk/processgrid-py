@@ -78,6 +78,54 @@ def test_a_major_bump_allows_the_breaking_change(
     assert verdict(capsys) == "api: PASS: 1 breaking change(s) since v0.1.0, allowed by 0.2.0"
 
 
+def test_a_pre_release_is_the_baseline_and_promises_no_api(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "src" / PACKAGE).mkdir(parents=True)
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path, "0.1.0a1", COMPATIBLE, "feat: area")
+    git(tmp_path, "tag", "v0.1.0-alpha.1")
+    commit(tmp_path, "0.1.0a2", BREAKING, "fix: require the height")
+    assert main([], tmp_path) == 0
+    assert (
+        verdict(capsys)
+        == "api: PASS: 1 breaking change(s) since v0.1.0-alpha.1, allowed by 0.1.0a2"
+    )
+    git(tmp_path, "tag", "v0.1.0-rc.1")
+    commit(tmp_path, "0.1.0", BREAKING, "chore: release 0.1.0")
+    assert main([], tmp_path) == 0
+    assert verdict(capsys) == "api: PASS: no breaking change since v0.1.0-rc.1"
+
+
+def test_a_release_sorts_after_its_pre_releases(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(repo, "tag", "v0.1.0-rc.2", "HEAD~1")
+    git(repo, "tag", "v0.1.0-beta.10", "HEAD~1")
+    assert main([], repo) == 1
+    assert verdict(capsys).startswith("api: FAIL: 1 breaking change(s) since v0.1.0;")
+
+
+@pytest.mark.parametrize("tag", ["v0.1.0-dev.1", "v0.1.0-alpha.01", "v0.1.0-alpha", "v0.1.0a1"])
+def test_a_tag_with_another_label_is_no_release(
+    repo: Path, capsys: pytest.CaptureFixture[str], tag: str
+) -> None:
+    git(repo, "tag", tag, "HEAD~1")
+    assert main(["--against", tag], repo) == 1
+    assert verdict(capsys) == (
+        f"api: FAIL: --against {tag!r}: a release tag "
+        "v<major>.<minor>.<patch>[-alpha.N|-beta.N|-rc.N] expected"
+    )
+
+
+def test_a_version_that_is_not_pep_440_normal_fails(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(repo, "0.1.1-alpha.1", BREAKING, "chore: a version in another form")
+    assert main([], repo) == 1
+    assert verdict(capsys) == "api: FAIL: cannot read the version '0.1.1-alpha.1' in pyproject.toml"
+
+
 def test_a_compatible_change_passes(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     commit(repo, "0.1.2", COMPATIBLE, "fix: default the height again")
     git(repo, "tag", "v0.1.2")
@@ -90,7 +138,7 @@ def test_a_compatible_change_passes(repo: Path, capsys: pytest.CaptureFixture[st
     [
         ("v0.1.1", "the tag is on HEAD, the commit being checked"),
         ("v9.9.9", "no such tag"),
-        ("release-1", "a tag v<major>.<minor>.<patch> expected"),
+        ("release-1", "a release tag v<major>.<minor>.<patch>[-alpha.N|-beta.N|-rc.N] expected"),
         ("v0.0.9", "the tag is not on an ancestor of HEAD"),
     ],
 )
