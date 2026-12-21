@@ -1,11 +1,13 @@
 """The functions for tools that judge manifests: the formats of the conformance cases."""
 
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from processgrid import checking
 from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.documents import Parsed, read_yaml
 
 INPUT: JsonObject = {
     "type": "object",
@@ -174,3 +176,102 @@ def test_a_variable_of_unknown_type_accepts_every_value() -> None:
     variables = place["variables"]
     assert isinstance(variables, dict)
     assert variables["input"] == {}
+
+
+LABEL_DESK = Path(__file__).resolve().parents[2] / "docs" / "authoring" / "label-desk"
+"""The package of the authoring guide: a package with every kind of manifest, valid."""
+
+LISTING = (
+    "apiVersion: processgrid/v1alpha1\nkind: Package\n"
+    "metadata:\n  name: p\n  version: 1.0.0\nspec:\n  manifests:\n    - {}\n"
+)
+
+
+def label_desk(top: str = "") -> dict[str, JsonValue]:
+    """Return the files of the guide's package, its export naming a process that is not there."""
+    files: dict[str, JsonValue] = {
+        top + path.relative_to(LABEL_DESK).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(LABEL_DESK.rglob("*"))
+        if path.is_file()
+    }
+    named = f"{top}processgrid.yaml"
+    files[named] = str(files[named]).replace("      - print-label", "      - no-such-process")
+    return files
+
+
+def embedded(files: dict[str, JsonValue], name: str = "processgrid.yaml") -> JsonObject:
+    """Return the ``given`` of ``files`` with the descriptor ``name`` embedded as data."""
+    rest = dict(files)
+    reading = read_yaml(str(rest.pop(name)).encode())
+    assert isinstance(reading, Parsed)
+    return {"manifests": {name: reading.value}, "files": rest}
+
+
+def found(given: JsonObject) -> tuple[JsonValue, list[tuple[JsonValue, ...]]]:
+    result = checking.validate(given)
+    return result["outcome"], [
+        (each["code"], each["source"], each["pointer"]) for each in diagnostics(result)
+    ]
+
+
+def test_a_descriptor_given_as_a_file_is_validated_as_embedded() -> None:
+    files = label_desk()
+    expected = ("invalid", [("PGV069", "processgrid.yaml", "/spec/exports/processes/0")])
+    assert found(embedded(files)) == expected
+    assert found({"manifests": {}, "files": files}) == expected
+
+
+def test_the_package_of_the_guide_is_valid_with_its_descriptor_as_a_file() -> None:
+    files = label_desk()
+    files["processgrid.yaml"] = (LABEL_DESK / "processgrid.yaml").read_text(encoding="utf-8")
+    assert found({"manifests": {}, "files": files}) == ("valid", [])
+    assert found(embedded(files)) == ("valid", [])
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("skills", ("invalid", [("PGV066", "processgrid.yaml", "/spec/manifests/0")])),
+        ("../etc", ("invalid", [("PGS014", "processgrid.yaml", "/spec/manifests/0")])),
+        ("/etc", ("invalid", [("PGS014", "processgrid.yaml", "/spec/manifests/0")])),
+        (".hidden", ("invalid", [("PGS014", "processgrid.yaml", "/spec/manifests/0")])),
+        ("a//b", ("invalid", [("PGS014", "processgrid.yaml", "/spec/manifests/0")])),
+    ],
+)
+def test_the_paths_a_descriptor_lists_are_checked_as_a_file_and_embedded(
+    path: str, expected: tuple[JsonValue, list[tuple[JsonValue, ...]]]
+) -> None:
+    files: dict[str, JsonValue] = {"processgrid.yaml": LISTING.format(path)}
+    assert found({"manifests": {}, "files": files}) == expected
+    assert found(embedded(files)) == expected
+
+
+def test_a_listed_path_that_exists_is_valid_as_a_file_and_embedded() -> None:
+    files: dict[str, JsonValue] = {"processgrid.yaml": LISTING.format("docs"), "docs/a.md": "a"}
+    assert found({"manifests": {}, "files": files}) == ("valid", [])
+    assert found(embedded(files)) == ("valid", [])
+
+
+@pytest.mark.parametrize("top", ["", "sub/"])
+def test_a_descriptor_file_that_its_schema_rejects_is_reported(top: str) -> None:
+    files: dict[str, JsonValue] = {f"{top}processgrid.yaml": "kind: Package\n"}
+    outcome, listed = found({"manifests": {}, "files": files})
+    assert (outcome, [code for code, _, _ in listed]) == ("invalid", ["PGS001"])
+    assert found(embedded(files, f"{top}processgrid.yaml")) == (outcome, listed)
+
+
+def test_a_descriptor_file_that_cannot_be_read_is_reported() -> None:
+    outcome, listed = found({"manifests": {}, "files": {"processgrid.yaml": "a: [not yaml"}})
+    assert (outcome, [(code, source) for code, source, _ in listed]) == (
+        "invalid",
+        [("PGV001", "processgrid.yaml")],
+    )
+
+
+def test_a_file_and_a_manifest_of_one_name_are_refused() -> None:
+    given: JsonObject = {
+        "manifests": {"a.yaml": {"kind": "Skill"}},
+        "files": {"a.yaml": "kind: Skill\n"},
+    }
+    with pytest.raises(ValueError, match=r"the file a\.yaml is also the name of an embedded"):
+        checking.validate(given)
