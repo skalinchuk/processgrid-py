@@ -1,154 +1,128 @@
 # processgrid — the Python engine of ProcessGrid
 
-The Python implementation of the ProcessGrid specification (`processgrid-spec`). It reads typed, versioned process manifests, validates them before they run, and runs them through a pure interpreter. The engine is built as a pure core, which decides, and adapters, which connect it to files, stores, model providers and clocks.
+The Python implementation of the ProcessGrid specification (`processgrid-spec`). It reads typed, versioned process manifests, validates them before they run, and runs them through a pure interpreter, inside a Python program or the command `pg`.
 
 Behaviour is defined by the specification and its conformance suite, never by this engine. Where the two disagree, the engine is wrong or the specification is changed; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-Pre-alpha. Nothing has been released and nothing is published to a package index. The engine reads and validates manifests, and runs every kind of step of a process inside a Python program or the command `pg`. What it does not do yet is listed under [limits](#limits).
+Alpha. The first release is an alpha: its API and its command line can still change between releases, and it runs processes only inside one program, in memory. What it does not do is listed under [limits](#limits).
 
-## Running a process in a program
+## Install
 
-A package is a directory of manifests. This is the process of [`examples/quotes/package`](examples/quotes/package), which prices each sample of a request and gives a discount for three samples or more:
+Python 3.12 or 3.13 is required.
 
+<!-- test: skip installs from the package index -->
+```sh
+pip install --pre processgrid
+```
+
+`--pre` lets pip take an alpha. The command `pg` comes with the package.
+
+## Quickstart
+
+A package is a directory of manifests. Write two files, the package and a process that greets whoever its input names:
+
+<!-- test: file hello/processgrid.yaml -->
+```yaml
+apiVersion: processgrid/v1alpha1
+kind: Package
+metadata: {name: hello, version: 1.0.0}
+spec: {}
+```
+
+<!-- test: file hello/processes/greet.yaml -->
 ```yaml
 apiVersion: processgrid/v1alpha1
 kind: Process
-metadata:
-  name: quote
-  version: 1.0.0
-  description: Price every sample, and give a discount for three samples or more.
+metadata: {name: greet, version: 1.0.0}
 spec:
-  input:
-    type: object
-    properties:
-      samples:
-        type: array
-        items:
-          type: object
-          properties:
-            id: {type: string}
-            tests: {type: integer}
-          required: [id, tests]
-          additionalProperties: false
-    required: [samples]
-    additionalProperties: false
-  output:
-    type: object
-    properties:
-      prices:
-        type: array
-        items: {type: integer}
-      discount: {type: boolean}
-    required: [prices, discount]
-    additionalProperties: false
-  start: prices
+  input: {type: object, properties: {name: {type: string}}, required: [name], additionalProperties: false}
+  output: {type: string}
+  start: done
   steps:
-    prices:
-      kind: map
-      items: ${ input.samples }
-      concurrency: 2
-      body:
-        start: price
-        steps:
-          price:
-            kind: skill
-            uses: price-sample@^1
-            with: ${ item }
-            next: priced
-          priced:
-            kind: end
-            output: ${ steps.price.output }
-      next: size
-    size:
-      kind: branch
-      cases:
-        - when: ${ size(input.samples) >= 3 }
-          next: large
-      default: small
-    large:
-      kind: end
-      output:
-        prices: ${ steps.prices.output }
-        discount: true
-    small:
-      kind: end
-      output:
-        prices: ${ steps.prices.output }
-        discount: false
+    done: {kind: end, output: "Hello, ${ input.name }!"}
 ```
 
-The skill `price-sample` that it uses is a Python function. `@skill` derives the types of its input and output from the annotations, with Pydantic. The program loads the package with the skill, runs the process and prints `{'discount': False, 'prices': [75, 25]}`:
+Then run it inside a program, from the directory that holds `hello/`:
 
 ```python
-"""Run the process ``quote`` with a skill written here."""
+from processgrid.sync import Engine
 
-import asyncio
-from pathlib import Path
-
-from pydantic import BaseModel
-
-from processgrid import Engine, skill
-
-
-class Sample(BaseModel):
-    id: str
-    tests: int
-
-
-@skill(effects=[])
-def price_sample(sample: Sample) -> int:
-    """Price the tests of one sample in euros."""
-    return 25 * sample.tests
-
-
-async def main() -> None:
-    async with Engine() as engine:
-        await engine.load(Path(__file__).parent / "package", skills=[price_sample])
-        samples = [{"id": "S-1", "tests": 3}, {"id": "S-2", "tests": 1}]
-        run = await engine.start("quote", {"samples": samples})
-        print(await engine.result(run))
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+with Engine() as engine:
+    engine.load("hello")
+    run = engine.start("greet", {"name": "Ada"})
+    print(engine.result(run))
 ```
 
-`processgrid.sync.Engine` has the same methods for a program without an event loop ([`examples/quotes/quote_sync.py`](examples/quotes/quote_sync.py)); it also works in a thread where an event loop runs, which it blocks while it waits.
+<!-- test: output -->
+```text
+Hello, Ada!
+```
 
-- `load` validates the package and refuses it with its diagnostics (`InvalidPackageError`) before anything of it runs. The packages that it depends on are read from the directories of their names beside it.
-- `result` returns the output of the process, or raises `RunFailedError` with the typed error of the process. A number with a fraction is a `decimal.Decimal`.
-- A human step waits until `answer_task` answers one of the `tasks`; an agent's call that needs an approval waits for `decide_approval`; `signal` sends a signal. What cannot be recorded, such as data that is not JSON, is raised to the caller, and the run goes on.
-- A skill or a model that does not answer is called again with the same idempotency key, after 15 minutes and then after twice as long each time; `Engine(redeliver_after=...)` changes that. A skill that takes longer has to expect a second call.
-- A model is called through a `ModelProvider` given to `Engine(models=...)`. `processgrid.adapters.memory.ScriptedModels` replays recorded responses.
-- A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports: as it is, as Python and JSON quote it in a text, and as a URL quotes it. Other encodings of it, such as base64 or a hash, are not recognised: a skill must not return them.
+`load` validates the package and refuses it, with its diagnostics, before anything of it runs. [docs/getting-started.md](docs/getting-started.md) goes on from here: a step that calls Python code, the engine with an event loop, and the command line.
 
-## Running a process from the command line
+## Validating manifests
+
+`pg validate` checks manifests without running them, and names each problem with a stable code, the file and the JSON pointer of its place:
 
 ```sh
-pg validate packages/sample-reception packages/lab-records
-pg run packages/sample-reception sample-request \
-  --input tests/data/worked/urgent.input.json \
-  --responses tests/data/worked/urgent.responses.yaml \
-  --answers tests/data/worked/urgent.answers.yaml
+pg validate hello
 ```
 
-`packages` is the directory `examples/packages` of the specification release. `pg run` never calls a model or waits for a person: `--responses` holds what models answered and what skills written for another runtime returned, and `--answers` what people decide; a recording has one result, and one without any, or with several, is refused with its place. A skill that the engine cannot run itself needs a recording even when the run does not reach it. The files are described in [`processgrid.cli.recordings`](src/processgrid/cli/recordings.py). The run ends when it waits for people and no answer is left that fits any open task or approval.
+<!-- test: output -->
+```text
+documents 2, errors 0, warnings 0, infos 0
+```
 
-| Code | Standard output | Meaning |
-|---|---|---|
-| 0 | the output of the process, as JSON | the process completed |
-| 1 | `{"error": {"type": ..., "message": ..., "payload": ...}}`, or nothing | the run failed or was cancelled; or the package or the process is not valid, with the diagnostics on standard error |
-| 2 | nothing | nothing was run: a file cannot be read, the process does not exist or the input is not of its type, with the reason on standard error |
+It exits with `0` when no diagnostic is an error, `1` when one is, and `2` when a path cannot be read. `pg validate --json` writes the diagnostics as a JSON array in the format of the specification. Every command and option of `pg` is in [docs/cli.md](docs/cli.md).
+
+## Conformance
+
+The engine implements one release of the specification and is tested against the whole conformance suite of that release; nothing is skipped.
+
+<!-- conformance -->
+- Specification: `processgrid-spec` 0.2.0.
+- Release archive: `sha256:1cbf950aa662fa86a216c409839bdcd7f0fd53dedbf696c9db8b939d7e741a59`.
+- Conformance suite: 1137 of 1137 cases pass (100 %).
+<!-- /conformance -->
+
+The figures are those of the conformance check, and a test runs the suite again and fails when they differ. What the suite tests and how to run it, and `processgrid.checking`, the verdicts of the engine in the formats of the conformance cases: [docs/conformance.md](docs/conformance.md).
 
 ## Limits
 
-- Runs live in the memory of the program. There is no durable store: a run ends with the program, and nothing is taken up again after a restart.
-- Triggers are validated and never fire. A program starts each run.
-- No adapter to a model vendor is included, and no routing between models. A program implements `ModelProvider`.
-- The code of a skill runs in the program itself, without isolation, and its effects are declared but not enforced. Only Python skills with their source in the package, or given with `@skill`, run; wheels, remote skills and skills of other runtimes are refused unless a `SkillExecutor` runs them.
-- What a skill or a model returns has at most 50,000 values (`processgrid.runtime.jsondata.VALUES`): each string, number, boolean, `null`, array and object counts, wherever it appears. A larger result fails with `output-invalid`; an input, an answer or the data of a signal that is larger is refused. The event loop stands still while a result is checked, and this keeps it to about a second.
+What this alpha runs:
+
+- Embedded runs, inside one Python program, with a store in memory and a timer service in the same process.
+- Skills whose implementation is `code` in Python (given with `@skill`, or with their source in the package) and `composite` skills. Skills of other runtimes, and wheels and remote skills, run only through a `SkillExecutor` that a program gives the engine.
+- Prompt skills and agents, through the `ModelProvider` port. The only provider included is `processgrid.adapters.memory.ScriptedModels`, which replays recorded responses.
+- Human steps, answered through the embedded API (`tasks`, `answer_task`, `claim_task`, `delegate_task`) or, in `pg run`, from a file of answers.
+
+What it does not do:
+
+- No durable store. Runs live in the memory of the program: a run ends with the program, and nothing is taken up again after a restart. There is no public API to resume a run.
+- No triggers. Triggers are validated and never fire; a program starts each run.
+- No adapter to a model vendor, and no routing between models. A program that calls a model implements `ModelProvider`.
+- No isolation. The code of a skill runs in the program itself, and its effects are declared but not enforced.
+- No evaluation. Eval suites and policies are validated; nothing runs them.
+- What a skill or a model returns has at most 50,000 values: each string, number, boolean, `null`, array and object counts, wherever it appears. A larger result fails with `output-invalid`; an input, an answer or the data of a signal that is larger is refused. The event loop stands still while a result is checked, and this keeps it to about a second.
+- A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports: as it is, as Python and JSON quote it in a text, and as a URL quotes it. Other encodings of it, such as base64 or a hash, are not recognised: a skill must not return them.
+
+## Documentation
+
+| Document | What it is for |
+|---|---|
+| [docs/getting-started.md](docs/getting-started.md) | From an empty directory to a process that calls Python code |
+| [docs/embedded.md](docs/embedded.md) | The embedded API: `Engine`, `processgrid.sync.Engine`, runs, people, models and secrets |
+| [docs/skills.md](docs/skills.md) | Python functions as skills: `@skill` |
+| [docs/cli.md](docs/cli.md) | Every command and option of `pg`, with its exit codes |
+| [docs/conformance.md](docs/conformance.md) | What is tested, how to run it, and `processgrid.checking` |
+| [docs/authoring/README.md](docs/authoring/README.md) | Writing manifests, for a person or an AI agent, with one valid example of every kind |
+| [llms.txt](llms.txt) | An index of these documents for language models |
+
+## The public API
+
+The public API is what these modules export in `__all__`: `processgrid`, `processgrid.sync`, `processgrid.checking`, `processgrid.ports` and `processgrid.adapters.memory`. Everything else is internal and may change in any release: `processgrid.core`, `processgrid.runtime`, `processgrid.authoring`, `processgrid.cli`, `processgrid.engine` (whose names `processgrid` exports) and the modules below the public ones. `tests/unit/test_public_api.py` records the public names, and the `api` check compares the public API with the previous release.
 
 ## Package layout
 
@@ -169,6 +143,7 @@ pg run packages/sample-reception sample-request \
 | `processgrid.runtime` | The embedded runtime: executes runs in-process through the ports |
 | `processgrid.authoring` | Authoring in Python: the `@skill` decorator and type derivation |
 | `processgrid.engine`, `processgrid.sync` | The embedded engine as a program uses it, with and without an event loop |
+| `processgrid.checking` | Validation and expressions on data, in the formats of the conformance cases |
 | `processgrid.cli` | The command line: `pg validate`, `pg run` and `pg version` |
 
 How the layers fit together and which may import which: [docs/architecture.md](docs/architecture.md). The rules every change follows: [docs/conventions.md](docs/conventions.md).
@@ -178,9 +153,11 @@ How the layers fit together and which may import which: [docs/architecture.md](d
 | Path | Content |
 |---|---|
 | `src/processgrid/` | The package |
+| `docs/` | The user documents, the authoring guide, the architecture and the conventions |
 | `examples/` | Programs that run a process, held by the tests |
 | `tests/unit/` | Unit tests; the coverage gate applies to them |
 | `tests/property/` | Property-based tests (Hypothesis) |
+| `tests/docs/` | Tests that run every code block of the user documents |
 | `tests/scripts/` | Tests of the gate scripts in `scripts/` |
 | `tests/benchmarks/` | Benchmarks (pytest-benchmark) |
 | `benchmarks/baseline.json` | The stored benchmark baseline |
@@ -191,6 +168,7 @@ How the layers fit together and which may import which: [docs/architecture.md](d
 
 [uv](https://docs.astral.sh/uv/) is required. The supported Python versions are 3.12 and 3.13. The default interpreter, named in `.python-version`, is 3.12; the gates that measure (coverage, mutation, benchmarks) run on it alone, and the `compatibility` check runs the tests on the other supported versions. Every tool runs from the locked environment (`uv.lock`).
 
+<!-- test: skip sets up a clone of this repository -->
 ```sh
 uv sync --locked
 scripts/verify.sh            # every check, in order
@@ -221,15 +199,14 @@ The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gate
 
 ### Public API
 
-The public API is what `processgrid` exports. `api` compares it with the previous release: the highest `v<major>.<minor>.<patch>` tag reachable from `HEAD` that is not on `HEAD` itself. A tag on the commit being checked names the candidate, never its baseline, so a commit gets the same verdict before and after it is tagged. To name the previous release explicitly, as the release workflow does:
+`api` compares the public API with the previous release: the highest `v<major>.<minor>.<patch>` tag reachable from `HEAD` that is not on `HEAD` itself. A tag on the commit being checked names the candidate, never its baseline, so a commit gets the same verdict before and after it is tagged. To name the previous release explicitly, as the release workflow does:
 
+<!-- test: skip needs a release tag -->
 ```sh
 scripts/verify.sh api --against v1.2.0
 ```
 
-Notes on the API as it stands: `processgrid.core.cel` exports `CelValue`, the type of a value within an evaluation, and its `evaluate` takes an optional `converted`, a dictionary of the CEL values of variables that it reuses and fills in, so that a value read by several expressions is converted once.
-
-The named tag must be a release tag on an ancestor of `HEAD`, other than `HEAD`. Before the first release there is no previous release, nothing is compared and the check passes; that is decided only from a successful listing of the tags with no release tag in it, and a failure of git to read `HEAD` or to list the tags fails the check with git's error. A breaking change passes only when the version in `pyproject.toml` bumps the major part over the release's; below 1.0.0 a minor bump counts as major. The check needs the tags, so CI checks out the full history.
+The named tag must be a release tag on an ancestor of `HEAD`, other than `HEAD`. Before the first release there is no previous release, nothing is compared and the check passes: the first release defines the API. That is decided only from a successful listing of the tags with no release tag in it, and a failure of git to read `HEAD` or to list the tags fails the check with git's error. A breaking change passes only when the version in `pyproject.toml` bumps the major part over the release's; below 1.0.0 a minor bump counts as major. The check needs the tags, so CI checks out the full history. `tests/unit/test_public_api.py` lists the public names, and fails when one of them lacks a docstring or a type annotation.
 
 ### Benchmarks
 
@@ -245,6 +222,7 @@ The baseline is never measured on a local machine: it is imported from the resul
 2. Download the artefact of that run: `gh run download <run-id> --name benchmark-results --dir <dir>`.
 3. Import it, naming the run:
 
+   <!-- test: skip needs the results of a hosted run -->
    ```sh
    scripts/verify.sh benchmark --import-baseline <run-id> <dir>/benchmark-*.json
    ```
@@ -258,6 +236,7 @@ A benchmark that the baseline does not name yet (a new one, or every one before 
 
 `mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel; the properties on the same examples in every run) and scores each shard of the core on its own. A shard is a sub-package of `processgrid.core` that holds code (`canonical`, `cel`, `diagnostics`, `digests`, `documents`, `interpreter`, `model`, `schema`, `validator`), or `core` for the modules directly in `processgrid.core`; `scripts/mutation_gate.py shards` lists them.
 
+<!-- test: skip mutates the core, which takes hours -->
 ```sh
 scripts/verify.sh mutation                     # the modules of the core changed against the default branch, or every shard
 scripts/verify.sh mutation --changed           # the changed modules alone

@@ -60,7 +60,7 @@ class InvalidPackageError(Exception):
         """Hold the diagnostics of severity ``error``."""
         lines = [f"{d.source or '-'}#{d.pointer}: {d.code}: {d.message}" for d in diagnostics]
         super().__init__("\n".join([message, *lines]))
-        self.diagnostics = tuple(diagnostics)
+        self.diagnostics: tuple[Diagnostic, ...] = tuple(diagnostics)
 
 
 @dataclass(frozen=True, slots=True)

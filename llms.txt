@@ -1,0 +1,21 @@
+# processgrid
+
+> The Python engine of ProcessGrid. It reads typed, versioned process manifests (YAML or JSON), validates them before they run, and runs processes inside a Python program (`processgrid.Engine`, `processgrid.sync.Engine`) or the command `pg`. This release is an alpha: runs live in memory, triggers never fire, models are called only through a `ModelProvider` the program gives (the package includes only one that replays recorded responses), and there is no durable store and no public resume.
+
+To write manifests, read the authoring guide first: it states the rules that hold for every manifest and has one valid example of every kind (Package, Process, Skill, Agent, Connection, Environment, Trigger, Policy, EvalSuite). Check every manifest with `pg validate --json <package-directory>` and fix what each diagnostic names (`code`, `source`, `pointer`, `fix`) until no diagnostic is an error.
+
+## Docs
+
+- [Writing manifests](docs/authoring/README.md): the rules of every manifest, and a valid example of every kind, as one package
+- [The example package](docs/authoring/label-desk/): the files of that package, which pass `pg validate`
+- [Getting started](docs/getting-started.md): a package, a skill in Python, running it, and what a validation error looks like
+- [The embedded engine](docs/embedded.md): `Engine` and `processgrid.sync.Engine`, runs, failures, people, models and secrets
+- [Skills in Python](docs/skills.md): `@skill`, Python skills in a package, composite skills
+- [The command line](docs/cli.md): `pg validate`, `pg run` and `pg version`, with their options and exit codes
+- [Conformance](docs/conformance.md): what the specification's conformance suite tests, and `processgrid.checking`
+
+## Optional
+
+- [README](README.md): install, quickstart, conformance statement and the limits of this release
+- [Architecture](docs/architecture.md): the layers of the engine
+- [Conventions](docs/conventions.md): the rules every change to the engine follows

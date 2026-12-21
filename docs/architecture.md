@@ -65,7 +65,7 @@ An agent or a process that is called as a skill gets a run of its own, and so do
 
 ### The embedded engine: `processgrid.Engine`
 
-`processgrid.engine` is the API of a program: it joins the runtime to the adapters, in memory unless others are given, and turns packages, runs and tasks into plain Python values. `processgrid.sync` has the same engine for a program without an event loop; it runs the asynchronous one in a thread of its own. The public API is what `processgrid` exports, each name loaded when it is first used, and these two modules.
+`processgrid.engine` is the API of a program: it joins the runtime to the adapters, in memory unless others are given, and turns packages, runs and tasks into plain Python values. `processgrid.sync` has the same engine for a program without an event loop; it runs the asynchronous one in a thread of its own. The public API is what `processgrid` exports, each name loaded when it is first used, `processgrid.sync`, `processgrid.checking`, `processgrid.ports` and `processgrid.adapters.memory`, each by its `__all__`; every other module is internal ([README](../README.md#the-public-api)).
 
 ### The command line: `processgrid.cli`
 

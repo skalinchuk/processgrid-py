@@ -1,0 +1,27 @@
+apiVersion: processgrid/v1alpha1
+kind: Skill
+metadata:
+  name: match-label
+  version: 1.0.0
+spec:
+  description: Scores a case of the suite legibility 1 when the reviewer judged as the case expects, and 0 otherwise.
+  input:
+    type: object
+    properties:
+      case: {}
+      observation: {}
+    required: [case, observation]
+    additionalProperties: true
+  output:
+    type: object
+    properties:
+      score: {type: number, minimum: 0, maximum: 1}
+    required: [score]
+    additionalProperties: false
+  effects: []
+  implementation:
+    kind: code
+    runtime: python
+    function: match_label
+    source:
+      file: ../src/labels.py

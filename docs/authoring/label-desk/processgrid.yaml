@@ -1,0 +1,19 @@
+apiVersion: processgrid/v1alpha1
+kind: Package
+metadata:
+  name: label-desk
+  version: 1.0.0
+  description: Prints the labels of the samples that a laboratory receives.
+spec:
+  manifests:
+    - processes
+    - skills
+    - agents
+    - connections
+    - triggers
+    - environments
+    - policies
+    - evals
+  exports:
+    processes:
+      - print-label

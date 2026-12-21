@@ -19,6 +19,6 @@ class TypedError(Exception):
     ) -> None:
         """Describe the failure; the message is for people, the payload for the process."""
         super().__init__(type if message is None else f"{type}: {message}")
-        self.type = type
-        self.message = message
-        self.payload = payload
+        self.type: str = type
+        self.message: str | None = message
+        self.payload: JsonValue | Absent = payload

@@ -1,0 +1,27 @@
+apiVersion: processgrid/v1alpha1
+kind: Skill
+metadata:
+  name: format-label
+  version: 1.0.0
+spec:
+  description: Writes the text of the label of a sample from its identifier and its matrix. It only computes.
+  input:
+    type: object
+    properties:
+      sampleId: {type: string}
+      matrix: {type: string}
+    required: [sampleId, matrix]
+    additionalProperties: false
+  output:
+    type: object
+    properties:
+      label: {type: string}
+    required: [label]
+    additionalProperties: false
+  effects: []
+  implementation:
+    kind: code
+    runtime: python
+    function: format_label
+    source:
+      file: ../src/labels.py

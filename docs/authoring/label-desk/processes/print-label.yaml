@@ -1,0 +1,67 @@
+apiVersion: processgrid/v1alpha1
+kind: Process
+metadata:
+  name: print-label
+  version: 1.0.0
+  description: Writes the label of a sample, and asks a technician when the reviewer doubts it.
+spec:
+  input:
+    type: object
+    properties:
+      sampleId: {type: string, pattern: "^S-[0-9]{6}$"}
+      matrix: {type: string, enum: [water, soil, food]}
+    required: [sampleId, matrix]
+    additionalProperties: false
+  output:
+    type: object
+    properties:
+      label: {type: string}
+      checkedBy: {type: string, enum: [reviewer, technician]}
+    required: [label, checkedBy]
+    additionalProperties: false
+  start: format
+  steps:
+    format:
+      kind: skill
+      uses: format-label@^1
+      with:
+        sampleId: ${ input.sampleId }
+        matrix: ${ input.matrix }
+      next: review
+    review:
+      kind: agent
+      uses: label-reviewer@^1
+      with:
+        label: ${ steps.format.output.label }
+      timeout: 2m
+      next: decide
+    decide:
+      kind: branch
+      cases:
+        - when: ${ steps.review.output.legible }
+          next: done
+      default: ask
+    ask:
+      kind: human
+      title: Check the label of ${ input.sampleId }
+      instructions: The reviewer doubts that the label can be read. Correct it.
+      form:
+        type: object
+        properties:
+          label: {type: string, minLength: 1}
+        required: [label]
+        additionalProperties: false
+      assignees:
+        - group:technicians
+      timeout: 1d
+      next: corrected
+    corrected:
+      kind: end
+      output:
+        label: ${ steps.ask.output.label }
+        checkedBy: technician
+    done:
+      kind: end
+      output:
+        label: ${ steps.format.output.label }
+        checkedBy: reviewer
