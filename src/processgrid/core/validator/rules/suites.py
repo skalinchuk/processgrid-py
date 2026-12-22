@@ -7,7 +7,9 @@ other rule. A dataset whose file does not resolve is the subject of ``PGV018`` a
 
 The input and expected output of a record are checked against the types of the target the suite
 names, where the reference resolves; a type that is not a profile schema, or that refers to a
-schema file that cannot be used, is not used.
+schema file that cannot be used, is not used. A value that would have to match a ``pattern`` whose
+program is beyond the bound of this engine is not decided, and not reported: the pattern is
+portable, and only this engine cannot match it.
 """
 
 from collections.abc import Iterator
@@ -17,6 +19,7 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import child
 from processgrid.core.documents import Parsed, read_json
+from processgrid.core.schema.regex import PatternTooLargeError
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Found, Manifest
@@ -169,6 +172,14 @@ def _declared(context: Context, target: Manifest, member: str) -> Declared | Non
     return None if found is None else Declared(found)
 
 
+def _admits(declared: Declared, value: JsonValue) -> bool:
+    """Whether ``declared`` admits ``value``, or cannot tell for the bound of this engine."""
+    try:
+        return declared.admits(value)
+    except PatternTooLargeError:
+        return True
+
+
 @rule("PGV110", needs=["files"])
 def record_of_other_type(context: Context) -> Iterator[Finding]:
     """Report a record whose input or expected output is not of the types of the target."""
@@ -180,7 +191,7 @@ def record_of_other_type(context: Context) -> Iterator[Finding]:
         for number, record in _valid(context, manifest):
             for member, kind in (("input", "input"), ("expected", "output")):
                 declared = types[kind]
-                if member not in record or declared is None or declared.admits(record[member]):
+                if member not in record or declared is None or _admits(declared, record[member]):
                     continue
                 yield Finding(
                     source=manifest.source,

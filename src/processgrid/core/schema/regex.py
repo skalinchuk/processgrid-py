@@ -8,12 +8,15 @@ gives the pattern the profile's meaning: the match is a search, unanchored; ``$`
 input and nowhere else; ``.`` is any code point but the four line terminators; ``\d``, ``\w`` and
 ``\s`` are ASCII.
 
-A pattern is matched by a program compiled from its tree and run over the text once, in time that
-grows with the length of the text times the size of the program, so that no pattern and no text
-take exponential time, as they can with the backtracking of ``re``. The size of the program is
-bounded by ``MAX_PROGRAM``; a pattern beyond it is refused. ``to_python`` writes the same meaning
-for ``re``, the reference the matcher is tested against. No walk of the tree here uses recursion:
-the profile puts no limit on the nesting.
+Whether a pattern is portable is decided by the grammar alone: ``parse_portable`` refuses no
+pattern of the subset, whatever its size. A pattern is matched by a program compiled from its tree
+the first time it is matched, and run over the text once, in time that grows with the length of the
+text times the size of the program, so that no pattern and no text take exponential time, as they
+can with the backtracking of ``re``. The size of the program is a resource of this engine, bounded
+by ``MAX_PROGRAM``: matching a pattern beyond it raises ``PatternTooLargeError``, which is not a
+verdict on the pattern. ``to_python`` writes the same meaning for ``re``, the reference the matcher
+is tested against. No walk of the tree here uses recursion: the profile puts no limit on the
+nesting.
 """
 
 from bisect import bisect_right
@@ -68,14 +71,32 @@ _SURROGATES = (0xD800, 0xDFFF)
 _ASCII_END = 0x7F
 
 MAX_PROGRAM = 200_000
-"""The most instructions the program of a pattern may have; a larger pattern is refused.
+"""The most instructions the program of a pattern may have: a limit of this engine, not the subset.
 
 A pattern is matched by a program of instructions, in time that grows with the length of the text
 times the number of instructions. A repetition of a single class is one instruction, whatever its
 count; any other repetition writes the instructions of its item as many times as its count says,
 so counts nested in one another multiply. The bound keeps the size of the program, and with it the
-time and the memory of a match, within reach.
+time and the memory of a match, within reach. A pattern beyond it is portable all the same: only
+matching it raises ``PatternTooLargeError``.
 """
+
+
+class PatternTooLargeError(Exception):
+    """A portable pattern whose program would exceed ``MAX_PROGRAM``, when it is to be matched.
+
+    This is a limit of the engine's resources, not a fault of the pattern: the pattern is in the
+    subset, and validation accepts it. ``limit`` is the bound that was exceeded.
+    """
+
+    def __init__(self, limit: int) -> None:
+        """Name the ``limit`` in the message."""
+        super().__init__(
+            f"the pattern needs more than {limit} instructions to be matched, the most this engine"
+            " compiles"
+        )
+        self.limit = limit
+
 
 # The largest count ``re`` takes in one quantifier: it refuses counts from 2**32 - 1 on. A larger
 # count is written as nested repetitions that accept the same strings, which repeats the item.
@@ -115,26 +136,17 @@ class _Atom:
 class _Group:
     """A group being read (``opened`` the offset of its ``(``; ``None``: the whole pattern).
 
-    ``options`` are its alternatives read so far, ``items`` the terms of the one being read,
-    ``beyond_re`` whether it holds a repetition counted beyond ``re``, and ``options_size`` and
-    ``items_size`` the instructions of the program that the options and the items take.
+    ``options`` are its alternatives read so far, ``items`` the terms of the one being read.
     """
 
     opened: int | None
     options: list[Seq] = field(default_factory=list[Seq])
     items: list[Node] = field(default_factory=list[Node])
-    beyond_re: bool = False
-    options_size: int = 0
-    items_size: int = 0
 
     def content(self) -> Node:
         """Return the tree of the group: its one alternative, or the choice of them."""
         options = [*self.options, Seq(tuple(self.items))]
         return options[0] if len(options) == 1 else Alt(tuple(options))
-
-    def size(self) -> int:
-        """Return the number of instructions the program of ``content`` has."""
-        return self.options_size + self.items_size + 2 * len(self.options)
 
 
 class _Parser:
@@ -173,8 +185,6 @@ class _Parser:
                 self.at += 1
                 group.options.append(Seq(tuple(group.items)))
                 group.items = []
-                group.options_size += group.items_size
-                group.items_size = 0
             elif char == ")":
                 if group.opened is None:
                     # The only character that ends an alternative without ending the pattern.
@@ -185,56 +195,29 @@ class _Parser:
                 # A group of one item only groups it: the item stands for the group.
                 if isinstance(content, Seq) and len(content.items) == 1:
                     content = content.items[0]
-                self.term(groups[-1], content, group.size(), group.opened, inner=group.beyond_re)
+                self.term(groups[-1], content)
             elif char == "(":
                 groups.append(self.group())
             elif char in "^$":
                 self.anchor(group, char)
             else:
-                position = self.at
-                self.term(group, self.atom(), 1, position, inner=False)
-
-    def add(self, group: "_Group", item: Node, size: int, position: int) -> None:
-        """Add ``item``, of ``size`` instructions, to ``group``; refuse a program too large."""
-        group.items.append(item)
-        group.items_size += size
-        if group.size() > MAX_PROGRAM:
-            raise self.fail(
-                f"the pattern needs more than {MAX_PROGRAM} instructions to match from here on,"
-                " which this engine does not support",
-                position,
-            )
+                self.term(group, self.atom())
 
     def anchor(self, group: "_Group", char: str) -> None:
-        position = self.at
         self.at += 1
         if self.peek() in _QUANTIFIERS:
             raise self.fail(f"a quantifier follows the anchor '{char}'", self.at)
-        self.add(group, Start() if char == "^" else End(), 1, position)
+        group.items.append(Start() if char == "^" else End())
 
-    def term(self, group: "_Group", atom: Node, size: int, position: int, *, inner: bool) -> None:
-        """Add ``atom``, of ``size`` instructions at ``position``, and its quantifier to ``group``.
-
-        ``inner``: the atom is a group that holds a repetition counted beyond ``re``.
-        """
+    def term(self, group: "_Group", atom: Node) -> None:
+        """Add ``atom`` and its quantifier, if one follows, to ``group``."""
         if self.peek() not in _QUANTIFIERS:
-            self.add(group, atom, size, position)
-            group.beyond_re |= inner
+            group.items.append(atom)
             return
-        quantified = self.at
         low, high = self.quantifier()
         if self.peek() in _QUANTIFIERS:
             raise self.fail("a quantifier follows another quantifier", self.at)
-        beyond = (low if high is None else high) > _MAX_RE_COUNT
-        if beyond and inner:
-            raise self.fail(
-                f"a repetition counted beyond {_MAX_RE_COUNT} repeats another one,"
-                " which this engine does not support",
-                quantified,
-            )
-        repeated = 1 if isinstance(atom, CharSet) else _repeated_size(size, low, high)
-        self.add(group, Repeat(atom, low, high), repeated, quantified)
-        group.beyond_re |= inner or beyond
+        group.items.append(Repeat(atom, low, high))
 
     def atom(self) -> Node:
         char = self.text[self.at]
@@ -450,7 +433,8 @@ def _repeat(node: Repeat, written: str) -> str:
     """Write the repetition of the item ``written`` whose count is beyond ``re``.
 
     The item is written more than once, which doubles the size of the pattern at each level of
-    nesting, so only such a count is written this way, and the parser keeps them from nesting.
+    nesting, so only such a count is written this way. A tree within ``MAX_PROGRAM`` never nests
+    them: a count beyond ``re`` of anything but a class writes more instructions than the bound.
     """
     item = f"(?:{written})"
     if node.high is None:
@@ -462,7 +446,10 @@ def to_python(node: Node) -> str:
     """Return a pattern that ``re.search`` matches as the profile matches ``node``.
 
     The pattern is written piece by piece from a stack, not by recursion and not by nesting
-    strings, so neither the depth of the tree nor its size costs more than its own length.
+    strings, so neither the depth of the tree nor its size costs more than its own length. A count
+    beyond ``re`` is written by repeating its item (``_repeat``), so a tree that nests such counts
+    is written at a length that doubles with each of them: ``PortablePattern.python`` writes only
+    the trees within ``MAX_PROGRAM``, which never do.
     """
     pieces: list[str] = []
     pending: list[Node | str] = [node]
@@ -484,8 +471,7 @@ def to_python(node: Node) -> str:
                 pending.extend(("|", option) if index else (option,))
             pending.append("(?:")
         elif max(current.low, current.high or current.low) > _MAX_RE_COUNT:
-            # The parser keeps such a count from holding another one: the item is written in full,
-            # once, and repeated by ``_repeat``.
+            # The item is written in full, once, and repeated by ``_repeat``.
             pieces.append(_repeat(current, to_python(current.item)))
         else:
             high = "" if current.high is None else str(current.high)
@@ -498,13 +484,54 @@ def _repeated_size(size: int, low: int, high: int | None) -> int:
 
     The item is written ``low`` times, or ``high - low`` times more, each behind an instruction that
     may skip it. When ``high`` is ``None``, the last copy loops back with one more instruction, and
-    with no copy the item is written once in a loop of two. A copy counts one instruction at least,
-    for the work of writing it out even when it writes nothing.
+    with no copy the item is written once in a loop of two. An item that writes no instruction
+    matches only the empty string, and so does its repetition, which writes none either.
     """
-    copy = max(size, 1)
+    if not size:
+        return 0
     if high is None:
-        return low * copy + 1 if low else size + 2
-    return low * copy + (high - low) * (size + 1)
+        return low * size + 1 if low else size + 2
+    return low * size + (high - low) * (size + 1)
+
+
+_BEYOND = MAX_PROGRAM + 1
+"""What a size beyond the bound is counted as, so that nested counts keep the sizes small."""
+
+
+def _sizes(tree: Node) -> dict[int, int]:
+    """Return the instructions that the program of each node of ``tree`` has, by the node's ``id``.
+
+    A size beyond ``MAX_PROGRAM`` is counted as ``_BEYOND``. The sizes are those ``compile_program``
+    writes, worked out from the tree alone, without writing any instruction, and without recursion:
+    a node is put back behind its parts and summed once they are known.
+    """
+    sizes: dict[int, int] = {}
+    pending: list[tuple[Node, bool]] = [(tree, False)]
+    while pending:
+        node, summed = pending.pop()
+        if isinstance(node, CharSet | Start | End) or (
+            isinstance(node, Repeat) and isinstance(node.item, CharSet)
+        ):
+            sizes[id(node)] = 1
+            continue
+        parts = (
+            node.items
+            if isinstance(node, Seq)
+            else (node.options if isinstance(node, Alt) else (node.item,))
+        )
+        if not summed:
+            pending.append((node, True))
+            pending.extend((part, False) for part in parts)
+            continue
+        found = [sizes[id(part)] for part in parts]
+        if isinstance(node, Seq):
+            total = sum(found)
+        elif isinstance(node, Alt):
+            total = sum(found) + 2 * (len(found) - 1)
+        else:
+            total = _repeated_size(found[0], node.low, node.high)
+        sizes[id(node)] = min(total, _BEYOND)
+    return sizes
 
 
 # --- Matching ---------------------------------------------------------------------------------
@@ -684,7 +711,14 @@ class _Program:
 
 
 def compile_program(tree: Node) -> _Program:
-    """Return the program of ``tree``, written from a list of tasks, without recursion."""
+    """Return the program of ``tree``, written from a list of tasks, without recursion.
+
+    Raise ``PatternTooLargeError`` before writing anything when the program would have more than
+    ``MAX_PROGRAM`` instructions.
+    """
+    sizes = _sizes(tree)
+    if sizes[id(tree)] > MAX_PROGRAM:
+        raise PatternTooLargeError(MAX_PROGRAM)
     ops: list[int] = []
     sets: list[Intervals] = []
     goes: list[int] = []
@@ -709,6 +743,9 @@ def compile_program(tree: Node) -> _Program:
             intervals = task.intervals
         elif isinstance(task, Repeat) and isinstance(task.item, CharSet):
             op, intervals, low, high = _RUN, task.item.intervals, task.low, task.high
+        elif isinstance(task, Repeat) and not sizes[id(task.item)]:
+            # A repetition of an item that writes nothing writes nothing (``_repeated_size``).
+            continue
         else:
             pending.extend(reversed(_expansion(task, labels)))
             continue
@@ -726,19 +763,34 @@ def compile_program(tree: Node) -> _Program:
     return _Program(tuple(ops), tuple(sets), targets, tuple(lows), tuple(highs))
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class PortablePattern:
-    """A pattern of the subset, compiled with the profile's meaning.
+    """A pattern of the subset, with the profile's meaning; its program is written when first used.
 
-    ``program`` matches it. ``python`` is the same pattern written for ``re``: the reference of its
-    meaning, against which the tests compare the program; it is never used to match, since ``re``
-    takes exponential time on some patterns.
+    ``program`` matches it: it is compiled the first time it is asked for, so that a pattern that is
+    only checked, never matched, costs no more than its tree. ``python`` is the same pattern written
+    for ``re``: the reference of its meaning, against which the tests compare the program; it is
+    never used to match, since ``re`` takes exponential time on some patterns. Both raise
+    ``PatternTooLargeError`` for a pattern beyond ``MAX_PROGRAM``, and so does ``search``.
     """
 
     source: str
     tree: Node
-    python: str
-    program: _Program = field(repr=False, compare=False)
+    compiled: _Program | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def program(self) -> _Program:
+        """The program of the pattern, compiled once."""
+        if self.compiled is None:
+            self.compiled = compile_program(self.tree)
+        return self.compiled
+
+    @property
+    def python(self) -> str:
+        """The pattern written for ``re``; only for a pattern within ``MAX_PROGRAM``."""
+        if _sizes(self.tree)[id(self.tree)] > MAX_PROGRAM:
+            raise PatternTooLargeError(MAX_PROGRAM)
+        return to_python(self.tree)
 
     def search(self, text: str) -> bool:
         """Whether the pattern matches some part of ``text``: the profile's unanchored match."""
@@ -746,6 +798,9 @@ class PortablePattern:
 
 
 def compile_portable(pattern: str) -> PortablePattern:
-    """Return ``pattern`` compiled; raise ``NotPortableError`` when it is outside the subset."""
-    tree = parse_portable(pattern)
-    return PortablePattern(pattern, tree, to_python(tree), compile_program(tree))
+    """Return ``pattern`` read; raise ``NotPortableError`` when it is outside the subset.
+
+    Its program is compiled when it is first matched, and only then can the bound of this engine,
+    ``PatternTooLargeError``, be met.
+    """
+    return PortablePattern(pattern, parse_portable(pattern))

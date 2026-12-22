@@ -700,3 +700,21 @@ def chosen(depth: int) -> str:
 @pytest.mark.parametrize("pattern", [grouped(101), grouped(1000), grouped(10_000), chosen(1000)])
 def test_a_pattern_nested_to_any_depth_is_in_the_profile(pattern: str) -> None:
     assert check_profile(Type({"type": "string", "pattern": pattern})) == ()
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(?:ab){100001}",
+        "(?:){200001}",
+        "^(?:(?:ab){400}){251}$",
+        "(?:ab){99999}a|",
+        "(?:" * 100 + "(?:a|b){1,3}" + "){1,3}" * 100,
+        "(a{4294967295}){4294967295}",
+    ],
+)
+def test_a_pattern_of_the_grammar_is_portable_whatever_its_size(pattern: str) -> None:
+    # The size of the program that matches a pattern is a limit of the engine, never PGV004.
+    assert check_profile(Type({"type": "string", "pattern": pattern})) == ()
+    schema: JsonValue = {"type": "object", "propertyNames": {"pattern": pattern}}
+    assert check_profile(Type(schema)) == ()

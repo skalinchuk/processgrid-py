@@ -14,7 +14,7 @@ import pytest
 
 from processgrid import checking
 from processgrid.core._json import JsonObject
-from processgrid.core.schema.regex import compile_portable
+from processgrid.core.schema.regex import MAX_PROGRAM, compile_portable
 
 LENGTH = 10_000
 
@@ -155,3 +155,36 @@ def test_the_package_is_valid_with_a_text_that_matches() -> None:
     result = checking.validate(world)
     assert result == {"outcome": "valid", "diagnostics": []}
     assert compile_portable("(x+x+)+y").search("x" * LENGTH + "y")
+
+
+BEYOND_PROGRAM = f"^(?:ab){{{MAX_PROGRAM // 2 + 1}}}$"
+"""A portable pattern whose program has more instructions than the engine compiles."""
+
+
+def test_a_package_with_a_pattern_beyond_the_bound_is_valid() -> None:
+    # The pattern is portable: no PGV004. The record cannot be matched against it by this engine,
+    # so PGV110 does not decide it either way.
+    world: JsonObject = {"manifests": {}, "files": _package(BEYOND_PROGRAM, "ab")}
+    assert checking.validate(world) == {"outcome": "valid", "diagnostics": []}
+    # Within the bound, the same record is matched, and does not match.
+    within = f"^(?:ab){{{MAX_PROGRAM // 2 - 1}}}$"
+    result = checking.validate({"manifests": {}, "files": _package(within, "ab")})
+    findings = result["diagnostics"]
+    assert isinstance(findings, list)
+    assert [finding["code"] for finding in findings if isinstance(finding, dict)] == ["PGV110"]
+
+
+def test_evaluating_a_match_beyond_the_bound_is_an_evaluation_error() -> None:
+    given: JsonObject = {
+        "language": "cel",
+        "expression": f"text.matches({json.dumps(BEYOND_PROGRAM)})",
+        "form": "expression",
+        "variables": {"text": {"type": {"type": "string"}, "value": "ab"}},
+    }
+    result = checking.evaluate(given)
+    assert result["outcome"] == "evaluation-error"
+    diagnostics = result["diagnostics"]
+    assert isinstance(diagnostics, list)
+    (diagnostic,) = diagnostics
+    assert isinstance(diagnostic, dict)
+    assert (diagnostic["code"], diagnostic["expected"]) == ("PGX309", MAX_PROGRAM)

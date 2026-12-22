@@ -42,6 +42,7 @@ from processgrid.core.schema.assignability.values import (
     kind,
     to_json_number,
 )
+from processgrid.core.schema.regex import MAX_PROGRAM, PatternTooLargeError
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import Assignable, NotAssignable, OverLimit, Verdict
 
@@ -91,7 +92,7 @@ def _witnesses(value: JsonValue, source: Node, target: Node) -> bool:
     """
     try:
         return valid(value, _written(source)) and not valid(value, _written(target))
-    except (UndecidedError, TooLargeNumberError):
+    except (UndecidedError, TooLargeNumberError, PatternTooLargeError):
         # A value that cannot be validated is not shown to be a counterexample.
         return False
 
@@ -105,7 +106,7 @@ def _admits(source: Node, value: JsonValue) -> bool:
     """
     try:
         return valid(value, source)
-    except (UndecidedError, TooLargeNumberError):
+    except (UndecidedError, TooLargeNumberError, PatternTooLargeError):
         return True
 
 
@@ -656,6 +657,11 @@ def compare(source: Type, target: Type) -> Verdict:
         return OverLimit(
             f"a number of the comparison is 10 to the power {MAX_EXPONENT + 1} or more, or has "
             f"more than {MAX_EXPONENT} decimal places: it is not compared exactly"
+        )
+    except PatternTooLargeError:
+        return OverLimit(
+            f"a value of the comparison is to be matched against a pattern that needs more than"
+            f" {MAX_PROGRAM} instructions, the most this engine compiles"
         )
     except UndecidedError as error:
         if error.in_source:

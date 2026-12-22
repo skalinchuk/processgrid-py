@@ -43,6 +43,7 @@ from processgrid import (
 )
 from processgrid import sync as blocking
 from processgrid.adapters.memory import MemorySecrets
+from processgrid.core.schema.regex import MAX_PROGRAM, PatternTooLargeError
 
 if TYPE_CHECKING:
     from processgrid.core._json import JsonObject
@@ -221,6 +222,24 @@ def test_a_process_without_an_input_is_started_with_none(tmp_path: Path) -> None
         assert (await engine.history(run))[0]["input"] == {}
         with pytest.raises(InvalidInputError):
             await engine.start("check", {"a": 1})
+
+    use(work)
+
+
+def test_an_input_type_whose_pattern_is_beyond_the_bound_is_an_error_of_the_engine(
+    tmp_path: Path,
+) -> None:
+    beyond = f"^(?:ab){{{MAX_PROGRAM // 2 + 1}}}$"
+    ends: JsonObject = {"done": {"kind": "end", "output": 1}}
+    typed = record(code={"type": "string", "pattern": beyond})
+    root = Package([process(ends, input_type=typed, output_type=NUMBER)]).write(tmp_path)
+
+    async def work(engine: Engine) -> None:
+        # The pattern is portable: the package is valid. Only matching it meets the bound, and
+        # the input is neither accepted nor refused as invalid.
+        await engine.load(root)
+        with pytest.raises(PatternTooLargeError, match=f"more than {MAX_PROGRAM} instructions"):
+            await engine.start("check", {"code": "ab"})
 
     use(work)
 

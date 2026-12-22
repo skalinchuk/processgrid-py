@@ -40,6 +40,7 @@ from processgrid.core.cel.types import (
 from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import ABSENT, Absent, Span
 from processgrid.core.documents import Parsed, read_document
+from processgrid.core.schema.regex import MAX_PROGRAM, PatternTooLargeError
 from processgrid.core.schema.types import Type
 
 
@@ -1045,3 +1046,43 @@ def test_many_objects_are_compared_in_little_time() -> None:
     started = time.perf_counter()
     assert Declared(Type({"uniqueItems": True})).admits(items)
     assert time.perf_counter() - started < 10
+
+
+# --- A pattern beyond the bound of the engine ----------------------------------------------------
+
+BEYOND = f"^(?:ab){{{MAX_PROGRAM // 2 + 1}}}$"
+"""A portable pattern whose program has more instructions than the engine compiles."""
+
+
+def test_matches_with_a_pattern_beyond_the_bound_is_a_cost_limit() -> None:
+    text = f"input.matches('{BEYOND}')"
+    # The checker accepts the pattern: it is portable.
+    checked = check(text, {"input": Type({"type": "string"})})
+    assert isinstance(checked, Checked), checked
+    result = evaluate(checked, {"input": "ab"})
+    assert isinstance(result, Failed)
+    (diagnostic,) = result.diagnostics
+    data = diagnostic.to_json()
+    assert data["code"] == "PGX309"
+    assert data["span"] == {"start": 0, "end": len(text)}
+    assert data["expected"] == MAX_PROGRAM
+    assert f"more than {MAX_PROGRAM} instructions" in str(data["message"])
+    # At the bound, the same expression is evaluated.
+    within = f"input.matches('(?:ab){{{MAX_PROGRAM // 2}}}')"
+    assert outcome(within, {"type": "string"}, "ab") is False
+    assert outcome(f"matches(input, '{BEYOND}')", {"type": "string"}, "ab") == "PGX309"
+
+
+def test_a_scope_whose_pattern_is_beyond_the_bound_is_a_cost_limit() -> None:
+    schema: JsonValue = {"type": "string", "pattern": BEYOND}
+    assert outcome("input", schema, "ab") == "PGX309"
+    checked = check("size(input)", {"input": Type(schema)})
+    assert isinstance(checked, Checked), checked
+    result = evaluate(checked, {"input": "ab"})
+    assert isinstance(result, Failed)
+    assert result.diagnostics[0].to_json()["span"] == {"start": 5, "end": 10}
+    # Not a value that does not match: the value is not checked at all.
+    assert outcome("input", {"type": "string", "pattern": "^a$"}, "ab") == "PGX306"
+    with pytest.raises(PatternTooLargeError):
+        Declared(Type(schema)).admits("ab")
+    assert Declared(Type(schema)).admits(3) is False

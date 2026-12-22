@@ -10,6 +10,7 @@ from processgrid.core.schema.regex import (
     MAX_PROGRAM,
     SPACE,
     WORD,
+    PatternTooLargeError,
     PortablePattern,
     _Parser,  # pyright: ignore[reportPrivateUsage] - the guard against a parser that is stuck
     compile_portable,
@@ -519,9 +520,11 @@ def size(compiled: PortablePattern) -> int:
 @pytest.mark.parametrize("deep", [100, 101, 1000, 10_000])
 def test_groups_nested_to_any_depth_are_read_and_matched(kind: str, deep: int) -> None:
     if kind == "repeated alternatives":
-        # Counted repetitions nested in one another multiply the program: refused beyond a bound.
-        with pytest.raises(NotPortableError, match=f"more than {MAX_PROGRAM} instructions"):
-            parse_portable("^" + nested(kind, deep) + "$")
+        # Counted repetitions nested in one another multiply the program: the pattern is portable,
+        # and only matching it meets the bound of the engine.
+        too_large = compile_portable("^" + nested(kind, deep) + "$")
+        with pytest.raises(PatternTooLargeError, match=f"more than {MAX_PROGRAM} instructions"):
+            too_large.search("b")
         return
     compiled = compile_portable("^" + nested(kind, deep) + "$")
     assert compiled.search("b" if kind.endswith("alternatives") else "a")
@@ -656,13 +659,21 @@ def test_a_pattern_is_searched_by_its_program() -> None:
     compiled = compile_portable("a")
     # Stand-in for the program, which the tree of "a" does not match: the one used.
     other = PortablePattern(
-        compiled.source,
-        compiled.tree,
-        compiled.python,
-        compile_program(Seq((CharSet(((0x62, 0x62),)),))),
+        compiled.source, compiled.tree, compile_program(Seq((CharSet(((0x62, 0x62),)),)))
     )
     assert other.search("b")
     assert not other.search("a")
+
+
+def test_a_pattern_is_compiled_when_it_is_first_matched() -> None:
+    compiled = compile_portable("^a+$")
+    before = compiled.compiled
+    assert compiled.search("aa")
+    program = compiled.compiled
+    assert before is None
+    assert program is not None
+    assert not compiled.search("ab")
+    assert compiled.program is program
 
 
 @pytest.mark.parametrize(("pattern", "text", "matches"), TREE_TRIPLES)
@@ -695,35 +706,36 @@ def test_a_count_up_to_the_limit_of_re_is_written_once() -> None:
 
 
 @pytest.mark.parametrize(
-    ("pattern", "offset"),
+    "pattern",
     [
-        (f"(a{{{BEYOND_RE}}}){{{BEYOND_RE}}}", 15),
-        (f"(a{{{BEYOND_RE},}}){{2,{BEYOND_RE}}}", 16),
-        (f"((a{{{BEYOND_RE}}})b){{{BEYOND_RE},}}", 18),
-        (f"((a{{{BEYOND_RE}}})b*){{{BEYOND_RE}}}", 19),
-        (f"((a{{{BEYOND_RE}}}|c)b?){{{BEYOND_RE}}}", 21),
-        (f"((a{{0,{BEYOND_RE}}})|b)c{{0}}(d){{{BEYOND_RE}}}(e{{{BEYOND_RE}}})+", -1),
-        # Refused, but for the size of their programs: -2.
-        (f"(a{{{BEYOND_RE - 1}}}){{{BEYOND_RE}}}", -2),
-        (f"(a{{{BEYOND_RE}}}){{{BEYOND_RE - 1}}}", -2),
-        (f"(a{{{BEYOND_RE - 1},}}){{{BEYOND_RE}}}", -2),
+        f"(a{{{BEYOND_RE}}}){{{BEYOND_RE}}}",
+        f"(a{{{BEYOND_RE},}}){{2,{BEYOND_RE}}}",
+        f"((a{{{BEYOND_RE}}})b){{{BEYOND_RE},}}",
+        f"((a{{{BEYOND_RE}}})b*){{{BEYOND_RE}}}",
+        f"((a{{{BEYOND_RE}}}|c)b?){{{BEYOND_RE}}}",
+        f"(a{{{BEYOND_RE - 1}}}){{{BEYOND_RE}}}",
+        f"(a{{{BEYOND_RE}}}){{{BEYOND_RE - 1}}}",
+        f"(a{{{BEYOND_RE - 1},}}){{{BEYOND_RE}}}",
+        "(" * 60 + f"a{{{BEYOND_RE}}}" + f"){{{BEYOND_RE}}}" * 60,
     ],
 )
-def test_a_count_beyond_re_does_not_repeat_another(pattern: str, offset: int) -> None:
-    if offset == -1:
-        assert compile_portable(pattern).python
-        return
-    if offset == -2:
-        with pytest.raises(NotPortableError, match=f"more than {MAX_PROGRAM} instructions"):
-            parse_portable(pattern)
-        return
-    with pytest.raises(NotPortableError) as raised:
-        parse_portable(pattern)
-    assert raised.value.position == offset
-    assert raised.value.reason == (
-        "a repetition counted beyond 4294967294 repeats another one,"
-        " which this engine does not support"
-    )
+def test_a_count_beyond_re_that_repeats_another_is_portable(pattern: str) -> None:
+    # A count beyond ``re`` of anything but a class writes more instructions than the bound: the
+    # pattern is read, and only matching it, or writing it for ``re``, meets the bound.
+    compiled = compile_portable(pattern)
+    assert compiled.tree == parse_portable(pattern)
+    with pytest.raises(PatternTooLargeError) as raised:
+        compiled.search("a")
+    assert raised.value.limit == MAX_PROGRAM
+    with pytest.raises(PatternTooLargeError):
+        assert compiled.python
+
+
+def test_counts_beyond_re_side_by_side_are_written_for_re() -> None:
+    pattern = f"((a{{0,{BEYOND_RE}}})|b)c{{0}}(d){{{BEYOND_RE}}}(e{{{BEYOND_RE}}})+"
+    compiled = compile_portable(pattern)
+    assert compiled.python.count("U00000064") == 3
+    assert not compiled.search("bd")
 
 
 @pytest.mark.parametrize(
@@ -777,8 +789,11 @@ def test_counts_in_order_are_accepted(bounds: str) -> None:
 
 # --- The program and its bound ------------------------------------------------------------------
 
-TOO_LARGE = f"the pattern needs more than {MAX_PROGRAM} instructions to match from here on,"
-"""How a pattern beyond the bound is refused."""
+TOO_LARGE = (
+    f"the pattern needs more than {MAX_PROGRAM} instructions to be matched, the most this engine"
+    " compiles"
+)
+"""How matching a pattern beyond the bound fails."""
 
 
 @pytest.mark.parametrize(
@@ -789,6 +804,11 @@ TOO_LARGE = f"the pattern needs more than {MAX_PROGRAM} instructions to match fr
         ("^a$", 3),
         ("a|b|c", 7),
         ("(?:a|)", 3),
+        # Empty alternatives: a split and a jump for each option before the last.
+        ("a|", 3),
+        ("|", 2),
+        ("a||", 5),
+        ("(?:|)", 2),
         ("a{0}", 1),
         ("[ab]{2,9}", 1),
         ("a{4294967296}", 1),
@@ -801,67 +821,79 @@ TOO_LARGE = f"the pattern needs more than {MAX_PROGRAM} instructions to match fr
         ("(?:ab){1,3}", 8),
         ("(?:ab){0}", 0),
         ("(^)*", 3),
-        # An item of no instructions writes none, and counts one a copy towards the bound.
+        # An item of no instructions matches the empty string only, and so does its repetition.
         ("(?:){5}", 0),
-        ("(?:)*", 2),
-        ("(?:){0,2}", 2),
+        ("(?:)*", 0),
+        ("(?:)+", 0),
+        ("(?:){0,2}", 0),
+        ("(?:(?:){5})*a", 1),
     ],
 )
 def test_the_size_of_a_program(pattern: str, instructions: int) -> None:
     assert size(compile_portable(pattern)) == instructions
 
 
+HALF = MAX_PROGRAM // 2
+
+
 @pytest.mark.parametrize(
-    ("accepted", "refused", "offset"),
+    ("accepted", "beyond"),
     [
-        # A repetition at the bound, and one past it: refused at its quantifier.
-        (f"(?:ab){{{MAX_PROGRAM // 2}}}", f"(?:ab){{{MAX_PROGRAM // 2 + 1}}}", 6),
-        (f"(?:ab){{0,{MAX_PROGRAM // 3}}}", f"(?:ab){{0,{MAX_PROGRAM // 3 + 1}}}", 6),
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1},}}", f"(?:ab){{{MAX_PROGRAM // 2},}}", 6),
-        (f"(?:){{{MAX_PROGRAM}}}", f"(?:){{{MAX_PROGRAM + 1}}}", 4),
+        # A repetition at the bound, and one past it.
+        (f"(?:ab){{{HALF}}}", f"(?:ab){{{HALF + 1}}}"),
+        (f"(?:ab){{0,{MAX_PROGRAM // 3}}}", f"(?:ab){{0,{MAX_PROGRAM // 3 + 1}}}"),
+        (f"(?:ab){{{HALF - 1},}}", f"(?:ab){{{HALF},}}"),
         # The loop of an unbounded repetition: one instruction after its copies, two with none.
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1},}}a", f"(?:ab){{{MAX_PROGRAM // 2 - 1},}}ab", 15),
-        (
-            f"(?:ab){{{MAX_PROGRAM // 2 - 2}}}(?:ab)*",
-            f"(?:ab){{{MAX_PROGRAM // 2 - 2}}}(?:ab)*a",
-            20,
-        ),
-        # A term after a repetition, at its own offset: a class, an anchor, a group.
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}ab", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}abc", 15),
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a$", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a^$", 15),
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}(?:ab)", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}(?:abc)", 13),
+        (f"(?:ab){{{HALF - 1},}}a", f"(?:ab){{{HALF - 1},}}ab"),
+        (f"(?:ab){{{HALF - 2}}}(?:ab)*", f"(?:ab){{{HALF - 2}}}(?:ab)*a"),
+        # A term after a repetition: a class, an anchor, a group.
+        (f"(?:ab){{{HALF - 1}}}ab", f"(?:ab){{{HALF - 1}}}abc"),
+        (f"(?:ab){{{HALF - 1}}}a$", f"(?:ab){{{HALF - 1}}}a^$"),
+        (f"(?:ab){{{HALF - 1}}}(?:ab)", f"(?:ab){{{HALF - 1}}}(?:abc)"),
         # An option after one at the bound: the split and the jump count too.
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}|", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}|a", 14),
-        (
-            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 2}}}|ab)",
-            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 2}}}|abc)",
-            19,
-        ),
+        (f"(?:ab){{{HALF - 1}}}|", f"(?:ab){{{HALF - 1}}}|a"),
+        (f"(?:(?:ab){{{HALF - 2}}}|ab)", f"(?:(?:ab){{{HALF - 2}}}|abc)"),
+        # Empty options at the end of the pattern or of a group, one or more: each counts two.
+        (f"(?:ab){{{HALF - 1}}}|", f"(?:ab){{{HALF - 1}}}a|"),
+        (f"(?:ab){{{HALF - 2}}}||", f"(?:ab){{{HALF - 2}}}a||"),
+        (f"(?:ab){{{HALF - 2}}}||", f"(?:ab){{{HALF - 2}}}|||"),
+        (f"(?:ab){{{HALF - 1}}}(?:|)", f"(?:ab){{{HALF - 1}}}(?:||)"),
+        (f"(?:ab){{{HALF - 1}}}(?:)(?:|)", f"(?:ab){{{HALF - 1}}}(?:a|)"),
         # A repetition of a class is one instruction.
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a*b", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a*bc", 16),
+        (f"(?:ab){{{HALF - 1}}}a*b", f"(?:ab){{{HALF - 1}}}a*bc"),
         # The options so far all count.
-        (f"(?:ab){{{MAX_PROGRAM // 2 - 3}}}|a|a", f"(?:ab){{{MAX_PROGRAM // 2 - 3}}}|a|ab", 17),
+        (f"(?:ab){{{HALF - 3}}}|a|a", f"(?:ab){{{HALF - 3}}}|a|ab"),
         # A loop over a large item counts the item.
-        (
-            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 1}}})*",
-            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 1}}})*a",
-            18,
-        ),
+        (f"(?:(?:ab){{{HALF - 1}}})*", f"(?:(?:ab){{{HALF - 1}}})*a"),
         (
             f"(?:(?:(?:ab){{{MAX_PROGRAM // 4 - 2}}})*){{2}}",
             f"(?:(?:(?:ab){{{MAX_PROGRAM // 4}}})*){{2}}",
-            22,
         ),
         # Nested repetitions multiply.
-        ("(?:(?:ab){400}){250}", "(?:(?:ab){400}){251}", 15),
+        ("(?:(?:ab){400}){250}", "(?:(?:ab){400}){251}"),
     ],
 )
-def test_a_program_beyond_the_bound_is_refused(accepted: str, refused: str, offset: int) -> None:
-    assert size(compile_portable(accepted)) <= MAX_PROGRAM
-    with pytest.raises(NotPortableError) as raised:
-        parse_portable(refused)
-    assert raised.value.position == offset
-    assert raised.value.reason == TOO_LARGE + " which this engine does not support"
+def test_a_program_beyond_the_bound_is_portable_and_not_matched(accepted: str, beyond: str) -> None:
+    within = compile_portable(accepted)
+    assert size(within) <= MAX_PROGRAM
+    # Past the bound, the pattern is read as any other: only matching it fails, with the bound.
+    compiled = compile_portable(beyond)
+    assert compiled.tree == parse_portable(beyond)
+    with pytest.raises(PatternTooLargeError) as raised:
+        compiled.search("ab")
+    assert str(raised.value) == TOO_LARGE
+    assert raised.value.limit == MAX_PROGRAM
+    assert not isinstance(raised.value, NotPortableError)
+    with pytest.raises(PatternTooLargeError):
+        compile_program(compiled.tree)
+
+
+def test_a_repetition_of_an_empty_item_needs_no_instruction_whatever_its_count() -> None:
+    for pattern in [f"^(?:){{{MAX_PROGRAM + 1}}}$", "^(?:(?:){99999999}){99999999}$"]:
+        compiled = compile_portable(pattern)
+        assert size(compiled) == 2
+        assert compiled.search("")
+        assert not compiled.search("a")
 
 
 def test_the_instructions_of_a_program() -> None:

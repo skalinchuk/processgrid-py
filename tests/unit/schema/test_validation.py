@@ -18,6 +18,7 @@ from processgrid.core.schema.reduction import (
     as_object,
     shown,
 )
+from processgrid.core.schema.regex import MAX_PROGRAM
 from processgrid.core.schema.validation import (
     ENVELOPE,
     INDEX,
@@ -1114,6 +1115,11 @@ def test_a_validation_that_cannot_be_decided_has_no_diagnostics() -> None:
     assert SPEC.validate_value(1, {TYPE_URI: 3}, TYPE_URI) is None
     looping: JsonValue = {"$defs": {"A": {"$ref": "#/$defs/A"}}, "$ref": "#/$defs/A"}
     assert SPEC.validate_value(1, {TYPE_URI: looping}, TYPE_URI) is None
+    # A pattern whose program is beyond the bound of the engine: portable, but not matched here.
+    beyond: JsonValue = {"type": "string", "pattern": f"(?:ab){{{MAX_PROGRAM // 2 + 1}}}"}
+    assert SPEC.validate_value("ab", {TYPE_URI: beyond}, TYPE_URI) is None
+    within: JsonValue = {"type": "string", "pattern": f"(?:ab){{{MAX_PROGRAM // 2}}}"}
+    assert pairs(SPEC.validate_value("ab", {TYPE_URI: within}, TYPE_URI) or ()) != []
 
 
 def test_a_union_of_a_type_is_reduced_by_its_discriminator() -> None:

@@ -9,7 +9,8 @@ The limits the specification fixes are part of the algorithm, not resources: a r
 pattern counted above 200, a comparison nested more than 256 levels deep and the other
 conservative cases answer ``NotAssignable`` with a reason that begins "not decided", as every
 engine answers them. Only the engine's own budgets (the states of the automata of patterns, the
-size of exact numbers, the interpreter's stack) give ``OverLimit``.
+size of the program that matches a pattern, the size of exact numbers, the interpreter's stack)
+give ``OverLimit``.
 """
 
 from dataclasses import dataclass

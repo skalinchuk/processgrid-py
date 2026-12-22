@@ -62,6 +62,7 @@ from processgrid.core.cel.types import (
 )
 from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import ABSENT, Absent, Diagnostic, Span
+from processgrid.core.schema.regex import PatternTooLargeError
 
 type CelValue = (
     bool
@@ -111,6 +112,20 @@ class _Absent(Exception):  # noqa: N818 - not an error: the value of the member 
 def _fail(code: str, span: Span, message: str, **parts: JsonValue) -> _Failure:
     return _Failure(
         Problem(code, span, message, parts.get("expected", ABSENT), parts.get("actual", ABSENT))
+    )
+
+
+def _too_large(error: PatternTooLargeError, span: Span) -> _Failure:
+    """Return the failure of a pattern beyond the bound of this engine: a cost limit (``PGX309``).
+
+    The pattern is portable; it is the engine that will not compile a program that large.
+    """
+    return _fail(
+        "PGX309",
+        span,
+        f"The pattern needs more than {error.limit} instructions to be matched, the most this"
+        " engine compiles.",
+        expected=error.limit,
     )
 
 
@@ -392,7 +407,11 @@ class _Evaluator:
             )
             # The type keeps the kind of each value only; the schema asserts the rest.
             declared = Declared(self.checked.variables[name])
-            if not declared.admits(value):
+            try:
+                admitted = declared.admits(value)
+            except PatternTooLargeError as error:
+                raise _too_large(error, expr.span) from None
+            if not admitted:
                 raise mismatch
             try:
                 converted = convert(value, self.checked.types[name])
@@ -569,7 +588,10 @@ class _Evaluator:
             case "endsWith", [str() as text, str() as part]:
                 return text.endswith(part)
             case "matches", [str() as text, str() as pattern]:
-                return search(pattern, text)
+                try:
+                    return search(pattern, text)
+                except PatternTooLargeError as error:
+                    raise _too_large(error, span) from None
             case "lowerAscii", [str() as text]:
                 return lower_ascii(text)
             case "upperAscii", [str() as text]:

@@ -138,7 +138,9 @@ class Declared:
         """Whether ``value`` is valid against the schema.
 
         A schema whose references do not resolve, or lead on for ever, admits nothing: the type
-        profile rejects such a schema before an expression reads it.
+        profile rejects such a schema before an expression reads it. A ``pattern`` that the value
+        must match and whose program is beyond the bound of this engine is neither: it raises
+        ``PatternTooLargeError``.
         """
         try:
             # The stub types the instance as JSON with float numbers; the validator takes any
