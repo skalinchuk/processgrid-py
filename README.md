@@ -192,11 +192,11 @@ Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and e
 | `property` | Hypothesis | every property holds on at least 2,000 examples (`HYPOTHESIS_PROFILE`, default `verify`; derandomized on CI) |
 | `conformance` | the conformance runner | every case of the whole suite passes: of the pinned release, fetched (from `PROCESSGRID_SPEC_ARCHIVE` when it is set), or, as `conformance <spec-dir> <result-file>`, of the specification unpacked in `<spec-dir>` and the version pinned, with the result written to `<result-file>`; a case of `conformance/passing.txt` that the suite does not have fails it; see [conformance/README.md](conformance/README.md) |
 | `api` | griffe | no breaking change of the public API without a major version bump |
-| `build` | uv build | wheel and source distribution written to `dist/`; the wheel imports as `processgrid` |
+| `build` | uv build | wheel and source distribution written to `dist/`; the wheel installs, with the run-time dependencies of `uv.lock` at their locked versions and hashes, into a new environment and imports as `processgrid` from there, outside the source tree |
 | `mutation` | mutmut, on the core only, in shards | each shard scored on its own: at least `mutation-min-score` (100 %: every mutant that is not skipped killed); a timeout fails; without an argument the modules changed against the default branch, or every shard when none changed; `--changed` the changed modules alone, `--shard` or `--all` more |
 | `benchmark` | pytest-benchmark | no benchmark more than 5 % slower than the baseline; a benchmark without a baseline yet is reported and passes, except under `--require-baseline` (the nightly run), where it fails, as does a baseline that names no benchmark; a baseline entry whose benchmark is gone fails |
 
-The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gates]` of `pyproject.toml`. Reports (coverage, mutation score, benchmark results) are written to `reports/`. CI runs `mutation` and `benchmark` nightly and the other checks on every change.
+The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gates]` of `pyproject.toml`. Reports (coverage, mutation score, benchmark results) are written to `reports/`. CI runs `mutation` and `benchmark` nightly and the other checks on every change. A test marked `network` reaches the package index and is left out of `tests`; the build job of CI runs the one there is, `tests/scripts/test_verify_build.py`, which releases a first tag from a copy of the working tree with an empty uv cache (`uv run --locked pytest -m network tests/scripts/test_verify_build.py`).
 
 ### Public API
 

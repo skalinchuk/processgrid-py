@@ -188,3 +188,5 @@ jobs:
           version: "0.9.24"
           enable-cache: true
       - run: scripts/verify.sh build
+      # The first release, built and probed with an empty uv cache, as on a new release runner.
+      - run: uv run --locked pytest -m network tests/scripts/test_verify_build.py

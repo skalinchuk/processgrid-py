@@ -120,7 +120,12 @@ warn_required_dynamic_aliases = true
 testpaths = ["tests"]
 # The tests of the gate scripts (tests/scripts/) import them as top-level modules.
 pythonpath = ["scripts"]
-addopts = ["-q", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+# A test marked "network" reaches the package index; the test run leaves it out, and the build job of
+# CI runs it on its own ("pytest -m network").
+addopts = [
+    "-q", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not network",
+]
+markers = ["network: reaches the package index; run only with -m network"]
 xfail_strict = true
 filterwarnings = ["error"]
 
