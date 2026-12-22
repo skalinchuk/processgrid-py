@@ -12,9 +12,9 @@ pg --help
 
 | Code | `pg validate` | `pg run` | `pg version` |
 |---|---|---|---|
-| `0` | no diagnostic is an error | the process completed | always |
+| `0` | no diagnostic is an error | the process completed | the versions were printed |
 | `1` | a diagnostic is an error | the run failed or was cancelled; or the package or the process is not valid, with the diagnostics on standard error | never |
-| `2` | a path cannot be read | nothing was run: a file cannot be read, the process does not exist or the input is not of its type, with the reason on standard error | never |
+| `2` | a path cannot be read | nothing was run: a file cannot be read, the process does not exist or the input is not of its type, with the reason on standard error | a usage error, such as an unknown option |
 
 Every command exits with `2` on a usage error (an unknown command or option, a missing argument) and on an unexpected failure inside the command, with the reason on standard error: `1` always means an error in the manifests or a failure of the process.
 

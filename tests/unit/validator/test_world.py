@@ -205,6 +205,134 @@ def test_a_descriptor_at_the_top_makes_the_whole_case_one_package() -> None:
     assert names(world) == ["processgrid.yaml", "skills/a.yaml"]
 
 
+LAB = b"kind: Package\nspec: {manifests: [skills]}\n"
+"""A descriptor, as a file, that looks for manifests only in ``skills``."""
+
+
+def test_a_descriptor_file_decides_which_files_are_manifests_as_an_embedded_one() -> None:
+    files: JsonObject = {
+        "lab/processgrid.yaml": LAB.decode(),
+        "lab/skills/a.yaml": "a: 1\n",
+        "lab/prompts/b.yaml": "b: 1\n",
+    }
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == ["lab/processgrid.yaml", "lab/skills/a.yaml"]
+    read = {d.name: d.content for d in world.documents}
+    assert read["lab/processgrid.yaml"] == LAB
+
+
+def test_a_descriptor_file_at_the_top_makes_the_whole_case_one_package() -> None:
+    files: JsonObject = {"processgrid.yaml": LAB.decode(), "skills/a.yaml": "a: 1\n", "b.yaml": "b"}
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == ["processgrid.yaml", "skills/a.yaml"]
+
+
+def test_the_package_around_a_descriptor_file_decides_whether_it_is_a_manifest() -> None:
+    # The outer descriptor is read first, whatever the order of the files: its list leaves out
+    # the nested descriptor, so that one is a plain file and lists nothing.
+    files: JsonObject = {
+        "lab/other/processgrid.yaml": "kind: Package\n",
+        "lab/other/c.yaml": "c: 1\n",
+        "lab/processgrid.yaml": LAB.decode(),
+        "lab/skills/processgrid.yaml": "kind: Package\nspec: {manifests: [none]}\n",
+        "lab/skills/a.yaml": "a: 1\n",
+    }
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == [
+        "lab/processgrid.yaml",
+        "lab/skills/a.yaml",
+        "lab/skills/processgrid.yaml",
+    ]
+
+
+def test_a_descriptor_file_that_cannot_be_read_lists_nothing() -> None:
+    files: JsonObject = {"lab/processgrid.yaml": "a: [", "lab/x/a.yaml": "a: 1\n", "b.yaml": "b"}
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == ["b.yaml", "lab/processgrid.yaml", "lab/x/a.yaml"]
+    nested = World.from_case(
+        {
+            "manifests": {},
+            "files": {**files, "lab/x/processgrid.yaml": "kind: Package\nspec: {manifests: []}\n"},
+        }
+    )
+    # The nested descriptor is a file of the package around it, which looks everywhere.
+    assert names(nested) == [
+        "b.yaml",
+        "lab/processgrid.yaml",
+        "lab/x/a.yaml",
+        "lab/x/processgrid.yaml",
+    ]
+
+
+def test_an_embedded_descriptor_inside_another_package_lists_nothing() -> None:
+    world = World.from_case(
+        {
+            "manifests": {
+                "lab/processgrid.yaml": descriptor(manifests=["skills"]),
+                "lab/skills/processgrid.yaml": descriptor(manifests=["none"]),
+            },
+            "files": {"lab/skills/a.yaml": "a: 1\n", "lab/b.yaml": "b: 1\n"},
+        }
+    )
+    assert names(world) == [
+        "lab/processgrid.yaml",
+        "lab/skills/a.yaml",
+        "lab/skills/processgrid.yaml",
+    ]
+
+
+@pytest.mark.parametrize(
+    "skipped",
+    [
+        {"processgrid.yaml": {"type": "link", "target": "x.txt"}},
+        {"processgrid.yaml": "kind: Skill\n"},
+        {"a/processgrid.yaml": "kind: Package\n", "a/b/processgrid.yaml": "kind: Package\n"},
+    ],
+)
+def test_a_descriptor_file_after_one_that_describes_nothing_is_read(skipped: JsonObject) -> None:
+    # The descriptor of zz lies deeper than the files named as a descriptor that describe no
+    # package of their own: a link, a manifest of another kind, one inside another package.
+    files: JsonObject = {
+        **skipped,
+        "zz/y/x/processgrid.yaml": LAB.decode(),
+        "zz/y/x/skills/a.yaml": "a: 1\n",
+        "zz/y/x/b.yaml": "b: 1\n",
+    }
+    world = World.from_case({"manifests": {}, "files": files})
+    assert "zz/y/x/skills/a.yaml" in names(world)
+    assert "zz/y/x/b.yaml" not in names(world)
+
+
+@pytest.mark.parametrize("value", [5, ["kind", "Package"], None])
+def test_a_descriptor_that_is_not_an_object_describes_no_package(value: JsonValue) -> None:
+    world = World.from_case({"manifests": {"processgrid.yaml": value}, "files": {"b.yaml": "b"}})
+    assert names(world) == ["b.yaml", "processgrid.yaml"]
+    text = "- kind\n- Package\n"
+    as_file = World.from_case({"manifests": {}, "files": {"processgrid.yaml": text, "b.yaml": "b"}})
+    assert names(as_file) == ["b.yaml", "processgrid.yaml"]
+
+
+def test_a_file_named_as_a_descriptor_of_another_kind_is_a_manifest_of_no_package() -> None:
+    files: JsonObject = {
+        "processgrid.yaml": "kind: Skill\nspec: {manifests: [skills]}\n",
+        "b.yaml": "b: 1\n",
+    }
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == ["b.yaml", "processgrid.yaml"]
+
+
+def test_a_hidden_or_linked_descriptor_file_is_no_manifest() -> None:
+    files: JsonObject = {
+        ".hidden/processgrid.yaml": LAB.decode(),
+        ".hidden/b.yaml": "b: 1\n",
+        "lab/processgrid.yaml": {"type": "link", "target": "../x.txt"},
+        "lab/a.yaml": "a: 1\n",
+        "x.txt": LAB.decode(),
+    }
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == ["lab/a.yaml"]
+
+
 def test_the_contexts_of_a_case() -> None:
     world = World.from_case(
         {

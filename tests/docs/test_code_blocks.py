@@ -140,6 +140,25 @@ def test_an_output_after_no_run_fails(tmp_path: Path) -> None:
     assert "follows no block run" in tally.failures[0]
 
 
+@pytest.mark.parametrize(
+    "between",
+    [
+        "<!-- test: skip it needs the network -->\n```sh\necho yes\n```\n",
+        "```yaml\nyes\n```\n",
+        "<!-- test: file a.yaml -->\n```yaml\nyes\n```\n",
+    ],
+)
+def test_an_output_after_a_block_not_run_is_not_compared_with_an_earlier_one(
+    tmp_path: Path, between: str
+) -> None:
+    # The output matches the block run before the one that was not run: it is still refused.
+    text = "```sh\necho yes\n```\n" + between + "<!-- test: output -->\n```text\nyes\n```\n"
+    tally = _run(text, tmp_path)
+    assert len(tally.compared) == 1
+    assert len(tally.failures) == 1
+    assert "an output marker follows no block run" in tally.failures[0]
+
+
 def test_a_skipped_block_is_not_run_and_is_reported(tmp_path: Path) -> None:
     tally = _run("<!-- test: skip it needs the network -->\n```sh\nfalse\n```\n", tmp_path)
     assert not tally.failures

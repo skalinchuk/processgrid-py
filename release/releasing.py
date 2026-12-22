@@ -537,33 +537,55 @@ def parse_version(tag: str) -> tuple[int, int, int, str]:
     return major, minor, patch, match.group("pre") or ""
 
 
+def precedence(tag: str) -> tuple[int, int, int, int, int, int]:
+    """Return the order of a version tag, as PEP 440 orders the version it stands for.
+
+    A release comes after each of its pre-releases, and ``alpha`` before ``beta`` before
+    ``rc``, each by its number: ``v1.0.0-alpha.2`` < ``v1.0.0-rc.1`` < ``v1.0.0``. A
+    pre-release label without a PEP 440 form cannot be placed, and is refused.
+    """
+    major, minor, patch, pre = parse_version(tag)
+    if not pre:
+        return major, minor, patch, 1, 0, 0
+    match = PRE_RELEASE.match(pre)
+    if match is None:
+        message = (
+            f"the pre-release label '{pre}' of {tag} has no PEP 440 form;"
+            " use alpha.N, beta.N or rc.N"
+        )
+        raise ReleaseError(message)
+    rank = list(PEP440_LABELS).index(match.group("label"))
+    return major, minor, patch, 0, rank, int(match.group("number"))
+
+
 def previous_tag(tag: str) -> str | None:
     """Return the release before ``tag``, or ``None`` if it is the first release.
 
     The previous release is the highest release tag (pre-releases left out) whose commit
     is in the history of ``tag``, other than ``tag`` itself, even when it marks the same
-    commit. Releases are made in one line, on ``main``: a candidate that is not above it
-    fails, since it would hide that release from every comparison.
+    commit. Releases are made in one line, on ``main``: a candidate that is not above
+    every earlier version tag of its history, pre-releases included, fails, since it
+    would go back behind a version that was published.
     """
-    current = parse_version(tag)[:3]
+    current = precedence(tag)
     best: tuple[tuple[int, int, int], str] | None = None
+    highest: tuple[tuple[int, int, int, int, int, int], str] | None = None
     for name in git("tag", "--merged", tag, "--list", "v*").split():
         if name == tag or not SEMVER.match(name):
             continue
+        order = precedence(name)
+        if highest is None or order > highest[0]:
+            highest = (order, name)
         major, minor, patch, pre = parse_version(name)
-        if pre:
-            continue
-        if best is None or (major, minor, patch) > best[0]:
+        if not pre and (best is None or (major, minor, patch) > best[0]):
             best = ((major, minor, patch), name)
-    if best is None:
-        return None
-    if best[0] >= current:
+    if highest is not None and highest[0] >= current:
         message = (
-            f"{tag} is not above {best[1]}, an earlier release in its history;"
-            " releases are made in one line, each above the one before"
+            f"{tag} is not above {highest[1]}, an earlier version in its history;"
+            " versions are made in one line, each above the one before"
         )
         raise ReleaseError(message)
-    return best[1]
+    return None if best is None else best[1]
 
 
 def cmd_previous(args: list[str]) -> int:

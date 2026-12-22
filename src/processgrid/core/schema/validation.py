@@ -108,6 +108,26 @@ def _is_number(value: object) -> TypeGuard[int | Decimal]:
     return isinstance(value, int | Decimal) and not isinstance(value, bool)
 
 
+def _decimal(value: JsonValue) -> JsonValue:
+    """Return ``value`` with every integer an exact ``Decimal`` of the same value.
+
+    The validator writes the value it rejects into its message as Python does, and the interpreter
+    refuses to write an int of more digits than its limit; it writes a ``Decimal`` of any size. The
+    value is the same, and an integral ``Decimal`` is an ``integer`` here.
+    """
+    if isinstance(value, list):
+        return [_decimal(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _decimal(item) for name, item in value.items()}
+    if isinstance(value, int) and not isinstance(value, bool):
+        return Decimal(value)
+    return value
+
+
+# The messages of the keywords below are never read: the reduction writes what a keyword found
+# (``reduction.detail``), so they are left unmutated as "unread".
+
+
 def _integer_type(_checker: object, instance: object) -> bool:
     return _is_number(instance) and is_integral(instance)
 
@@ -116,7 +136,7 @@ def _multiple_of(
     _validator: object, step: object, instance: object, _schema: object
 ) -> Iterator[ValidationError]:
     if _is_number(instance) and _is_number(step) and step > 0 and not is_multiple(instance, step):
-        yield ValidationError(f"{instance} is not a multiple of {step}")
+        yield ValidationError(f"{instance} is not a multiple")  # pragma: no mutate - unread
 
 
 @lru_cache(maxsize=1024)  # pragma: no mutate - the size of a cache changes no answer
@@ -132,7 +152,7 @@ def _pattern(
         and isinstance(pattern, str)
         and not _compiled(pattern).search(instance)
     ):
-        yield ValidationError(f"'{instance}' does not match '{pattern}'")
+        yield ValidationError(f"'{instance}' does not match")  # pragma: no mutate - unread
 
 
 def _format(
@@ -141,7 +161,7 @@ def _format(
     # A format that is not recognised is the meta-schema's to reject; here it asserts nothing.
     asserted = FORMATS.get(name) if isinstance(name, str) else None
     if isinstance(instance, str) and asserted is not None and not asserted(instance):
-        yield ValidationError(f"'{instance}' is not a {name}")
+        yield ValidationError(f"'{instance}' is not a {name}")  # pragma: no mutate - unread
 
 
 class _EndlessReferenceError(Exception):
@@ -155,7 +175,7 @@ def _endless(_validator: object, _value: object, _instance: object, _schema: obj
 def _false(
     _validator: object, _value: object, _instance: object, _schema: object
 ) -> Iterator[ValidationError]:
-    yield ValidationError("no value is allowed here")
+    yield ValidationError("no value is allowed here")  # pragma: no mutate - unread
 
 
 _Validator = create(
@@ -318,7 +338,7 @@ class SchemaSet:
             # number, a Decimal included, and the type checker above decides it exactly.
             errors: list[ValidationError] = list(
                 validator.iter_errors(  # pyright: ignore[reportUnknownMemberType]
-                    instance  # pyright: ignore[reportArgumentType]
+                    _decimal(instance)  # pyright: ignore[reportArgumentType]
                 )
             )
         except RecursionError:
@@ -371,7 +391,7 @@ class SchemaSet:
             # As in ``validate``: the stub types the instance as JSON with float numbers.
             errors: list[ValidationError] = list(
                 validator.iter_errors(  # pyright: ignore[reportUnknownMemberType]
-                    instance  # pyright: ignore[reportArgumentType]
+                    _decimal(instance)  # pyright: ignore[reportArgumentType]
                 )
             )
         except (RecursionError, Unresolvable):

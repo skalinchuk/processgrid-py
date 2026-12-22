@@ -258,8 +258,8 @@ def test_the_schema_of_a_lockfile_reports_what_it_finds_as_for_a_manifest() -> N
         ("PGS005", "lab/processgrid.lock", "/references/0/xdigest"),
     ]
     assert [d.message for d in found] == [
-        "Required property is missing: 'digest' is a required property",
-        "Object has a property that is not allowed: 'xdigest'",
+        'Required property is missing: the required members ["digest"] are missing',
+        'Object has a property that is not allowed: "xdigest"',
     ]
 
 

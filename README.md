@@ -199,14 +199,14 @@ The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gate
 
 ### Public API
 
-`api` compares the public API with the previous release: the highest `v<major>.<minor>.<patch>` tag reachable from `HEAD` that is not on `HEAD` itself. A tag on the commit being checked names the candidate, never its baseline, so a commit gets the same verdict before and after it is tagged. To name the previous release explicitly, as the release workflow does:
+`api` compares the public API with the previous release: the highest release tag reachable from `HEAD` that is not on `HEAD` itself. A release tag is `v<major>.<minor>.<patch>` or a pre-release `v<major>.<minor>.<patch>-alpha.N`, `-beta.N` or `-rc.N` (the version `X.Y.ZaN`, `bN` or `rcN` in `pyproject.toml`); a pre-release sorts before its release. A tag on the commit being checked names the candidate, never its baseline, so a commit gets the same verdict before and after it is tagged. To name the previous release explicitly, as the release workflow does:
 
 <!-- test: skip needs a release tag -->
 ```sh
 scripts/verify.sh api --against v1.2.0
 ```
 
-The named tag must be a release tag on an ancestor of `HEAD`, other than `HEAD`. Before the first release there is no previous release, nothing is compared and the check passes: the first release defines the API. That is decided only from a successful listing of the tags with no release tag in it, and a failure of git to read `HEAD` or to list the tags fails the check with git's error. A breaking change passes only when the version in `pyproject.toml` bumps the major part over the release's; below 1.0.0 a minor bump counts as major. The check needs the tags, so CI checks out the full history. `tests/unit/test_public_api.py` lists the public names, and fails when one of them lacks a docstring or a type annotation.
+The named tag must be a release tag, a pre-release included, on an ancestor of `HEAD`, other than `HEAD`. Before the first release there is no previous release, nothing is compared and the check passes: the first release defines the API. That is decided only from a successful listing of the tags with no release tag in it, and a failure of git to read `HEAD` or to list the tags fails the check with git's error. A breaking change passes only when the version in `pyproject.toml` bumps the major part over the previous release's, or, below 1.0.0, its minor part, or when the previous release is a pre-release: a pre-release promises no API, so any change after one passes. The check needs the tags, so CI checks out the full history. `tests/unit/test_public_api.py` lists the public names, and fails when one of them lacks a docstring or a type annotation.
 
 ### Benchmarks
 

@@ -21,6 +21,7 @@ Publishing stays disabled until these are in place; check them before the first 
 | Environment `release` | Settings, Environments | **Required reviewers**: the maintainers who may publish (a team or people, not a bot); **Prevent self-review** on, so that the person who pushed the tag is not the one who approves it, where there are two maintainers or more |
 | Deployment branches and tags of `release` | the same environment | **Selected branches and tags**, with the one tag rule `v*` |
 | Tag ruleset for `v*` | Settings, Rules, Rulesets | Target tags `v*`; restrict creations, updates and deletions to the maintainers (bypass list), so that nobody else can push or move a release tag |
+| Trusted publisher on PyPI | pypi.org, the project's Settings, Publishing (for the first release, a pending publisher under the account's Publishing) | A GitHub publisher with the owner and name of this repository, the workflow `release.yml` and the environment `release`; no API token is stored anywhere |
 
 Without the environment GitHub creates it on the first run with no protection; the approval check then fails the job, and nothing is published.
 
@@ -43,10 +44,11 @@ The workflow then builds and checks the release, waits for a maintainer's approv
 | Wait for a required reviewer of the `release` environment to approve, then confirm the environment's protection | GitHub, then `release/check.sh approval release` |
 | Sign every artefact with Sigstore, keyless; a `<file>.sigstore.json` bundle beside each | `release/check.sh sign <dir>` |
 | Attach SLSA build provenance as a GitHub artifact attestation | `actions/attest-build-provenance` |
+| Upload the wheel and the source distribution, exactly those that were checked and signed, to PyPI by trusted publishing | `pypa/gh-action-pypi-publish` |
 | Create the GitHub release with the artefacts, bundles and notes | `release/check.sh publish vX.Y.Z <dir> <notes>` |
 
 A user verifies an artefact with `cosign verify-blob --bundle <file>.sigstore.json --certificate-identity-regexp '<repository URL>/.github/workflows/release.yml@.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>`, or its provenance with `gh attestation verify <file> --repo <owner>/<repository>`.
-Publishing to a package registry is a separate step that the engine adds when it is ready to publish.
+Only the wheel and the source distribution go to PyPI; the Sigstore bundles, the SBOM and the notes are on the GitHub release. The upload comes before the GitHub release, so that a refused upload, such as one from a publisher PyPI does not trust, leaves no release behind and the job can be run again. PyPI accepts the upload only from this repository's `release.yml` running in the `release` environment, so it too waits for a maintainer's approval.
 
 ## Conventional commits
 
@@ -75,7 +77,7 @@ The release workflow uses it as the release notes; the commits workflow shows th
 Before 1.0.0 a breaking change needs a minor step, as Semantic Versioning allows for initial development.
 
 **The previous release** of a tag is the highest release tag (pre-releases left out) in the tag's history other than the tag itself, even one on the same commit; `release/check.sh previous <tag>` prints it.
-Releases are made in one line, on `main`: a tag that is not above the previous release fails every check that compares with it, rather than being treated as a first release.
+Versions are made in one line, on `main`: a tag that is not above every earlier version tag in its history, pre-releases included, fails every check that compares with it, rather than being treated as a first release. Tags are ordered as PEP 440 orders their versions: `v1.0.0-alpha.2` before `v1.0.0-alpha.10`, `alpha` before `beta` before `rc`, and a release after each of its pre-releases; an earlier tag whose pre-release label has no PEP 440 form cannot be ordered and fails the check.
 The same previous release is the baseline of the engine's public-API check in the release workflow, `release/check.sh api <tag>`, which runs `scripts/verify.sh api --against <previous-tag>`: the version being published is compared with the API its users already have, and a tag on the current commit is never its own baseline.
 
 **Published schemas** are the JSON Schemas the engine publishes for others to rely on.

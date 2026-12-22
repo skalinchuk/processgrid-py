@@ -258,6 +258,66 @@ def _file(content: JsonValue, name: str) -> File:
     raise ValueError(f"the file {name} is not text, bytes or a link")
 
 
+def _kind(value: JsonValue) -> JsonValue:
+    return value.get("kind") if isinstance(value, dict) else None
+
+
+def _descriptor_files(
+    files: Mapping[str, File], listed: dict[str, tuple[str, ...] | None]
+) -> list[Document]:
+    """Return the files named as a descriptor that are files of manifests, the outer ones first.
+
+    Such a file is a manifest as an embedded one is. When it lies in no package and is read as a
+    ``Package``, or cannot be read, it is the descriptor of its package: its ``manifests`` (none
+    when it cannot be read) are added to ``listed`` by its root, so that they decide which files
+    below it are manifests, and a package it contains is one no longer (``_outermost``). Whether it
+    is itself a file of manifests is decided by the package around it, so the files nearer the top
+    are read first.
+    """
+    found: list[Document] = []
+    named = [name for name in files if is_descriptor_name(name)]
+    for name in sorted(named, key=lambda name: name.count("/")):
+        content = files[name]
+        root = nearest_root(name, frozenset(listed))
+        paths = None if root is None else listed[root]
+        relative = _relative(name, root)
+        # Only the file at the top of a case without a descriptor around it is named as the
+        # descriptor relative to its package: it is a manifest as any other file there.
+        if not isinstance(content, bytes) or not (
+            relative == DESCRIPTOR or is_manifest_file(relative, paths)
+        ):
+            continue
+        document = Document(name, content)
+        found.append(document)
+        reading = document.read()
+        if root is not None:
+            # A package does not contain another: this is a file of the package around it.
+            continue
+        if not isinstance(reading, Parsed):
+            listed[root_of(name)] = None
+        elif _kind(reading.value) == "Package":
+            listed[root_of(name)] = listed_paths(reading.value)
+        else:
+            continue
+        kept = _outermost(listed)
+        listed.clear()
+        listed.update(kept)
+    return found
+
+
+def _outermost(
+    listed: Mapping[str, tuple[str, ...] | None],
+) -> dict[str, tuple[str, ...] | None]:
+    """Return the packages of ``listed`` inside no other: a package does not contain another."""
+    roots = frozenset(listed)
+    return {
+        root: paths
+        for root, paths in listed.items()
+        # The descriptor at the top is named "/processgrid.yaml" here, which lies below no root.
+        if nearest_root(f"{root}/{DESCRIPTOR}", roots - {root}) is None
+    }
+
+
 def _object(value: JsonValue, what: str) -> JsonObject:
     if not isinstance(value, dict):
         raise ValueError(f"{what} is not an object")
@@ -373,24 +433,32 @@ class World:
         """
         manifests = _object(given.get("manifests"), "the manifests")
         documents = [Document(name, Parsed(value)) for name, value in manifests.items()]
-        listed = {
-            root_of(name): listed_paths(value)
-            for name, value in manifests.items()
-            if is_descriptor_name(name)
-            and isinstance(value, dict)
-            and value.get("kind") == "Package"
-        }
+        listed = _outermost(
+            {
+                root_of(name): listed_paths(value)
+                for name, value in manifests.items()
+                if is_descriptor_name(name) and _kind(value) == "Package"
+            }
+        )
         files: dict[str, File] | None = None
         if "files" in given:
             files = {
                 name: _file(content, name)
                 for name, content in _object(given["files"], "the files").items()
             }
+            for name in files:
+                if name in manifests:
+                    raise ValueError(f"the file {name} is also the name of an embedded manifest")
+            documents += _descriptor_files(files, listed)
             for name, content in files.items():
                 root = nearest_root(name, frozenset(listed))
                 paths = None if root is None else listed[root]
                 relative = _relative(name, root)
-                if isinstance(content, bytes) and is_manifest_file(relative, paths):
+                if (
+                    isinstance(content, bytes)
+                    and not is_descriptor_name(name)
+                    and is_manifest_file(relative, paths)
+                ):
                     documents.append(Document(name, content))
         return cls(
             tuple(documents),

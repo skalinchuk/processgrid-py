@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
@@ -9,11 +10,13 @@ from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import ABSENT, Diagnostic, Fix, Replacement
 from processgrid.core.schema.reduction import (
+    SHOWN,
     DiagnosticTable,
     _fixed_values,  # pyright: ignore[reportPrivateUsage] - narrowing no union of the spec needs
     _included,  # pyright: ignore[reportPrivateUsage] - a cycle the validator never lets through
     as_array,
     as_object,
+    shown,
 )
 from processgrid.core.schema.validation import (
     ENVELOPE,
@@ -157,7 +160,7 @@ def test_a_format_is_asserted() -> None:
     assert checker({"type": "string", "format": 7})("x") == []
     assert checker({"type": "string", "format": ["date"]})("x") == []
     (diagnostic,) = with_schema({"format": "date"}).validate("2026-02-30", TEST_PATH)
-    assert "'2026-02-30' is not a date" in diagnostic.message
+    assert '"2026-02-30" is not of the format "date"' in diagnostic.message
 
 
 LEAP_SECONDS = {
@@ -724,14 +727,123 @@ def detail(schema: JsonObject, value: JsonValue) -> list[str]:
     return [d.message.split(": ", 1)[1] for d in with_schema(schema).validate(value, TEST_PATH)]
 
 
-def test_each_message_tells_what_is_wrong() -> None:
-    assert detail({"multipleOf": Decimal("0.5")}, Decimal("0.7")) == [
-        "0.7 is not a multiple of 0.5"
-    ]
-    assert detail({"pattern": "^a"}, "b") == ["'b' does not match '^a'"]
-    assert detail({"properties": {"a": False}}, {"a": 1}) == ["no value is allowed here"]
-    assert detail({"additionalProperties": False}, {"b": 1, "a": 2}) == ["'a'", "'b'"]
-    assert detail({"type": "string"}, 1) == ["1 is not of type 'string'"]
+@pytest.mark.parametrize(
+    ("schema", "value", "message"),
+    [
+        ({"multipleOf": Decimal("0.5")}, Decimal("0.7"), "0.7 is not a multiple of 0.5"),
+        ({"pattern": "^a"}, "b", '"b" does not match the pattern "^a"'),
+        ({"format": "date"}, "x", '"x" is not of the format "date"'),
+        ({"properties": {"a": False}}, {"a": 1}, "no value is allowed here"),
+        ({"type": "string"}, 1, '1 is not of type "string"'),
+        ({"type": ["string", "null"]}, Decimal("1.5"), '1.5 is not of type ["string", "null"]'),
+        ({"enum": ["a", None, True]}, False, 'false is not one of ["a", null, true]'),
+        ({"const": {"a": [1]}}, {"a": [2]}, '{"a": [2]} is not {"a": [1]}'),
+        ({"minimum": 2}, 1, "1 is less than the minimum 2"),
+        ({"maximum": 2}, 3, "3 is greater than the maximum 2"),
+        ({"exclusiveMinimum": 2}, 2, "2 is not greater than 2"),
+        ({"exclusiveMaximum": 2}, 2, "2 is not less than 2"),
+        ({"minLength": 2}, "a", '"a" has fewer than 2 characters'),
+        ({"maxLength": 1}, "ab", '"ab" has more than 1 characters'),
+        ({"minItems": 1}, [], "[] has fewer than 1 items"),
+        ({"maxItems": 0}, [1], "[1] has more than 0 items"),
+        ({"minProperties": 1}, {}, "{} has fewer than 1 members"),
+        ({"maxProperties": 0}, {"a": 1}, '{"a": 1} has more than 0 members'),
+        ({"uniqueItems": True}, [1, 1], "[1, 1] has items that are equal"),
+        ({"not": {"type": "string"}}, "a", '"a" is valid under a schema that it must not be'),
+        (
+            {"anyOf": [{"minimum": 2}, {"maximum": 0}]},
+            1,
+            "1 is valid under none of the alternatives",
+        ),
+        (
+            {"oneOf": [{"minimum": 2}, {"maximum": 0}]},
+            1,
+            "1 is valid under none of the alternatives",
+        ),
+        (
+            {"oneOf": [{"minimum": 0}, {"maximum": 2}]},
+            1,
+            "1 is valid under more than one of the alternatives",
+        ),
+        ({"contains": {"type": "string"}}, [1], "[1] has too few or too many items that match"),
+        (
+            {"dependentRequired": {"a": ["b"]}},
+            {"a": 1},
+            '{"a": 1} lacks a member that another of its members requires',
+        ),
+        (
+            {"required": ["a", "b", "c"]},
+            {"b": 1},
+            'the required members ["a", "c"] are missing',
+        ),
+        ({"additionalProperties": False}, {"b": 1, "a": 2}, '"a"'),
+        (
+            {"unevaluatedProperties": False},
+            {"a": 1},
+            '{"a": 1} does not satisfy unevaluatedProperties',
+        ),
+    ],
+)
+def test_each_message_tells_what_is_wrong_with_values_as_json(
+    schema: JsonObject, value: JsonValue, message: str
+) -> None:
+    assert detail(schema, value)[0] == message
+
+
+def test_a_member_that_is_not_allowed_is_named_in_each_message() -> None:
+    assert detail({"additionalProperties": False}, {"b": 1, "a": 2}) == ['"a"', '"b"']
+
+
+def test_a_number_of_any_size_is_validated_and_written() -> None:
+    huge = 10**5000
+    assert detail({"type": "string"}, huge) == [f'{shown(huge)} is not of type "string"']
+    assert detail({"maximum": 1}, huge)[0].startswith("1" + "0" * 98 + "\u2026 is greater")
+    assert detail({"type": "integer"}, huge) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (None, "null"),
+        (list[JsonValue]([[[[[]]]]]) * 30, "[" + "[[[[]]]], " * 9 + "[[[[]]]]\u2026"),
+        (True, "true"),
+        (False, "false"),
+        (0, "0"),
+        (-12, "-12"),
+        (Decimal("1.50"), "1.50"),
+        (Decimal("1E+2"), "1E+2"),
+        ('a"\n\u00e9', '"a\\"\\n\u00e9"'),
+        ("\ud800", '"\\ud800"'),
+        ([], "[]"),
+        ({}, "{}"),
+        ([1, [2, {"a": None}]], '[1, [2, {"a": null}]]'),
+        ({"b": 1, "a": [True]}, '{"b": 1, "a": [true]}'),
+        ("x" * 98, '"' + "x" * 98 + '"'),
+        ("x" * 99, '"' + "x" * 98 + "\u2026"),
+    ],
+)
+def test_a_value_is_shown_as_json_cut_to_a_length(value: JsonValue, text: str) -> None:
+    assert shown(value) == text
+    assert len(shown(value)) <= SHOWN
+
+
+def test_what_lies_past_the_cut_is_never_read() -> None:
+    # A value that is not JSON data cannot be written: it is reached only if the rest is read.
+    unwritable = cast("JsonValue", object())  # a stand-in that writing would refuse
+    assert shown(["x" * SHOWN, unwritable]) == '["' + "x" * (SHOWN - 3) + "\u2026"
+    # Cut where the pieces together pass the length, though no piece does alone.
+    half = "x" * (SHOWN // 2)
+    assert shown([half, half, unwritable]) == f'["{half}", "{half[: SHOWN // 2 - 7]}\u2026'
+
+    with pytest.raises(TypeError):
+        shown(["x", unwritable])
+
+
+def test_a_deep_value_is_shown_without_reading_it_all() -> None:
+    deep: JsonValue = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert shown(deep) == "[" * 99 + "\u2026"
 
 
 def test_a_false_schema_in_a_list_or_a_map_of_schemas_is_marked() -> None:

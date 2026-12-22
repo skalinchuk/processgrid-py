@@ -17,6 +17,9 @@ is given by ``schemas/common/schema-diagnostics.json``, which ``DiagnosticTable`
   object ``{}`` (``false`` written another way), with the fallback code at the value it forbids. A
   ``not`` of ``true`` keeps the code of ``not``, as the table of locations gives it.
 - Equal pairs of code and pointer are reported once.
+
+The message of a diagnostic is the title of its code and what the keyword found, with every value
+written as JSON (``shown``), never as the validator writes it.
 """
 
 import re
@@ -28,7 +31,7 @@ from typing import cast
 from jsonschema.exceptions import ValidationError
 
 from processgrid.core._json import JsonObject, JsonValue, json_equal
-from processgrid.core.canonical import exact_number_text
+from processgrid.core.canonical import exact_number_text, string_text
 from processgrid.core.diagnostics import ABSENT, Absent, Diagnostic, Fix, Replacement, join
 
 FALSE_KEYWORD = "processgridFalse"
@@ -75,6 +78,109 @@ class DiagnosticTable:
     def code_for(self, keyword: str) -> str:
         """Return the code of ``keyword``, the fallback for a keyword the table does not name."""
         return self.keywords.get(keyword, self.fallback)
+
+
+SHOWN = 100
+"""The most characters a value is written with in a message; a longer one is cut short."""
+
+
+_UTF8 = "utf-8"  # pragma: no mutate - the name of a codec is read in any case: "UTF-8" is it
+
+
+def _string(value: str) -> str:
+    # A lone surrogate, which no UTF-8 text holds, is written as the escape JSON gives it.
+    return string_text(value).encode(_UTF8, "backslashreplace").decode(_UTF8)
+
+
+def _scalar(value: str | int | Decimal | None) -> str:
+    if isinstance(value, str):
+        return _string(value)
+    if value is None or isinstance(value, bool):
+        return {None: "null", True: "true", False: "false"}[value]
+    # Written from the exact decimal: the interpreter refuses to write an int of too many digits.
+    return str(Decimal(value))
+
+
+def shown(value: JsonValue) -> str:
+    """Return ``value`` as JSON text for a message, cut to ``SHOWN`` characters with an ellipsis.
+
+    The text is built only as far as it is shown, so a value of any size or depth costs no more.
+    """
+    pieces: list[str] = []
+    length = 0
+    # Each item is a value to write, or text to write as it is.
+    work: list[tuple[JsonValue, bool]] = [(value, False)]
+    while work and length <= SHOWN:
+        node, text = work.pop()
+        parts: list[tuple[JsonValue, bool]] = []
+        if text:
+            piece = str(node)
+        elif isinstance(node, list):
+            piece = "["
+            for index, item in enumerate(node):
+                parts += [(", ", True)] * bool(index) + [(item, False)]
+            parts.append(("]", True))
+        elif isinstance(node, dict):
+            piece = "{"
+            for index, (name, item) in enumerate(node.items()):
+                parts += [(", ", True)] * bool(index) + [
+                    (_string(name) + ": ", True),
+                    (item, False),
+                ]
+            parts.append(("}", True))
+        else:
+            piece = _scalar(node)
+        work.extend(reversed(parts))
+        pieces.append(piece)
+        length += len(piece)
+    written = "".join(pieces)
+    return written if len(written) <= SHOWN else written[: SHOWN - 1] + "\u2026"
+
+
+def _missing(instance: JsonValue, names: JsonValue) -> str:
+    present = as_object(instance)
+    return shown([name for name in as_array(names) if name not in present])
+
+
+_DETAILS: Mapping[str, str] = {
+    "type": "{value} is not of type {limit}",
+    "enum": "{value} is not one of {limit}",
+    "const": "{value} is not {limit}",
+    "minimum": "{value} is less than the minimum {limit}",
+    "maximum": "{value} is greater than the maximum {limit}",
+    "exclusiveMinimum": "{value} is not greater than {limit}",
+    "exclusiveMaximum": "{value} is not less than {limit}",
+    "multipleOf": "{value} is not a multiple of {limit}",
+    "minLength": "{value} has fewer than {limit} characters",
+    "maxLength": "{value} has more than {limit} characters",
+    "minItems": "{value} has fewer than {limit} items",
+    "maxItems": "{value} has more than {limit} items",
+    "minProperties": "{value} has fewer than {limit} members",
+    "maxProperties": "{value} has more than {limit} members",
+    "uniqueItems": "{value} has items that are equal",
+    "pattern": "{value} does not match the pattern {limit}",
+    "format": "{value} is not of the format {limit}",
+    "not": "{value} is valid under a schema that it must not be",
+    "anyOf": "{value} is valid under none of the alternatives",
+    "contains": "{value} has too few or too many items that match",
+    "dependentRequired": "{value} lacks a member that another of its members requires",
+    FALSE_KEYWORD: "no value is allowed here",
+}
+"""What each keyword found, written with ``value``, the value it is about, and ``limit``, its
+own value. A keyword the table does not name is told by its name."""
+
+
+def detail(error: ValidationError) -> str:
+    """Return what the keyword of ``error`` found, with each value written as JSON."""
+    keyword = str(error.validator)
+    instance, limit = data(error.instance), data(error.validator_value)
+    if keyword == "required":
+        return f"the required members {_missing(instance, limit)} are missing"
+    if keyword == "oneOf":
+        found = "none" if error.context else "more than one"
+        return f"{shown(instance)} is valid under {found} of the alternatives"
+    template = _DETAILS.get(keyword, "{value} does not satisfy {keyword}")
+    return template.format(value=shown(instance), limit=shown(limit), keyword=keyword)
 
 
 def data(value: object) -> JsonValue:
@@ -283,12 +389,12 @@ class Reducer:
         if keyword == "additionalProperties" and error.validator_value is False:
             code = self.table.code_for(keyword)
             return [
-                self.diagnostic(code, join([*error.absolute_path, name]), f"'{name}'")
+                self.diagnostic(code, join([*error.absolute_path, name]), _string(name))
                 for name in _undeclared(data(error.instance), data(error.schema))
             ]
         if keyword == FALSE_KEYWORD or (keyword == "not" and _empty(data(error.validator_value))):
-            return [self.diagnostic(self.table.fallback, pointer, error.message)]
-        return [self.diagnostic(self.table.code_for(keyword), pointer, error.message)]
+            return [self.diagnostic(self.table.fallback, pointer, detail(error))]
+        return [self.diagnostic(self.table.code_for(keyword), pointer, detail(error))]
 
     def _union(self, error: ValidationError) -> _Union:
         branches = as_array(data(error.validator_value))
@@ -307,11 +413,11 @@ class Reducer:
             return None
         name = names[0]
         allowed = [value for branch in admitting for value in branch[name]]
-        shown = ", ".join(sorted({_written(value) for value in allowed}))
+        values = ", ".join(sorted({_written(value) for value in allowed}))
         if name in instance:
-            detail = f"'{name}' is '{_written(instance[name])}', but must be one of {shown}"
+            detail = f"'{name}' is '{_written(instance[name])}', but must be one of {values}"
         else:
-            detail = f"the discriminator '{name}' is missing; it must be one of {shown}"
+            detail = f"the discriminator '{name}' is missing; it must be one of {values}"
         pointer = join(error.absolute_path)
         aliases = sorted(
             member
@@ -334,7 +440,7 @@ class Reducer:
             fix = Fix(
                 f"Write '{alias}' as '{name}': the union is told apart by '{name}'.", replacement
             )
-        expected = f"{name}: one of {shown}"
+        expected = f"{name}: one of {values}"
         return self.diagnostic(
             self.table.code_for("anyOf"), pointer, detail, expected=expected, fix=fix
         )

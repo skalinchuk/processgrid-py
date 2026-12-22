@@ -167,6 +167,40 @@ class Repository(unittest.TestCase):
         return done.returncode, done.stdout + done.stderr
 
 
+class Precedence(unittest.TestCase):
+    """The order of version tags, as PEP 440 orders their versions."""
+
+    def test_versions_are_in_pep_440_order(self) -> None:
+        ordered = [
+            "v0.9.9",
+            "v1.0.0-alpha.1",
+            "v1.0.0-alpha.2",
+            "v1.0.0-alpha.10",
+            "v1.0.0-beta.1",
+            "v1.0.0-rc.1",
+            "v1.0.0",
+            "v1.0.1-alpha.1",
+            "v1.0.1",
+            "v1.1.0",
+            "v2.0.0",
+        ]
+        keys = [releasing.precedence(tag) for tag in ordered]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(len(set(keys)), len(keys))
+
+    def test_a_tag_is_equal_only_to_itself(self) -> None:
+        self.assertEqual(
+            releasing.precedence("v1.0.0-rc.1"), releasing.precedence("v1.0.0-rc.1")
+        )
+        self.assertNotEqual(
+            releasing.precedence("v1.0.0-rc.1"), releasing.precedence("v1.0.0-beta.1")
+        )
+
+    def test_a_label_without_a_pep_440_form_has_no_place(self) -> None:
+        with self.assertRaisesRegex(releasing.ReleaseError, "'dev.1' of v1.0.0-dev.1"):
+            releasing.precedence("v1.0.0-dev.1")
+
+
 class VersionCommand(Repository):
     """``release/check.sh version`` against schema changes and release history."""
 
@@ -257,6 +291,46 @@ class VersionCommand(Repository):
                 self.assertEqual(status, 1, out)
                 self.assertIn(f"the pre-release label '{label}' of {tag}", out)
                 self.assertIn("use alpha.N, beta.N or rc.N", out)
+
+    def test_a_pre_release_below_an_earlier_pre_release_fails(self) -> None:
+        self.assertEqual(self.pre_release("0.1.0a1", "v0.1.0-alpha.1")[0], 0)
+        status, out = self.pre_release("0.0.9a1", "v0.0.9-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("v0.0.9-alpha.1 is not above v0.1.0-alpha.1", out)
+        self.assertNotIn("first release", out)
+
+    def test_an_alpha_after_a_release_candidate_of_the_same_release_fails(self) -> None:
+        self.assertEqual(self.pre_release("0.2.0rc1", "v0.2.0-rc.1")[0], 0)
+        status, out = self.pre_release("0.2.0a2", "v0.2.0-alpha.2")
+        self.assertEqual(status, 1, out)
+        self.assertIn("v0.2.0-alpha.2 is not above v0.2.0-rc.1", out)
+
+    def test_a_beta_after_an_alpha_and_a_release_after_its_candidate_pass(self) -> None:
+        self.assertEqual(self.pre_release("0.2.0a1", "v0.2.0-alpha.1")[0], 0)
+        self.assertEqual(self.pre_release("0.2.0a2", "v0.2.0-alpha.2")[0], 0)
+        self.assertEqual(self.pre_release("0.2.0b1", "v0.2.0-beta.1")[0], 0)
+        self.assertEqual(self.pre_release("0.2.0rc2", "v0.2.0-rc.2")[0], 0)
+        self.assertEqual(self.pre_release("0.2.0rc10", "v0.2.0-rc.10")[0], 0)
+        status, out = self.pre_release("0.2.0", "v0.2.0")
+        self.assertEqual(status, 0, out)
+
+    def test_a_second_alpha_below_the_first_fails(self) -> None:
+        self.assertEqual(self.pre_release("0.2.0a2", "v0.2.0-alpha.2")[0], 0)
+        status, out = self.pre_release("0.2.0a1", "v0.2.0-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("v0.2.0-alpha.1 is not above v0.2.0-alpha.2", out)
+
+    def test_a_pre_release_of_a_release_already_made_fails(self) -> None:
+        self.release("0.2.0", "feat: one")
+        status, out = self.pre_release("0.2.0rc1", "v0.2.0-rc.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("v0.2.0-rc.1 is not above v0.2.0", out)
+
+    def test_an_earlier_tag_without_a_pep_440_form_fails(self) -> None:
+        self.git("tag", "v0.1.0-dev.1")
+        status, out = self.pre_release("0.2.0a1", "v0.2.0-alpha.1")
+        self.assertEqual(status, 1, out)
+        self.assertIn("the pre-release label 'dev.1' of v0.1.0-dev.1", out)
 
     def test_a_metadata_version_not_in_normal_form_fails(self) -> None:
         status, out = self.pre_release("0.1.0-alpha.1", "v0.1.0-alpha.1")

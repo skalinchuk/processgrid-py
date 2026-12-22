@@ -131,8 +131,8 @@ def test_a_record_that_is_not_valid_is_reported_with_its_line() -> None:
     ]
     assert found[0][2].startswith("Line 2 of the dataset is not a valid record: ")
     assert found[1][2] == (
-        "Line 3 of the dataset is not a valid record: Required property is missing: 'id' is a"
-        " required property."
+        "Line 3 of the dataset is not a valid record: Required property is missing: the required"
+        ' members ["id"] are missing.'
     )
     manifests: dict[str, JsonValue] = {"suite.yaml": suite(), "reader.yaml": agent()}
     reported = check(SUITES, manifests, files={"data.jsonl": lines({"id": "r1"})})

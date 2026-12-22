@@ -14,7 +14,7 @@ import pytest
 from tests.unit.cli.disk import entry, schema_errors, write
 from tests.unit.validator.manifests import environment, package, process, skill
 
-from processgrid import _spec
+from processgrid import _spec, checking
 from processgrid.cli import main as command
 from processgrid.cli.main import main
 from processgrid.cli.report import dump_json
@@ -520,3 +520,46 @@ def test_a_loose_package_manifest_is_reported_alone_and_beside_a_package(
     for paths in (["loose.yaml"], ["loose.yaml", "lab"]):
         code, out, _ = _run(capsys, "validate", "--json", *paths)
         assert (code, _codes(out)) == (1, [("PGV065", "loose.yaml")])
+
+
+LABEL_DESK = Path(__file__).resolve().parents[3] / "docs" / "authoring" / "label-desk"
+
+
+@pytest.mark.parametrize(
+    ("export", "expected"),
+    [
+        ("print-label", (0, list[tuple[JsonValue, ...]]())),
+        (
+            "no-such-process",
+            (1, [("PGV069", "desk/processgrid.yaml", "/spec/exports/processes/0")]),
+        ),
+    ],
+)
+def test_a_package_directory_is_validated_as_its_files_are(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    export: str,
+    expected: tuple[int, list[tuple[JsonValue, ...]]],
+) -> None:
+    """The command reads the descriptor from the directory; given as a file, it is read alike."""
+    files: dict[str, JsonValue] = {}
+    for path in sorted(LABEL_DESK.rglob("*")):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            if path.name == "processgrid.yaml":
+                text = text.replace("      - print-label", f"      - {export}")
+            files[f"desk/{path.relative_to(LABEL_DESK).as_posix()}"] = text
+            target = tmp_path / "desk" / path.relative_to(LABEL_DESK)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    code, out, err = _run(capsys, "validate", "--json", "desk")
+    found = [
+        (d["code"], d["source"], d["pointer"]) for d in _diagnostics(out) if isinstance(d, dict)
+    ]
+    assert (code, found, err) == (*expected, "")
+    checked = checking.validate({"manifests": {}, "files": files})
+    listed = checked["diagnostics"]
+    assert isinstance(listed, list)
+    assert [(d["code"], d["source"], d["pointer"]) for d in listed if isinstance(d, dict)] == found
