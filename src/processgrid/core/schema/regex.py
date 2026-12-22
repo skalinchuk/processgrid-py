@@ -1,18 +1,21 @@
-r"""Portable regular expressions: the subset of the type profile and its meaning in ``re``.
+r"""Portable regular expressions: the subset of the type profile and its meaning.
 
 ``parse_portable`` reads a pattern of the subset (the specification's
 ``profiles/json-schema-profile.md``, "Portable regular expressions") into the tree of
 ``processgrid.core.schema.regex_syntax``, and refuses anything outside the subset with
 ``NotPortableError`` and the code-point offset where the pattern leaves it. ``compile_portable``
-gives the pattern the profile's meaning in ``re``: the match is a search, unanchored; ``$`` is the
-end of the input and nowhere else; ``.`` is any code point but the four line terminators; ``\d``,
-``\w`` and ``\s`` are ASCII. The pattern for ``re`` is written from the tree, never from the text,
-so no construct keeps the meaning ``re`` would give it. A tree nested deeper than ``re`` can compile
-is matched by ``search_tree`` instead: the profile puts no limit on the nesting, and no walk of the
-tree here uses recursion.
+gives the pattern the profile's meaning: the match is a search, unanchored; ``$`` is the end of the
+input and nowhere else; ``.`` is any code point but the four line terminators; ``\d``, ``\w`` and
+``\s`` are ASCII.
+
+A pattern is matched by a program compiled from its tree and run over the text once, in time that
+grows with the length of the text times the size of the program, so that no pattern and no text
+take exponential time, as they can with the backtracking of ``re``. The size of the program is
+bounded by ``MAX_PROGRAM``; a pattern beyond it is refused. ``to_python`` writes the same meaning
+for ``re``, the reference the matcher is tested against. No walk of the tree here uses recursion:
+the profile puts no limit on the nesting.
 """
 
-import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
@@ -64,12 +67,14 @@ _RESERVED_DOUBLES = frozenset("&~|")
 _SURROGATES = (0xD800, 0xDFFF)
 _ASCII_END = 0x7F
 
-RE_DEPTH = 100
-"""The deepest nesting of choices and repetitions that is matched with ``re``.
+MAX_PROGRAM = 200_000
+"""The most instructions the program of a pattern may have; a larger pattern is refused.
 
-``re`` compiles a pattern by recursion, and fails on groups nested a few hundred deep. The profile
-sets no limit on the nesting, so a deeper pattern is matched by ``search_tree`` instead, which
-uses no recursion. Groups that only group are no nesting: they leave nothing in the tree.
+A pattern is matched by a program of instructions, in time that grows with the length of the text
+times the number of instructions. A repetition of a single class is one instruction, whatever its
+count; any other repetition writes the instructions of its item as many times as its count says,
+so counts nested in one another multiply. The bound keeps the size of the program, and with it the
+time and the memory of a match, within reach.
 """
 
 # The largest count ``re`` takes in one quantifier: it refuses counts from 2**32 - 1 on. A larger
@@ -110,19 +115,26 @@ class _Atom:
 class _Group:
     """A group being read (``opened`` the offset of its ``(``; ``None``: the whole pattern).
 
-    ``options`` are its alternatives read so far, ``items`` the terms of the one being read, and
-    ``beyond_re`` whether it holds a repetition counted beyond ``re``.
+    ``options`` are its alternatives read so far, ``items`` the terms of the one being read,
+    ``beyond_re`` whether it holds a repetition counted beyond ``re``, and ``options_size`` and
+    ``items_size`` the instructions of the program that the options and the items take.
     """
 
     opened: int | None
     options: list[Seq] = field(default_factory=list[Seq])
     items: list[Node] = field(default_factory=list[Node])
     beyond_re: bool = False
+    options_size: int = 0
+    items_size: int = 0
 
     def content(self) -> Node:
         """Return the tree of the group: its one alternative, or the choice of them."""
         options = [*self.options, Seq(tuple(self.items))]
         return options[0] if len(options) == 1 else Alt(tuple(options))
+
+    def size(self) -> int:
+        """Return the number of instructions the program of ``content`` has."""
+        return self.options_size + self.items_size + 2 * len(self.options)
 
 
 class _Parser:
@@ -161,6 +173,8 @@ class _Parser:
                 self.at += 1
                 group.options.append(Seq(tuple(group.items)))
                 group.items = []
+                group.options_size += group.items_size
+                group.items_size = 0
             elif char == ")":
                 if group.opened is None:
                     # The only character that ends an alternative without ending the pattern.
@@ -171,27 +185,40 @@ class _Parser:
                 # A group of one item only groups it: the item stands for the group.
                 if isinstance(content, Seq) and len(content.items) == 1:
                     content = content.items[0]
-                self.term(groups[-1], content, inner=group.beyond_re)
+                self.term(groups[-1], content, group.size(), group.opened, inner=group.beyond_re)
             elif char == "(":
                 groups.append(self.group())
             elif char in "^$":
                 self.anchor(group, char)
             else:
-                self.term(group, self.atom(), inner=False)
+                position = self.at
+                self.term(group, self.atom(), 1, position, inner=False)
+
+    def add(self, group: "_Group", item: Node, size: int, position: int) -> None:
+        """Add ``item``, of ``size`` instructions, to ``group``; refuse a program too large."""
+        group.items.append(item)
+        group.items_size += size
+        if group.size() > MAX_PROGRAM:
+            raise self.fail(
+                f"the pattern needs more than {MAX_PROGRAM} instructions to match from here on,"
+                " which this engine does not support",
+                position,
+            )
 
     def anchor(self, group: "_Group", char: str) -> None:
+        position = self.at
         self.at += 1
         if self.peek() in _QUANTIFIERS:
             raise self.fail(f"a quantifier follows the anchor '{char}'", self.at)
-        group.items.append(Start() if char == "^" else End())
+        self.add(group, Start() if char == "^" else End(), 1, position)
 
-    def term(self, group: "_Group", atom: Node, *, inner: bool) -> None:
-        """Add ``atom`` and the quantifier after it, if any, to ``group``.
+    def term(self, group: "_Group", atom: Node, size: int, position: int, *, inner: bool) -> None:
+        """Add ``atom``, of ``size`` instructions at ``position``, and its quantifier to ``group``.
 
         ``inner``: the atom is a group that holds a repetition counted beyond ``re``.
         """
         if self.peek() not in _QUANTIFIERS:
-            group.items.append(atom)
+            self.add(group, atom, size, position)
             group.beyond_re |= inner
             return
         quantified = self.at
@@ -205,7 +232,8 @@ class _Parser:
                 " which this engine does not support",
                 quantified,
             )
-        group.items.append(Repeat(atom, low, high))
+        repeated = 1 if isinstance(atom, CharSet) else _repeated_size(size, low, high)
+        self.add(group, Repeat(atom, low, high), repeated, quantified)
         group.beyond_re |= inner or beyond
 
     def atom(self) -> Node:
@@ -430,31 +458,6 @@ def _repeat(node: Repeat, written: str) -> str:
     return _exactly(item, node.low) + _at_most(item, node.high - node.low)
 
 
-def _parts(node: Seq | Alt | Repeat) -> "tuple[Node, ...]":
-    if isinstance(node, Seq):
-        return node.items
-    if isinstance(node, Alt):
-        return node.options
-    return (node.item,)
-
-
-def _walk(node: Node) -> tuple[list[Node], list[int]]:
-    """Return the nodes of the tree in breadth-first order, and where the parts of each begin.
-
-    The parts of the node at index ``i`` are at the indices from ``firsts[i]`` on, in order, and
-    every part comes after the node it is part of. The tree is walked in a list, not by
-    recursion, so its depth costs no frames.
-    """
-    nodes = [node]
-    firsts: list[int] = []
-    # The list grows as it is read.
-    for current in nodes:
-        firsts.append(len(nodes))
-        if isinstance(current, Seq | Alt | Repeat):
-            nodes.extend(_parts(current))
-    return nodes, firsts
-
-
 def to_python(node: Node) -> str:
     """Return a pattern that ``re.search`` matches as the profile matches ``node``.
 
@@ -490,161 +493,259 @@ def to_python(node: Node) -> str:
     return "".join(pieces)
 
 
-def depth(node: Node) -> int:
-    """Return the deepest nesting of choices and repetitions in the tree, which ``re`` recurses on.
+def _repeated_size(size: int, low: int, high: int | None) -> int:
+    """Return the instructions of an item of ``size`` instructions, ``low`` to ``high`` times.
 
-    A sequence is not counted: it is written without a group.
+    The item is written ``low`` times, or ``high - low`` times more, each behind an instruction that
+    may skip it. When ``high`` is ``None``, the last copy loops back with one more instruction, and
+    with no copy the item is written once in a loop of two. A copy counts one instruction at least,
+    for the work of writing it out even when it writes nothing.
     """
-    nodes, firsts = _walk(node)
-    deepest: dict[int, int] = {}
-    for index in reversed(range(len(nodes))):
-        current = nodes[index]
-        below = 0
-        if isinstance(current, Seq | Alt | Repeat):
-            first = firsts[index]
-            below = max(
-                (deepest.pop(part) for part in range(first, first + len(_parts(current)))),
-                default=0,
-            )
-        deepest[index] = below + isinstance(current, Alt | Repeat)
-    return deepest[0]
+    copy = max(size, 1)
+    if high is None:
+        return low * copy + 1 if low else size + 2
+    return low * copy + (high - low) * (size + 1)
 
 
-# --- Matching without ``re`` ------------------------------------------------------------------
+# --- Matching ---------------------------------------------------------------------------------
 #
-# A pattern is matched against one text by the relation of each node of its tree: the positions
-# ``q`` at which the node, started at the position ``p``, can end. A relation is a list with one
-# ``int`` for each position from 0 to the length of the text, whose bit ``q`` is set when ``q`` is
-# reached from that position. Each node's relation is computed once, from those of its parts.
+# A pattern is matched by a program, in the manner of Thompson and Pike: the program is a list of
+# instructions, and the text is read once, from left to right, while the set of instructions that
+# wait for the next code point is kept. No instruction enters the set twice at one position, so
+# the work at each position is bounded by the size of the program, and a match takes time that
+# grows with the length of the text times the size of the program, never exponentially.
+#
+# A repetition of one class is the single instruction ``_RUN``, which keeps the counts of the
+# repetitions that reach it as the bits of an ``int``: bit ``k`` set means that the class has been
+# matched ``k`` times. The counts grow by one with each code point read, so they never exceed the
+# length of the text, whatever the count of the pattern.
 
-type _Relation = list[int]
-
-
-def _identity(size: int) -> _Relation:
-    return [1 << position for position in range(size)]
-
-
-def _compose(first: _Relation, then: _Relation) -> _Relation:
-    """Return the relation of ``first`` followed by ``then``."""
-    composed: _Relation = []
-    for row in first:
-        reached = 0
-        # The bits of the row, from position 0 on.
-        for position, bit in enumerate(reversed(bin(row)[2:])):
-            if bit == "1":
-                reached |= then[position]
-        composed.append(reached)
-    return composed
-
-
-def _union(left: _Relation, right: _Relation) -> _Relation:
-    # The relations of one text have the same length: strict or not, zip pairs every row.
-    rows = zip(left, right, strict=True)  # pragma: no mutate - see above
-    return [a | b for a, b in rows]
+_CHAR = 0
+"""One code point of ``sets[pc]``, then on to ``pc + 1``."""
+_RUN = 1
+"""Code points of ``sets[pc]``, from ``lows[pc]`` to ``highs[pc]`` of them, then ``pc + 1``."""
+_SPLIT = 2
+"""On to ``pc + 1`` and to ``targets[pc]``, both."""
+_JUMP = 3
+"""On to ``targets[pc]``."""
+_START = 4
+"""On to ``pc + 1`` at the start of the text only."""
+_END = 5
+"""On to ``pc + 1`` at the end of the text only."""
+_MATCH = 6
+"""The pattern has matched."""
 
 
-def _power(relation: _Relation, count: int) -> _Relation:
-    """Return ``relation`` composed with itself ``count`` times; 0 times is the identity."""
-    result = _identity(len(relation))
-    # By squaring, over the bits of the count from the lowest on.
-    for bit in reversed(bin(count)[2:]):
-        if bit == "1":
-            result = _compose(result, relation)
-        relation = _compose(relation, relation)
-    return result
+@dataclass(frozen=True, slots=True)
+class _Label:
+    """Where the next instruction written is: the target ``number`` names."""
+
+    number: int
 
 
-def _repeated(item: _Relation, low: int, high: int | None) -> _Relation:
-    """Return the relation of ``item`` repeated from ``low`` to ``high`` times.
+@dataclass(frozen=True, slots=True)
+class _Split:
+    """Write a ``_SPLIT`` to the label ``number``."""
 
-    A node never moves back, so a walk of more steps than there are positions stays at least once
-    in place, and every count from the number of positions on reaches the same ones: the counts
-    are bounded by it, which keeps the work within the length of the text whatever they are.
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Jump:
+    """Write a ``_JUMP`` to the label ``number``."""
+
+    number: int
+
+
+type _Task = Node | _Label | _Split | _Jump
+
+
+def _expansion(node: Seq | Alt | Repeat, labels: list[int]) -> list[_Task]:
+    """Return the tasks that write ``node``, in order; ``labels`` holds the next label's number.
+
+    A repetition of anything but a class repeats its item: ``low`` copies, then a loop when it is
+    unbounded, or ``high - low`` copies more, each of which may be skipped.
     """
-    size = len(item)
-    least = min(low, size)
-    most = size if high is None else min(high, size)
-    optional = _power(_union(_identity(size), item), most - least)
-    return _compose(_power(item, least), optional)
-
-
-def _contains(intervals: Intervals, code_point: int) -> bool:
-    index = bisect_right(intervals, (code_point, MAX_CODE_POINT)) - 1
-    return index >= 0 and code_point <= intervals[index][1]
-
-
-def _leaf(node: CharSet | Start | End, text: str) -> _Relation:
-    """Return the relation of a node that has no parts, over ``text``."""
-    size = len(text) + 1
-    if isinstance(node, CharSet):
-        return [
-            1 << (position + 1)
-            if position < len(text) and _contains(node.intervals, ord(text[position]))
-            else 0
-            for position in range(size)
-        ]
-    if isinstance(node, Start):
-        return [1 if position == 0 else 0 for position in range(size)]
-    return [0] * (size - 1) + [1 << (size - 1)]
-
-
-def _combined(node: Seq | Alt | Repeat, parts: list[_Relation], size: int) -> _Relation:
-    """Return the relation of a node from those of its parts, over ``size`` positions."""
     if isinstance(node, Seq):
-        result = _identity(size)
-        for part in parts:
-            result = _compose(result, part)
-        return result
+        return list(node.items)
     if isinstance(node, Alt):
-        result = [0] * size
-        for part in parts:
-            result = _union(result, part)
-        return result
-    return _repeated(parts[0], node.low, node.high)
+        end = _fresh(labels)
+        tasks: list[_Task] = []
+        for option in node.options[:-1]:
+            following = _fresh(labels)
+            tasks.extend((_Split(following), option, _Jump(end), _Label(following)))
+        tasks.extend((node.options[-1], _Label(end)))
+        return tasks
+    item, low, high = node.item, node.low, node.high
+    if high is None:
+        loop = _fresh(labels)
+        if low:
+            # The last copy loops back to itself.
+            return [*[item] * (low - 1), _Label(loop), item, _Split(loop)]
+        out = _fresh(labels)
+        return [_Label(loop), _Split(out), item, _Jump(loop), _Label(out)]
+    tasks = [item] * low
+    for _ in range(high - low):
+        skip = _fresh(labels)
+        tasks.extend((_Split(skip), item, _Label(skip)))
+    return tasks
 
 
-def search_tree(node: Node, text: str) -> bool:
-    """Whether the pattern ``node`` matches some part of ``text``, without ``re`` or recursion.
+def _fresh(labels: list[int]) -> int:
+    # Any step gives labels that differ from one another and from 0, which marks no label.
+    labels[0] += 1  # pragma: no mutate - see above
+    return labels[0]
 
-    The work grows with the size of the tree and, polynomially, with the length of the text; no
-    count of a repetition and no depth of nesting makes it fail.
+
+@dataclass(frozen=True, slots=True)
+class _Program:
+    """The instructions of a pattern; the instruction at ``pc`` is ``ops[pc]`` with its operands.
+
+    ``sets`` are the code points of a ``_CHAR`` or a ``_RUN``, ``lows`` and ``highs`` the counts of
+    a ``_RUN``, ``targets`` where a ``_SPLIT`` or a ``_JUMP`` goes; each is empty or 0 elsewhere.
     """
-    nodes, firsts = _walk(node)
-    relations: dict[int, _Relation] = {}
-    for index in reversed(range(len(nodes))):
-        current = nodes[index]
-        if isinstance(current, Seq | Alt | Repeat):
-            first = firsts[index]
-            parts = [relations.pop(part) for part in range(first, first + len(_parts(current)))]
-            relations[index] = _combined(current, parts, len(text) + 1)
+
+    ops: tuple[int, ...]
+    sets: tuple[Intervals, ...]
+    targets: tuple[int, ...]
+    lows: tuple[int, ...]
+    highs: tuple[int | None, ...]
+
+    def search(self, text: str) -> bool:  # noqa: PLR0912 - one loop: no call at each step
+        """Whether the program matches some part of ``text``.
+
+        A thread is an instruction and, at a ``_RUN``, its counts. A thread starts at the first
+        instruction at each position, so the match is unanchored. At each position the threads are
+        followed to the instructions that wait for a code point (each instruction once), then each
+        of those reads the code point or drops its thread. The loop calls no function of this
+        module, so that a match costs no more than its own steps.
+        """
+        ops, sets, targets, lows, highs = self.ops, self.sets, self.targets, self.lows, self.highs
+        end = len(text)
+        stepped: list[tuple[int, int]] = []
+        # The loop ends at the ``break`` at the end of the text, whatever the range says beyond it.
+        for position in range(end + 1):  # pragma: no mutate - see above
+            threads = [*stepped, (0, 1)]
+            waiting: dict[int, int] = {}
+            seen: set[int] = set()
+            # Each instruction but a run is followed once, a run once more as it may end, and each
+            # pushes two threads at most: a closure that takes longer (a defect) is stopped here.
+            budget = len(threads) + 3 * len(ops)  # pragma: no mutate - see above
+            while threads:
+                budget -= 1  # pragma: no mutate - see the budget above
+                if budget < 0:  # pragma: no mutate - see the budget above
+                    raise RuntimeError("no progress")  # pragma: no mutate - see the budget above
+                pc, counts = threads.pop()
+                op = ops[pc]
+                if op == _RUN:
+                    before = waiting.get(pc, 0)
+                    after = before | counts
+                    waiting[pc] = after
+                    # The run may end once a count reaches the least: followed when one first does.
+                    if before.bit_length() <= lows[pc] < after.bit_length():
+                        threads.append((pc + 1, 1))
+                elif pc not in seen:
+                    seen.add(pc)
+                    if op == _MATCH:
+                        return True
+                    if op == _CHAR:
+                        waiting[pc] = 1  # pragma: no mutate - the counts of a _CHAR are not read
+                    elif op == _SPLIT:
+                        threads.extend(((pc + 1, 1), (targets[pc], 1)))
+                    elif op == _JUMP:
+                        threads.append((targets[pc], 1))
+                    elif (op == _START and position == 0) or (op == _END and position == end):
+                        threads.append((pc + 1, 1))
+            if position == end:
+                break
+            code_point = ord(text[position])
+            stepped = []
+            for pc, counts in waiting.items():
+                index = bisect_right(sets[pc], (code_point, MAX_CODE_POINT)) - 1
+                if index < 0 or code_point > sets[pc][index][1]:
+                    continue
+                if ops[pc] == _CHAR:
+                    stepped.append((pc + 1, 1))
+                    continue
+                # One more of the class: every count grows by one. The counts were at most the
+                # most, so only the count one beyond it can be there now, and it is dropped. In an
+                # unbounded run, a count from the least on can do whatever a smaller one can, so
+                # once there is one the counts stand still.
+                grown = counts << 1
+                high = highs[pc]
+                if high is None:
+                    # Only memory: counts left to grow give the same answers.
+                    if counts >> lows[pc]:  # pragma: no mutate - see above
+                        grown = counts
+                elif grown >> (high + 1):
+                    grown ^= 1 << (high + 1)
+                stepped.append((pc, grown))
+        return False
+
+
+def compile_program(tree: Node) -> _Program:
+    """Return the program of ``tree``, written from a list of tasks, without recursion."""
+    ops: list[int] = []
+    sets: list[Intervals] = []
+    goes: list[int] = []
+    lows: list[int] = []
+    highs: list[int | None] = []
+    where: dict[int, int] = {}
+    labels = [0]  # pragma: no mutate - labels count up from it; any start but -1 gives no 0
+    pending: list[_Task] = [tree]
+    while pending:
+        task = pending.pop()
+        if isinstance(task, _Label):
+            where[task.number] = len(ops)
+            continue
+        intervals: Intervals = ()
+        high: int | None = None
+        op, label, low = _CHAR, 0, 0
+        if isinstance(task, _Split | _Jump):
+            op, label = (_SPLIT if isinstance(task, _Split) else _JUMP), task.number
+        elif isinstance(task, Start | End):
+            op = _START if isinstance(task, Start) else _END
+        elif isinstance(task, CharSet):
+            intervals = task.intervals
+        elif isinstance(task, Repeat) and isinstance(task.item, CharSet):
+            op, intervals, low, high = _RUN, task.item.intervals, task.low, task.high
         else:
-            relations[index] = _leaf(current, text)
-    return any(relations[0])
+            pending.extend(reversed(_expansion(task, labels)))
+            continue
+        ops.append(op)
+        sets.append(intervals)
+        goes.append(label)
+        lows.append(low)
+        highs.append(high)
+    ops.append(_MATCH)
+    sets.append(())
+    goes.append(0)  # pragma: no mutate - no label: any false value reads as none
+    lows.append(0)
+    highs.append(None)
+    targets = tuple(where[label] if label else 0 for label in goes)
+    return _Program(tuple(ops), tuple(sets), targets, tuple(lows), tuple(highs))
 
 
 @dataclass(frozen=True, slots=True)
 class PortablePattern:
     """A pattern of the subset, compiled with the profile's meaning.
 
-    ``python`` is the pattern for ``re``; it is compiled when the tree is no deeper than
-    ``RE_DEPTH``, and a deeper tree is matched by ``search_tree``.
+    ``program`` matches it. ``python`` is the same pattern written for ``re``: the reference of its
+    meaning, against which the tests compare the program; it is never used to match, since ``re``
+    takes exponential time on some patterns.
     """
 
     source: str
     tree: Node
     python: str
-    _compiled: "re.Pattern[str] | None" = field(repr=False, compare=False)
+    program: _Program = field(repr=False, compare=False)
 
     def search(self, text: str) -> bool:
         """Whether the pattern matches some part of ``text``: the profile's unanchored match."""
-        if self._compiled is None:
-            return search_tree(self.tree, text)
-        return self._compiled.search(text) is not None
+        return self.program.search(text)
 
 
 def compile_portable(pattern: str) -> PortablePattern:
     """Return ``pattern`` compiled; raise ``NotPortableError`` when it is outside the subset."""
     tree = parse_portable(pattern)
-    python = to_python(tree)
-    compiled = re.compile(python) if depth(tree) <= RE_DEPTH else None
-    return PortablePattern(pattern, tree, python, compiled)
+    return PortablePattern(pattern, tree, to_python(tree), compile_program(tree))

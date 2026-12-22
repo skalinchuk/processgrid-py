@@ -7,19 +7,14 @@ import pytest
 from processgrid.core.schema.regex import (
     ANY_BUT_LINE_TERMINATORS,
     DIGITS,
-    RE_DEPTH,
+    MAX_PROGRAM,
     SPACE,
     WORD,
     PortablePattern,
-    _compose,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
     _Parser,  # pyright: ignore[reportPrivateUsage] - the guard against a parser that is stuck
-    _power,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
-    _repeated,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
-    _union,  # pyright: ignore[reportPrivateUsage] - the steps of matching by the tree
     compile_portable,
-    depth,
+    compile_program,
     parse_portable,
-    search_tree,
     to_python,
 )
 from processgrid.core.schema.regex_syntax import (
@@ -27,6 +22,7 @@ from processgrid.core.schema.regex_syntax import (
     Alt,
     CharSet,
     End,
+    Node,
     NotPortableError,
     Repeat,
     Seq,
@@ -358,6 +354,9 @@ def test_the_sets_of_the_class_escapes() -> None:
 
 def test_an_empty_set_matches_nothing() -> None:
     assert to_python(CharSet(())) == "(?!)"
+    assert (
+        to_python(CharSet(((0x61, 0x62), (0x64, 0x64)))) == "[\\U00000061-\\U00000062\\U00000064]"
+    )
     assert re.search(to_python(Seq((CharSet(()),))), "abc") is None
 
 
@@ -511,22 +510,26 @@ def nested(kind: str, depth: int) -> str:
     return opening * depth + middle + closing * depth
 
 
-def matched(compiled: PortablePattern) -> str:
-    """Return how a compiled pattern is matched: by ``re``, or by its tree."""
-    inner = compiled._compiled  # pyright: ignore[reportPrivateUsage] - the matcher chosen
-    return "tree" if inner is None else "re"
+def size(compiled: PortablePattern) -> int:
+    """Return the number of instructions of the program of a pattern, the final match left out."""
+    return len(compiled.program.ops) - 1
 
 
 @pytest.mark.parametrize("kind", sorted(NESTINGS))
-@pytest.mark.parametrize("deep", [RE_DEPTH, RE_DEPTH + 1, 1000, 10_000])
+@pytest.mark.parametrize("deep", [100, 101, 1000, 10_000])
 def test_groups_nested_to_any_depth_are_read_and_matched(kind: str, deep: int) -> None:
+    if kind == "repeated alternatives":
+        # Counted repetitions nested in one another multiply the program: refused beyond a bound.
+        with pytest.raises(NotPortableError, match=f"more than {MAX_PROGRAM} instructions"):
+            parse_portable("^" + nested(kind, deep) + "$")
+        return
     compiled = compile_portable("^" + nested(kind, deep) + "$")
     assert compiled.search("b" if kind.endswith("alternatives") else "a")
     assert not compiled.search("x")
     assert compiled.search("") is (kind in ("repeated", "optional"))
 
 
-@pytest.mark.parametrize("deep", [1, RE_DEPTH + 1, 1000, 10_000, 100_000])
+@pytest.mark.parametrize("deep", [1, 101, 1000, 10_000, 100_000])
 def test_groups_that_only_group_leave_nothing_in_the_tree(deep: int) -> None:
     letter = CharSet(((0x61, 0x61),))
     assert parse_portable(nested("plain", deep)) == Seq((letter,))
@@ -534,35 +537,29 @@ def test_groups_that_only_group_leave_nothing_in_the_tree(deep: int) -> None:
         (letter, CharSet(((0x62, 0x62),)))
     )
     compiled = compile_portable(nested("plain", deep))
-    assert matched(compiled) == "re"
+    assert size(compiled) == 1
     assert compiled.search("xa")
     assert not compiled.search("x")
 
 
-def test_patterns_deeper_than_re_takes_are_matched_by_their_tree() -> None:
-    assert RE_DEPTH == 100
-    for kind in ("repeated", "optional", "alternatives"):
-        assert depth(parse_portable(nested(kind, RE_DEPTH))) == RE_DEPTH, kind
-        assert matched(compile_portable(nested(kind, RE_DEPTH))) == "re", kind
-        assert depth(parse_portable(nested(kind, RE_DEPTH + 1))) == RE_DEPTH + 1, kind
-        assert matched(compile_portable(nested(kind, RE_DEPTH + 1))) == "tree", kind
-    # A repeated choice counts twice.
-    assert depth(parse_portable(nested("repeated alternatives", 50))) == RE_DEPTH
-    assert matched(compile_portable(nested("repeated alternatives", 51))) == "tree"
-    # A choice and a repetition each count once; a sequence, a class and an anchor not at all.
-    assert depth(parse_portable("^ab[c]$")) == 0
-    assert depth(parse_portable("a|b")) == 1
-    assert depth(parse_portable("(a|b)*c(d|(e|f)g)")) == 2
-    assert depth(parse_portable("(a|b)*c(d|(e|f)*g)")) == 3
-    # An empty option nests nothing.
-    assert depth(parse_portable("(a|)")) == 1
+def test_the_program_grows_with_the_nesting() -> None:
+    # A repetition of a class is one instruction; each level above it adds the same instructions,
+    # none written twice: ``*`` a split and a jump, ``?`` a split, a choice a split and a jump.
+    for kind, step in [("alternatives", 3), ("plain", 0), ("repeated", 2), ("optional", 1)]:
+        sizes = [size(compile_portable(nested(kind, deep))) for deep in (1, 2, 51)]
+        assert sizes[1] - sizes[0] == step, kind
+        assert sizes[2] == sizes[0] + 50 * step, kind
+    # ``{1,3}`` writes its item, a choice of 3 instructions more, three times, the last two behind
+    # a split each: nested, it multiplies.
+    sizes = [size(compile_portable(nested("repeated alternatives", deep))) for deep in (1, 2, 3)]
+    assert sizes == [14, 3 * (14 + 3) + 2, 3 * (53 + 3) + 2]
 
 
-def test_the_depth_counts_open_groups_only() -> None:
-    side_by_side = "(a|b)" * (RE_DEPTH + 1)
-    assert matched(compile_portable(side_by_side)) == "re"
-    assert compile_portable(side_by_side).search("a" * (RE_DEPTH + 1))
-    closed_then_nested = "(a)" + nested("alternatives", RE_DEPTH)
+def test_a_side_by_side_pattern_is_matched() -> None:
+    side_by_side = "(a|b)" * 101
+    assert compile_portable(side_by_side).search("a" * 101)
+    assert not compile_portable(side_by_side).search("a" * 100)
+    closed_then_nested = "(a)" + nested("alternatives", 100)
     assert compile_portable(closed_then_nested).search("ab")
 
 
@@ -579,12 +576,10 @@ def steps(deep: int) -> str:
 
 def test_a_deep_choice_is_matched_by_its_tree() -> None:
     compiled = compile_portable("^" + choices(1000) + "$")
-    assert matched(compiled) == "tree"
     assert compiled.search("a")
     assert compiled.search("l")
     assert not compiled.search("ab")
     walk = compile_portable("^" + steps(300) + "$")
-    assert matched(walk) == "tree"
     assert walk.search("y" * 299 + "x")
     assert walk.search("y" * 300)
     assert not walk.search("y" * 301)
@@ -593,8 +588,8 @@ def test_a_deep_choice_is_matched_by_its_tree() -> None:
 
 def test_the_python_pattern_grows_with_the_pattern_not_with_its_nesting() -> None:
     for kind in NESTINGS:
-        short = len(compile_portable(nested(kind, 10)).python)
-        long = len(compile_portable(nested(kind, 20)).python)
+        short = len(compile_portable(nested(kind, 4)).python)
+        long = len(compile_portable(nested(kind, 8)).python)
         assert long - short == short - len(compile_portable(nested(kind, 0)).python), kind
     assert to_python(Repeat(CharSet(((0x61, 0x61),)), 0, None)) == "(?:[\\U00000061]){0,}"
     assert to_python(Repeat(CharSet(((0x61, 0x61),)), 2, 7)) == "(?:[\\U00000061]){2,7}"
@@ -604,32 +599,10 @@ def test_the_python_pattern_grows_with_the_pattern_not_with_its_nesting() -> Non
     )
     assert to_python(Seq((Start(), Alt((a,)), End()))) == "\\A(?:[\\U00000061])\\Z"
     # The pattern of a deep tree is written in time and length that grow with the tree only.
-    assert len(compile_portable(nested("repeated alternatives", 10_000)).python) < 10**6
-
-
-# A relation lists, for each position, the positions a node started there can end at, as bits.
-SHIFT = [0b0010, 0b0100, 0b1000, 0]
-"""One step forward, as a code point that every position has: 0 to 1, 1 to 2, 2 to 3."""
-
-
-def test_relations_compose_union_and_repeat() -> None:
-    assert _compose([0b011, 0b100, 0], [0b010, 0b100, 0b001]) == [0b110, 0b001, 0]
-    assert _union([0b01, 0, 0b10], [0b10, 0, 0b10]) == [0b11, 0, 0b10]
-    either = _union(SHIFT, [0b0001, 0b0010, 0b0100, 0b1000])
-    assert _power(SHIFT, 0) == [0b0001, 0b0010, 0b0100, 0b1000]
-    assert _power(SHIFT, 1) == SHIFT
-    assert _power(SHIFT, 2) == [0b0100, 0b1000, 0, 0]
-    assert _power(SHIFT, 3) == [0b1000, 0, 0, 0]
-    assert _power(either, 2) == [0b0111, 0b1110, 0b1100, 0b1000]
-    assert _power(either, 5) == [0b1111, 0b1110, 0b1100, 0b1000]
-    # From 1 to 2 steps; at least 2; any number; and counts past the positions alike.
-    assert _repeated(SHIFT, 1, 2) == [0b0110, 0b1100, 0b1000, 0]
-    assert _repeated(SHIFT, 2, None) == [0b1100, 0b1000, 0, 0]
-    assert _repeated(SHIFT, 0, None) == [0b1111, 0b1110, 0b1100, 0b1000]
-    assert _repeated(SHIFT, 3, 3) == [0b1000, 0, 0, 0]
-    assert _repeated(SHIFT, 4, 2**63) == [0, 0, 0, 0]
-    assert _repeated(either, 2**63, 2**63) == [0b1111, 0b1110, 0b1100, 0b1000]
-    assert _repeated(either, 0, 1) == either
+    deep: Node = CharSet(((0x62, 0x62),))
+    for _ in range(10_000):
+        deep = Repeat(Alt((a, deep)), 1, 3)
+    assert len(to_python(deep)) < 10**6
 
 
 # The tree is matched as ``re`` matches the pattern written from it.
@@ -675,15 +648,19 @@ TREE_TRIPLES = [
 @pytest.mark.parametrize(("pattern", "text", "matches"), TREE_TRIPLES)
 def test_the_tree_is_matched_as_re_matches_it(pattern: str, text: str, matches: bool) -> None:
     compiled = compile_portable(pattern)
-    assert matched(compiled) == "re"
     assert compiled.search(text) is matches
-    assert search_tree(compiled.tree, text) is matches
+    assert (re.search(compiled.python, text) is not None) is matches
 
 
-def test_a_pattern_re_takes_is_searched_by_re() -> None:
+def test_a_pattern_is_searched_by_its_program() -> None:
     compiled = compile_portable("a")
-    # Stand-in for the compiled pattern, which the tree of "a" does not match: the one used.
-    other = PortablePattern(compiled.source, compiled.tree, compiled.python, re.compile("b"))
+    # Stand-in for the program, which the tree of "a" does not match: the one used.
+    other = PortablePattern(
+        compiled.source,
+        compiled.tree,
+        compiled.python,
+        compile_program(Seq((CharSet(((0x62, 0x62),)),))),
+    )
     assert other.search("b")
     assert not other.search("a")
 
@@ -691,8 +668,7 @@ def test_a_pattern_re_takes_is_searched_by_re() -> None:
 @pytest.mark.parametrize(("pattern", "text", "matches"), TREE_TRIPLES)
 def test_a_deep_tree_is_matched_by_the_same_rules(pattern: str, text: str, matches: bool) -> None:
     # The pattern inside choices deeper than re takes, each with an option no text matches.
-    deep = compile_portable("(?:Z|" * (RE_DEPTH + 1) + pattern + ")" * (RE_DEPTH + 1))
-    assert matched(deep) == "tree"
+    deep = compile_portable("(?:Z|" * 101 + pattern + ")" * 101)
     assert deep.search(text) is matches
 
 
@@ -727,14 +703,19 @@ def test_a_count_up_to_the_limit_of_re_is_written_once() -> None:
         (f"((a{{{BEYOND_RE}}})b*){{{BEYOND_RE}}}", 19),
         (f"((a{{{BEYOND_RE}}}|c)b?){{{BEYOND_RE}}}", 21),
         (f"((a{{0,{BEYOND_RE}}})|b)c{{0}}(d){{{BEYOND_RE}}}(e{{{BEYOND_RE}}})+", -1),
-        (f"(a{{{BEYOND_RE - 1}}}){{{BEYOND_RE}}}", -1),
-        (f"(a{{{BEYOND_RE}}}){{{BEYOND_RE - 1}}}", -1),
-        (f"(a{{{BEYOND_RE - 1},}}){{{BEYOND_RE}}}", -1),
+        # Refused, but for the size of their programs: -2.
+        (f"(a{{{BEYOND_RE - 1}}}){{{BEYOND_RE}}}", -2),
+        (f"(a{{{BEYOND_RE}}}){{{BEYOND_RE - 1}}}", -2),
+        (f"(a{{{BEYOND_RE - 1},}}){{{BEYOND_RE}}}", -2),
     ],
 )
 def test_a_count_beyond_re_does_not_repeat_another(pattern: str, offset: int) -> None:
-    if offset < 0:
+    if offset == -1:
         assert compile_portable(pattern).python
+        return
+    if offset == -2:
+        with pytest.raises(NotPortableError, match=f"more than {MAX_PROGRAM} instructions"):
+            parse_portable(pattern)
         return
     with pytest.raises(NotPortableError) as raised:
         parse_portable(pattern)
@@ -792,3 +773,189 @@ def test_counts_are_compared_as_written(bounds: str, reason: str | None) -> None
 )
 def test_counts_in_order_are_accepted(bounds: str) -> None:
     assert parse_portable(f"a{{{bounds}}}") is not None
+
+
+# --- The program and its bound ------------------------------------------------------------------
+
+TOO_LARGE = f"the pattern needs more than {MAX_PROGRAM} instructions to match from here on,"
+"""How a pattern beyond the bound is refused."""
+
+
+@pytest.mark.parametrize(
+    ("pattern", "instructions"),
+    [
+        ("", 0),
+        ("ab", 2),
+        ("^a$", 3),
+        ("a|b|c", 7),
+        ("(?:a|)", 3),
+        ("a{0}", 1),
+        ("[ab]{2,9}", 1),
+        ("a{4294967296}", 1),
+        ("(?:ab)*", 4),
+        ("(?:ab){0,}", 4),
+        ("(?:ab)+", 3),
+        ("(?:ab){3,}", 7),
+        ("(?:ab)?", 3),
+        ("(?:ab){2}", 4),
+        ("(?:ab){1,3}", 8),
+        ("(?:ab){0}", 0),
+        ("(^)*", 3),
+        # An item of no instructions writes none, and counts one a copy towards the bound.
+        ("(?:){5}", 0),
+        ("(?:)*", 2),
+        ("(?:){0,2}", 2),
+    ],
+)
+def test_the_size_of_a_program(pattern: str, instructions: int) -> None:
+    assert size(compile_portable(pattern)) == instructions
+
+
+@pytest.mark.parametrize(
+    ("accepted", "refused", "offset"),
+    [
+        # A repetition at the bound, and one past it: refused at its quantifier.
+        (f"(?:ab){{{MAX_PROGRAM // 2}}}", f"(?:ab){{{MAX_PROGRAM // 2 + 1}}}", 6),
+        (f"(?:ab){{0,{MAX_PROGRAM // 3}}}", f"(?:ab){{0,{MAX_PROGRAM // 3 + 1}}}", 6),
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1},}}", f"(?:ab){{{MAX_PROGRAM // 2},}}", 6),
+        (f"(?:){{{MAX_PROGRAM}}}", f"(?:){{{MAX_PROGRAM + 1}}}", 4),
+        # The loop of an unbounded repetition: one instruction after its copies, two with none.
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1},}}a", f"(?:ab){{{MAX_PROGRAM // 2 - 1},}}ab", 15),
+        (
+            f"(?:ab){{{MAX_PROGRAM // 2 - 2}}}(?:ab)*",
+            f"(?:ab){{{MAX_PROGRAM // 2 - 2}}}(?:ab)*a",
+            20,
+        ),
+        # A term after a repetition, at its own offset: a class, an anchor, a group.
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}ab", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}abc", 15),
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a$", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a^$", 15),
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}(?:ab)", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}(?:abc)", 13),
+        # An option after one at the bound: the split and the jump count too.
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}|", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}|a", 14),
+        (
+            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 2}}}|ab)",
+            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 2}}}|abc)",
+            19,
+        ),
+        # A repetition of a class is one instruction.
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a*b", f"(?:ab){{{MAX_PROGRAM // 2 - 1}}}a*bc", 16),
+        # The options so far all count.
+        (f"(?:ab){{{MAX_PROGRAM // 2 - 3}}}|a|a", f"(?:ab){{{MAX_PROGRAM // 2 - 3}}}|a|ab", 17),
+        # A loop over a large item counts the item.
+        (
+            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 1}}})*",
+            f"(?:(?:ab){{{MAX_PROGRAM // 2 - 1}}})*a",
+            18,
+        ),
+        (
+            f"(?:(?:(?:ab){{{MAX_PROGRAM // 4 - 2}}})*){{2}}",
+            f"(?:(?:(?:ab){{{MAX_PROGRAM // 4}}})*){{2}}",
+            22,
+        ),
+        # Nested repetitions multiply.
+        ("(?:(?:ab){400}){250}", "(?:(?:ab){400}){251}", 15),
+    ],
+)
+def test_a_program_beyond_the_bound_is_refused(accepted: str, refused: str, offset: int) -> None:
+    assert size(compile_portable(accepted)) <= MAX_PROGRAM
+    with pytest.raises(NotPortableError) as raised:
+        parse_portable(refused)
+    assert raised.value.position == offset
+    assert raised.value.reason == TOO_LARGE + " which this engine does not support"
+
+
+def test_the_instructions_of_a_program() -> None:
+    char, run, split, jump, start, end, match = range(7)
+    a, b = ((0x61, 0x61),), ((0x62, 0x62),)
+    program = compile_program(parse_portable("^(?:a|b)+a{2,}$"))
+    assert program.ops == (start, split, char, jump, char, split, run, end, match)
+    assert program.targets == (0, 4, 0, 5, 0, 1, 0, 0, 0)
+    assert program.sets == ((), (), a, (), b, (), a, (), ())
+    assert program.lows == (0, 0, 0, 0, 0, 0, 2, 0, 0)
+    assert program.highs == (None, None, None, None, None, None, None, None, None)
+    counted = compile_program(parse_portable("(?:ab){1,2}a{3}"))
+    assert counted.ops == (char, char, split, char, char, run, match)
+    assert counted.targets == (0, 0, 5, 0, 0, 0, 0)
+    assert (counted.lows[5], counted.highs[5]) == (3, 3)
+    star = compile_program(parse_portable("(?:ab)*"))
+    assert star.ops == (split, char, char, jump, match)
+    assert star.targets == (4, 0, 0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "matching", "not_matching"),
+    [
+        # Counts beyond the most are dropped; at the most, nothing is.
+        ("^a{2,4}$", ["aa", "aaa", "aaaa"], ["", "a", "aaaaa", "aaaaaaaa"]),
+        ("^a{2,4}b", ["aab", "aaaab"], ["ab", "aaaaab"]),
+        ("^a{0}b", ["b"], ["ab"]),
+        ("^a{1}b", ["ab"], ["b", "aab"]),
+        # Counts from the least on are kept as one, and go on alike.
+        ("^a{2,}b", ["aab", "aaab", "a" * 40 + "b"], ["b", "ab", "aa"]),
+        ("^a{3,}$", ["aaa", "a" * 9], ["aa"]),
+        ("^a{0,}b", ["b", "aaab"], ["aaa"]),
+        ("^.{1,}$", ["a", "abc"], ["", "a\n"]),
+        # A run that a thread reaches again at the same position, with other counts.
+        ("a+b", ["ab", "xaab"], ["a", "b"]),
+        ("a{2}b", ["aab", "aaab"], ["ab", "aba"]),
+        ("(?:a|b)c{2,3}", ["acc", "bccc", "xbcc"], ["ac", "bcbc"]),
+        ("^(?:ab?){2}$", ["aa", "aba", "abab"], ["a", "abb"]),
+        # A count no text reaches.
+        (f"a{{{2**63}}}", [], ["a" * 100]),
+        (f"^a{{0,{2**63}}}$", ["", "a" * 100], ["b"]),
+        # Anchors at the start, at the end, and both on an empty text.
+        ("^|$", ["", "ab"], []),
+        ("$", ["", "a"], []),
+        ("a^", [], ["a", "aa"]),
+        ("$a", [], ["a"]),
+        ("^$", [""], ["a"]),
+        ("a$|^b", ["ba", "bc", "ca"], ["ab", "cb"]),
+        ("a*b", ["b", "aab"], ["a", ""]),
+    ],
+)
+def test_the_program_reads_runs_and_anchors(
+    pattern: str, matching: list[str], not_matching: list[str]
+) -> None:
+    compiled = compile_portable(pattern)
+    for text in matching:
+        assert compiled.search(text), text
+        assert re.search(compiled.python, text), text
+    for text in not_matching:
+        assert not compiled.search(text), text
+        assert not re.search(compiled.python, text), text
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text", "matches"),
+    [
+        ("^a{3}$", "aaa", True),
+        ("^a{3}$", "aa", False),
+        ("^a{3}$", "aaaa", False),
+        ("^a{0,2}b", "aab", True),
+        ("^a{0,2}b", "aaab", False),
+        ("^a{2,}b", "ab", False),
+        ("^a{2,}b", "aaaaab", True),
+        ("^(?:a{2}b)*$", "aabaab", True),
+        ("^(?:a{2}b)*$", "aabab", False),
+        ("^(?:a{1,2}|b)+$", "abaab", True),
+        ("x[^a]{0,1}y", "xay", False),
+        ("x[^a]{0,1}y", "xby", True),
+        ("^(?:a|ab)(?:c|bcd)$", "abcd", True),
+        ("^(?:a|ab)(?:c|bcd)$", "abc", True),
+        ("^(?:a|ab)(?:c|bcd)$", "abd", False),
+        ("a(?:b{0}|c)", "ab", True),
+        ("^a{0}$", "a", False),
+        ("^a{2}?$", "", False),
+    ],
+)
+def test_the_program_matches_counts_and_choices(pattern: str, text: str, matches: bool) -> None:
+    assert compile_portable(pattern).search(text) is matches
+    assert (re.search(to_python(parse_portable(pattern)), text) is not None) is matches
+
+
+def test_a_pattern_that_re_backtracks_on_is_matched_at_once() -> None:
+    # ``re`` takes tens of seconds on the first: every way of leaving out 30 optional letters.
+    assert compile_portable("^(?:a?){30}a{30}$").search("a" * 30)
+    assert not compile_portable("^(?:a?){30}a{30}$").search("a" * 29)
+    assert compile_portable("^(?:a?){30}a{30}$").search("a" * 60)
+    assert not compile_portable("^(?:a?){30}a{30}$").search("a" * 61)

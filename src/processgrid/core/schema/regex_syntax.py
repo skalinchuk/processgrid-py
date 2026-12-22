@@ -1,9 +1,10 @@
 """The syntax tree of a portable regular expression (the type profile's portable subset).
 
-``processgrid.core.schema.regex`` parses a pattern into this tree and compiles it to Python's
-``re``; pattern inclusion builds automata from it. Every construct of the subset reduces to these
-nodes: a literal, ``.``, an escape and a class are each one ``CharSet``; a group is its content;
-every quantifier, lazy or greedy, is a ``Repeat``, since both forms accept the same strings.
+``processgrid.core.schema.regex`` parses a pattern into this tree and compiles it to a program
+that matches it; pattern inclusion builds automata from it. Every construct of the subset reduces
+to these nodes: a literal, ``.``, an escape and a class are each one ``CharSet``; a group is its
+content; every quantifier, lazy or greedy, is a ``Repeat``, since both forms accept the same
+strings.
 """
 
 from dataclasses import dataclass
