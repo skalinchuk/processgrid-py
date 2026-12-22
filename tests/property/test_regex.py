@@ -1,9 +1,11 @@
 """Laws of portable regular expressions."""
 
-from hypothesis import given
+import re
+
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from processgrid.core.schema.regex import compile_portable, search_tree
+from processgrid.core.schema.regex import compile_portable
 
 SYNTAX = frozenset("^$\\.*+?()[]{}|/")
 
@@ -33,21 +35,71 @@ def test_dot_star_matches_a_text_without_line_terminators(text: str) -> None:
     assert whole.search(text) is not any(char in "\n\r\u2028\u2029" for char in text)
 
 
-def _composed(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
-    """Patterns made of smaller ones: sequences, choices and repetitions of every form."""
-    quantifiers = st.sampled_from(["*", "+", "?", "{0}", "{2}", "{0,2}", "{1,}", "{2,4}", "{3,}"])
-    return (
-        st.lists(inner, min_size=2, max_size=3).map("".join)
-        | st.lists(inner, min_size=2, max_size=3).map(lambda options: f"({'|'.join(options)})")
-        | st.tuples(inner, quantifiers).map(lambda pair: f"(?:{pair[0]}){pair[1]}")
+_QUANTIFIERS = ["*", "+", "?", "{0}", "{1}", "{2}", "{0,1}", "{0,2}", "{1,3}", "{2,}", "{0,}"]
+"""Every form of quantifier: ``*``, ``+``, ``?``, ``{m}``, ``{m,}`` and ``{m,n}``."""
+
+_ATOMS = [
+    *"ab1 .",
+    "",
+    "^",
+    "$",
+    "\\.",
+    "\\n",
+    "\\x61",
+    "\\u0062",
+    "\\d",
+    "\\D",
+    "\\w",
+    "\\W",
+    "\\s",
+    "\\S",
+    "[ab]",
+    "[^a]",
+    "[a-c1]",
+    "[^\\s\\d]",
+    "[-a]",
+    "[\\w.]",
+]
+"""Literals, escapes, classes and anchors: ``^`` and ``$`` are repeated only inside a group."""
+
+
+_GROUPS = st.sampled_from(["(", "(?:"])
+_QUANTIFIED = st.tuples(st.sampled_from(_QUANTIFIERS), st.booleans()).map(
+    lambda pair: pair[0] + ("?" if pair[1] else "")
+)
+"""A quantifier, greedy or lazy."""
+
+
+def _joined(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
+    """Patterns made of smaller ones without a quantifier: sequences and groups of options."""
+    return st.lists(inner, min_size=2, max_size=3).map("".join) | st.tuples(
+        _GROUPS, st.lists(inner, min_size=2, max_size=3)
+    ).map(lambda pair: f"{pair[0]}{'|'.join(pair[1])})")
+
+
+def _quantified(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
+    """``inner`` alone, or in a group with a quantifier."""
+    return inner | st.tuples(_GROUPS, inner, _QUANTIFIED).map(
+        lambda parts: f"{parts[0]}{parts[1]}){parts[2]}"
     )
 
 
-_atoms = st.sampled_from(["a", "b", ".", "[ab]", "[^a]", "\\n", "^", "$", "", "\\d"])
-_patterns = st.recursive(_atoms, _composed, max_leaves=8)
+def _nested(inner: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
+    """Patterns of ``inner`` joined, with one more level of quantifiers at most."""
+    quantified = _quantified(inner)
+    return quantified | _joined(quantified)
 
 
-@given(_patterns, st.text("ab1\n", max_size=8))
-def test_the_tree_is_matched_as_re_matches_it(pattern: str, text: str) -> None:
+# Quantifiers are nested two deep at most: deeper, ``re`` can take minutes on a text of ten
+# characters, while the matcher under test does not.
+_patterns = _nested(_nested(st.sampled_from(_ATOMS) | _joined(st.sampled_from(_ATOMS))))
+_texts = st.text(st.sampled_from("ab1 .\n\r\u2028_-"), max_size=10)
+
+
+@settings(max_examples=2000)
+@given(_patterns, _texts)
+def test_the_program_matches_as_re_matches_the_same_meaning(pattern: str, text: str) -> None:
+    # The pattern written for ``re`` from the tree is the reference of the profile's meaning; the
+    # patterns and texts are small, so that ``re`` takes no long time on them.
     compiled = compile_portable(pattern)
-    assert search_tree(compiled.tree, text) is compiled.search(text), (pattern, text)
+    assert compiled.search(text) is (re.search(compiled.python, text) is not None), (pattern, text)
