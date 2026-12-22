@@ -58,6 +58,8 @@ A breaking change is marked by `!` or by a `BREAKING CHANGE:` footer.
 `release/check.sh commits [<range>]` fails on any other message; the [commits workflow](../.github/workflows/commits.yml) runs it on every pull request and push to `main`.
 Merge commits are not linted.
 
+**Accepted subjects.** [`accepted-subjects.txt`](accepted-subjects.txt), when it exists, lists commits whose subjects are longer than the limit and were made before the limit was checked when a commit is made; the history is not rewritten to shorten them. It holds one full commit hash per line, after a header of `#` lines that says why. `release/check.sh commits` exempts exactly the listed commits from the length rule, and from no other rule: a listed subject with another fault still fails. It prints how many subjects of the range it accepted and how many the file lists, and it fails, before linting anything, when the file lists no commit or has a line that is not a full commit hash or a hash listed twice, and when a listed commit is stale: not in the history of the end of the range (`HEAD` by default), or with a subject no longer over the limit. A commit before the start of the range, such as one before the last release, stays listed; it is in the history, and is not counted. The file is never extended to let a new commit through: a new commit meets the limit, and without the file every subject must.
+
 ## Changelog
 
 `release/check.sh changelog [<from>] [<to>]` prints the section of a release in Markdown, from the commits: breaking changes, features, fixes, performance and reverts.

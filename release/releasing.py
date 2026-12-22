@@ -98,31 +98,115 @@ def commits(revision_range: str) -> list[Commit]:
     return result
 
 
-def lint_subject(subject: str, limit: int) -> str | None:
-    """Return why a subject is not a conventional commit, or ``None``."""
+def lint_subject(subject: str, limit: int, *, accepted: bool = False) -> str | None:
+    """Return why a subject is not a conventional commit, or ``None``.
+
+    An ``accepted`` subject is exempt from the length rule, and from no other.
+    """
     match = SUBJECT.match(subject)
     if match is None:
         return "not '<type>(<scope>)!: <subject>' (scope and ! optional)"
     if match.group("type") not in TYPES:
         return f"type '{match.group('type')}' is not one of {', '.join(TYPES)}"
-    if len(subject) > limit:
+    if len(subject) > limit and not accepted:
         return f"subject is {len(subject)} characters, more than {limit}"
     if subject.endswith("."):
         return "subject ends with a period"
     return None
 
 
+ACCEPTED_SUBJECTS = Path(__file__).resolve().parent / "accepted-subjects.txt"
+FULL_HASH = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+def accepted_subjects(path: Path) -> list[str] | None:
+    """Return the commits listed in ``path``, or ``None`` when there is no such file.
+
+    One full commit hash per line; blank lines and lines that start with ``#`` are
+    left out. A file that lists no commit, a line that is not a full hash and a hash
+    listed twice are errors.
+    """
+    if not path.exists():
+        return None
+    hashes: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if not FULL_HASH.match(text):
+            message = f"{path.name}:{number}: {text!r} is not a full commit hash"
+            raise ReleaseError(message)
+        if text in hashes:
+            message = f"{path.name}:{number}: {text} is listed twice"
+            raise ReleaseError(message)
+        hashes.append(text)
+    if not hashes:
+        message = f"{path.name} lists no commit; remove the file when none is accepted"
+        raise ReleaseError(message)
+    return hashes
+
+
+def range_tip(revision_range: str) -> str:
+    """Return the revision whose history a range is part of: its end, or ``HEAD``."""
+    _, dots, end = revision_range.rpartition("..")
+    if not dots:
+        return revision_range
+    return end.removeprefix(".") or "HEAD"
+
+
+def stale_acceptances(hashes: list[str], tip: str, limit: int) -> list[str]:
+    """Say why each listed commit no longer needs its exception, if any does."""
+    problems: list[str] = []
+    for sha in hashes:
+        done = subprocess.run(  # noqa: S603 -- git with fixed arguments
+            ["git", "merge-base", "--is-ancestor", sha, tip],  # noqa: S607 -- git from PATH
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            problems.append(f"  {sha}: not a commit in the history of {tip}")
+            continue
+        subject = git("log", "-1", "--format=%s", sha).rstrip("\n")
+        if len(subject) <= limit:
+            problems.append(
+                f"  {sha}: its subject is {len(subject)} characters, within {limit};"
+                " the exception is stale"
+            )
+    return problems
+
+
 def cmd_commits(args: list[str]) -> int:
     """Lint every commit of a range."""
     revision_range = args[0]
     limit = int(os.environ.get("COMMIT_SUBJECT_MAX", "72"))
+    listed = accepted_subjects(ACCEPTED_SUBJECTS)
+    accepted = set(listed or [])
+    if listed is not None:
+        stale = stale_acceptances(listed, range_tip(revision_range), limit)
+        if stale:
+            print(*stale, sep="\n")
+            print(
+                f"commits: FAIL ({len(stale)} of the {len(listed)} commits listed in"
+                f" {ACCEPTED_SUBJECTS.name} need no exception)"
+            )
+            return 1
     found = commits(revision_range)
     bad = 0
+    exempted = 0
     for commit in found:
-        problem = lint_subject(commit.subject, limit)
+        exempt = commit.sha in accepted
+        problem = lint_subject(commit.subject, limit, accepted=exempt)
         if problem:
             bad += 1
             print(f"  {commit.sha[:12]} {commit.subject!r}: {problem}")
+        elif exempt and len(commit.subject) > limit:
+            exempted += 1
+    if listed is not None:
+        print(
+            f"commits: {exempted} subject(s) over {limit} characters accepted,"
+            f" as listed in {ACCEPTED_SUBJECTS.name} ({len(listed)} listed)"
+        )
     if bad:
         print(
             f"commits: FAIL ({bad} of {len(found)} not conventional"
