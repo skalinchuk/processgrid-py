@@ -886,10 +886,13 @@ def test_a_program_beyond_the_bound_is_portable_and_not_matched(accepted: str, b
     assert not isinstance(raised.value, NotPortableError)
     with pytest.raises(PatternTooLargeError):
         compile_program(compiled.tree)
+    with pytest.raises(PatternTooLargeError):
+        assert compiled.python
+    assert within.python
 
 
 def test_a_repetition_of_an_empty_item_needs_no_instruction_whatever_its_count() -> None:
-    for pattern in [f"^(?:){{{MAX_PROGRAM + 1}}}$", "^(?:(?:){99999999}){99999999}$"]:
+    for pattern in [f"^(?:){{{MAX_PROGRAM + 1}}}$", f"^(?:(?:){{300}}){{{MAX_PROGRAM + 1}}}$"]:
         compiled = compile_portable(pattern)
         assert size(compiled) == 2
         assert compiled.search("")
@@ -932,6 +935,12 @@ def test_the_instructions_of_a_program() -> None:
         ("a{2}b", ["aab", "aaab"], ["ab", "aba"]),
         ("(?:a|b)c{2,3}", ["acc", "bccc", "xbcc"], ["ac", "bcbc"]),
         ("^(?:ab?){2}$", ["aa", "aba", "abab"], ["a", "abb"]),
+        # Large counts on long texts: the oldest thread reaches the most, and is dropped beyond.
+        ("^a{2,5000}$", ["a" * 5000, "aa"], ["a" * 5001, "a"]),
+        ("^a{4999,5000}b", ["a" * 4999 + "b", "a" * 5000 + "b"], ["a" * 4998 + "b"]),
+        ("a{4999,5000}b", ["a" * 6000 + "b"], ["a" * 4998 + "b", "a" * 6000]),
+        ("^(?:a{1,5000}b)+$", ["ab" * 300, "a" * 5000 + "b" + "ab"], ["a" * 5001 + "b", "b"]),
+        ("^a{0,5000}a{2,}$", ["aa", "a" * 9000], ["a"]),
         # A count no text reaches.
         (f"a{{{2**63}}}", [], ["a" * 100]),
         (f"^a{{0,{2**63}}}$", ["", "a" * 100], ["b"]),

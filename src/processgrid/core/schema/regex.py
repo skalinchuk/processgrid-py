@@ -20,6 +20,7 @@ nesting.
 """
 
 from bisect import bisect_right
+from collections import deque
 from dataclasses import dataclass, field
 
 from processgrid.core.schema.regex_syntax import (
@@ -542,10 +543,14 @@ def _sizes(tree: Node) -> dict[int, int]:
 # the work at each position is bounded by the size of the program, and a match takes time that
 # grows with the length of the text times the size of the program, never exponentially.
 #
-# A repetition of one class is the single instruction ``_RUN``, which keeps the counts of the
-# repetitions that reach it as the bits of an ``int``: bit ``k`` set means that the class has been
-# matched ``k`` times. The counts grow by one with each code point read, so they never exceed the
-# length of the text, whatever the count of the pattern.
+# A repetition of one class is the single instruction ``_RUN``, which keeps the threads inside it as
+# the positions where they entered it, the oldest first, so that the count of each is the distance
+# from there and nothing is written as the counts grow. At each position a run takes in one thread
+# at most, and drops those that have read more than the most from the front, so its work is bounded
+# by a constant, whatever its counts and the length of the text. It keeps one thread for each
+# position since the most (or, unbounded, the least) was last reached, at most one for each code
+# point of the text: the memory of a match grows with the length of the text times the number of
+# runs, and its time with the length of the text times the size of the program.
 
 _CHAR = 0
 """One code point of ``sets[pc]``, then on to ``pc + 1``."""
@@ -584,15 +589,31 @@ class _Jump:
     number: int
 
 
-type _Task = Node | _Label | _Split | _Jump
+@dataclass(frozen=True, slots=True)
+class _Copies:
+    """Write ``item`` ``count`` times, each behind a ``_SPLIT`` that may skip it when ``optional``.
+
+    The copies are written one at a time, so that no list of them is ever made: however large the
+    count, writing it costs no more than the instructions that it writes.
+    """
+
+    item: Node
+    count: int
+    optional: bool
 
 
-def _expansion(node: Seq | Alt | Repeat, labels: list[int]) -> list[_Task]:
+type _Task = Node | _Label | _Split | _Jump | _Copies
+
+
+def _expansion(node: Seq | Alt | Repeat | _Copies, labels: list[int]) -> list[_Task]:
     """Return the tasks that write ``node``, in order; ``labels`` holds the next label's number.
 
     A repetition of anything but a class repeats its item: ``low`` copies, then a loop when it is
-    unbounded, or ``high - low`` copies more, each of which may be skipped.
+    unbounded, or ``high - low`` copies more, each of which may be skipped (``_Copies``). Copies
+    are written one, then the rest.
     """
+    if isinstance(node, _Copies):
+        return _copy(node, labels)
     if isinstance(node, Seq):
         return list(node.items)
     if isinstance(node, Alt):
@@ -608,14 +629,21 @@ def _expansion(node: Seq | Alt | Repeat, labels: list[int]) -> list[_Task]:
         loop = _fresh(labels)
         if low:
             # The last copy loops back to itself.
-            return [*[item] * (low - 1), _Label(loop), item, _Split(loop)]
+            return [_Copies(item, low - 1, optional=False), _Label(loop), item, _Split(loop)]
         out = _fresh(labels)
         return [_Label(loop), _Split(out), item, _Jump(loop), _Label(out)]
-    tasks = [item] * low
-    for _ in range(high - low):
-        skip = _fresh(labels)
-        tasks.extend((_Split(skip), item, _Label(skip)))
-    return tasks
+    return [_Copies(item, low, optional=False), _Copies(item, high - low, optional=True)]
+
+
+def _copy(copies: _Copies, labels: list[int]) -> list[_Task]:
+    """Return the tasks that write the first of ``copies``, then the rest of them."""
+    if copies.count <= 0:
+        return []
+    rest = _Copies(copies.item, copies.count - 1, optional=copies.optional)
+    if not copies.optional:
+        return [copies.item, rest]
+    skip = _fresh(labels)
+    return [_Split(skip), copies.item, _Label(skip), rest]
 
 
 def _fresh(labels: list[int]) -> int:
@@ -638,75 +666,92 @@ class _Program:
     lows: tuple[int, ...]
     highs: tuple[int | None, ...]
 
-    def search(self, text: str) -> bool:  # noqa: PLR0912 - one loop: no call at each step
+    def search(self, text: str) -> bool:  # noqa: PLR0912, PLR0915 - one loop: no call at each step
         """Whether the program matches some part of ``text``.
 
-        A thread is an instruction and, at a ``_RUN``, its counts. A thread starts at the first
-        instruction at each position, so the match is unanchored. At each position the threads are
-        followed to the instructions that wait for a code point (each instruction once), then each
-        of those reads the code point or drops its thread. The loop calls no function of this
-        module, so that a match costs no more than its own steps.
+        A thread is an instruction, or, inside a ``_RUN``, the position where it entered the run. A
+        thread starts at the first instruction at each position, so the match is unanchored. At each
+        position the threads are followed to the instructions that wait for a code point (each
+        instruction once), then each of those reads the code point or drops its threads. The loop
+        calls no function of this module, so that a match costs no more than its own steps.
         """
         ops, sets, targets, lows, highs = self.ops, self.sets, self.targets, self.lows, self.highs
         end = len(text)
-        stepped: list[tuple[int, int]] = []
+        stepped: list[int] = []
+        # The threads inside each run, by the position where each entered it, the oldest first:
+        # ``position - entered`` is the count of the class it has read.
+        runs: dict[int, deque[int]] = {}
         # The loop ends at the ``break`` at the end of the text, whatever the range says beyond it.
         for position in range(end + 1):  # pragma: no mutate - see above
-            threads = [*stepped, (0, 1)]
-            waiting: dict[int, int] = {}
+            threads = [*stepped, 0]
+            # A run may end where its oldest thread has read the least of its count: the others
+            # have read fewer, and none has read more than the most (they are dropped before).
+            threads.extend(
+                pc + 1 for pc, entered in runs.items() if position - entered[0] >= lows[pc]
+            )
+            waiting: list[int] = []
             seen: set[int] = set()
-            # Each instruction but a run is followed once, a run once more as it may end, and each
-            # pushes two threads at most: a closure that takes longer (a defect) is stopped here.
+            # Each instruction is followed once and pushes two threads at most: a closure that
+            # takes longer (a defect) is stopped here.
             budget = len(threads) + 3 * len(ops)  # pragma: no mutate - see above
             while threads:
                 budget -= 1  # pragma: no mutate - see the budget above
                 if budget < 0:  # pragma: no mutate - see the budget above
                     raise RuntimeError("no progress")  # pragma: no mutate - see the budget above
-                pc, counts = threads.pop()
+                pc = threads.pop()
+                if pc in seen:
+                    continue
+                seen.add(pc)
                 op = ops[pc]
-                if op == _RUN:
-                    before = waiting.get(pc, 0)
-                    after = before | counts
-                    waiting[pc] = after
-                    # The run may end once a count reaches the least: followed when one first does.
-                    if before.bit_length() <= lows[pc] < after.bit_length():
-                        threads.append((pc + 1, 1))
-                elif pc not in seen:
-                    seen.add(pc)
-                    if op == _MATCH:
-                        return True
-                    if op == _CHAR:
-                        waiting[pc] = 1  # pragma: no mutate - the counts of a _CHAR are not read
-                    elif op == _SPLIT:
-                        threads.extend(((pc + 1, 1), (targets[pc], 1)))
-                    elif op == _JUMP:
-                        threads.append((targets[pc], 1))
-                    elif (op == _START and position == 0) or (op == _END and position == end):
-                        threads.append((pc + 1, 1))
+                if op == _MATCH:
+                    return True
+                if op == _CHAR:
+                    waiting.append(pc)
+                elif op == _RUN:
+                    # A thread enters the run here, with a count of 0: it may end at once when
+                    # the least is 0.
+                    runs.setdefault(pc, deque()).append(position)
+                    if not lows[pc]:
+                        threads.append(pc + 1)
+                elif op == _SPLIT:
+                    threads.extend((pc + 1, targets[pc]))
+                elif op == _JUMP:
+                    threads.append(targets[pc])
+                elif (op == _START and position == 0) or (op == _END and position == end):
+                    threads.append(pc + 1)
             if position == end:
                 break
             code_point = ord(text[position])
+            after = position + 1
             stepped = []
-            for pc, counts in waiting.items():
+            for pc in waiting:
+                index = bisect_right(sets[pc], (code_point, MAX_CODE_POINT)) - 1
+                if index >= 0 and code_point <= sets[pc][index][1]:
+                    stepped.append(pc + 1)
+            for pc in list(runs):
                 index = bisect_right(sets[pc], (code_point, MAX_CODE_POINT)) - 1
                 if index < 0 or code_point > sets[pc][index][1]:
+                    # Not of the class: every thread of the run is dropped.
+                    del runs[pc]
                     continue
-                if ops[pc] == _CHAR:
-                    stepped.append((pc + 1, 1))
-                    continue
-                # One more of the class: every count grows by one. The counts were at most the
-                # most, so only the count one beyond it can be there now, and it is dropped. In an
-                # unbounded run, a count from the least on can do whatever a smaller one can, so
-                # once there is one the counts stand still.
-                grown = counts << 1
+                # One more of the class: every count grows by one, with nothing to write, since
+                # the counts are kept as the positions where they began. A thread that has read
+                # more than the most is dropped, from the oldest on. In an unbounded run, a count
+                # from the least on can do whatever a larger one can: one such thread is kept.
+                # Each thread enters once and leaves once, so the work at each position is bounded
+                # by the number of runs, whatever the counts and the length of the text.
+                kept = runs[pc]
                 high = highs[pc]
                 if high is None:
-                    # Only memory: counts left to grow give the same answers.
-                    if counts >> lows[pc]:  # pragma: no mutate - see above
-                        grown = counts
-                elif grown >> (high + 1):
-                    grown ^= 1 << (high + 1)
-                stepped.append((pc, grown))
+                    # Only memory: threads left in the run give the same answers.
+                    least = lows[pc]
+                    while len(kept) > 1 and after - kept[1] >= least:  # pragma: no mutate - memory
+                        kept.popleft()
+                    continue
+                while kept and after - kept[0] > high:
+                    kept.popleft()
+                if not kept:
+                    del runs[pc]
         return False
 
 
@@ -714,7 +759,8 @@ def compile_program(tree: Node) -> _Program:
     """Return the program of ``tree``, written from a list of tasks, without recursion.
 
     Raise ``PatternTooLargeError`` before writing anything when the program would have more than
-    ``MAX_PROGRAM`` instructions.
+    ``MAX_PROGRAM`` instructions. The bound is checked again at each instruction written, so that
+    no way of expanding the tree can write more, whatever ``_sizes`` says.
     """
     sizes = _sizes(tree)
     if sizes[id(tree)] > MAX_PROGRAM:
@@ -750,6 +796,9 @@ def compile_program(tree: Node) -> _Program:
             pending.extend(reversed(_expansion(task, labels)))
             continue
         ops.append(op)
+        if len(ops) > MAX_PROGRAM:
+            # Never with the sizes above, which are exact: a defect of theirs stops here.
+            raise PatternTooLargeError(MAX_PROGRAM)  # pragma: no mutate - see above
         sets.append(intervals)
         goes.append(label)
         lows.append(low)
