@@ -106,6 +106,7 @@ What it does not do:
 - No isolation. The code of a skill runs in the program itself, and its effects are declared but not enforced.
 - No evaluation. Eval suites and policies are validated; nothing runs them.
 - What a skill or a model returns has at most 50,000 values: each string, number, boolean, `null`, array and object counts, wherever it appears. A larger result fails with `output-invalid`; an input, an answer or the data of a signal that is larger is refused. The event loop stands still while a result is checked, and this keeps it to about a second.
+- A `pattern`, and the pattern of CEL's `matches`, is matched in time that grows with the length of the text times the size of the pattern's program, never exponentially. A pattern whose program would exceed 200,000 instructions (counted repetitions nested in one another multiply) is refused as not portable (`PGV004`).
 - A secret `lab/api-key` is read from the environment variable `LAB_API_KEY`, unless the engine is given another `SecretStore`. Its value is replaced in everything that the engine records or reports: as it is, as Python and JSON quote it in a text, and as a URL quotes it. Other encodings of it, such as base64 or a hash, are not recognised: a skill must not return them.
 
 ## Documentation
