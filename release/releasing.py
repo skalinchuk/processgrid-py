@@ -558,14 +558,15 @@ def precedence(tag: str) -> tuple[int, int, int, int, int, int]:
     return major, minor, patch, 0, rank, int(match.group("number"))
 
 
-def previous_tag(tag: str) -> str | None:
-    """Return the release before ``tag``, or ``None`` if it is the first release.
+def earlier_tags(tag: str) -> tuple[str | None, str | None]:
+    """Return the release and the version before ``tag``: ``None`` where there is none.
 
-    The previous release is the highest release tag (pre-releases left out) whose commit
-    is in the history of ``tag``, other than ``tag`` itself, even when it marks the same
-    commit. Releases are made in one line, on ``main``: a candidate that is not above
-    every earlier version tag of its history, pre-releases included, fails, since it
-    would go back behind a version that was published.
+    The first is the highest release tag (pre-releases left out) whose commit is in
+    the history of ``tag``, other than ``tag`` itself, even when it marks the same
+    commit; the second the highest version tag there, pre-releases included. Releases
+    are made in one line, on ``main``: a candidate that is not above every earlier
+    version tag of its history, pre-releases included, fails, since it would go back
+    behind a version that was published.
     """
     current = precedence(tag)
     best: tuple[tuple[int, int, int], str] | None = None
@@ -585,7 +586,15 @@ def previous_tag(tag: str) -> str | None:
             " versions are made in one line, each above the one before"
         )
         raise ReleaseError(message)
-    return None if best is None else best[1]
+    return (
+        None if best is None else best[1],
+        None if highest is None else highest[1],
+    )
+
+
+def previous_tag(tag: str) -> str | None:
+    """Return the release before ``tag``, or ``None`` if it is the first release."""
+    return earlier_tags(tag)[0]
 
 
 def cmd_previous(args: list[str]) -> int:
@@ -593,6 +602,14 @@ def cmd_previous(args: list[str]) -> int:
     previous = previous_tag(args[0])
     if previous:
         print(previous)
+    return 0
+
+
+def cmd_latest(args: list[str]) -> int:
+    """Print the version before a tag, a pre-release included, or nothing."""
+    latest = earlier_tags(args[0])[1]
+    if latest:
+        print(latest)
     return 0
 
 
@@ -837,6 +854,7 @@ COMMANDS = {
     "schemas": (cmd_schemas, 1),
     "version": (cmd_version, 1),
     "previous": (cmd_previous, 1),
+    "latest": (cmd_latest, 1),
     "approval": (cmd_approval, 3),
 }
 

@@ -3,7 +3,8 @@
 #
 #   scripts/verify.sh                 # every check, in order; fails if any fails
 #   scripts/verify.sh <check> [args]  # one check
-#   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
+#   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named latest release, and
+#                                     # the final release in its history
 #   scripts/verify.sh spec-data [archive]     # the vendored specification data and models against
 #                                     # the release archive (default: $PROCESSGRID_SPEC_ARCHIVE)
 #   scripts/verify.sh mutation [--changed | --all | --shard <name>...]
@@ -138,8 +139,9 @@ check_conformance_progress() {
     conformance/passing.txt "${update[@]}"
 }
 
-# "--against <tag>" names the previous release; by default it is the highest release tag
-# reachable from HEAD and not on HEAD.
+# "--against <tag>" names the latest release, a pre-release included; by default it is the highest
+# release tag reachable from HEAD and not on HEAD. The changes since it are reported, and the API of
+# the latest final release in its history is kept while the version promises it.
 check_api() { run python scripts/api_check.py "$@"; }
 
 # The wheel and source distribution in dist/; the wheel must import under the package name.

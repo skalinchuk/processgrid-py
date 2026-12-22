@@ -2,21 +2,23 @@
 
 Usage: ``api_check.py [--against vX.Y.Z]``.
 
-The current API (``src/``) is compared with the API of the previous release. By default that is
-the highest ``v*`` tag reachable from ``HEAD`` that is not on ``HEAD`` itself: a tag on the commit
-being checked names the candidate, never its baseline, so the check gives the same verdict on a
-commit before and after it is tagged. ``--against`` names the previous release explicitly, as the
-release workflow does; it must be a release tag on an ancestor of ``HEAD`` other than ``HEAD``.
-Without a previous release, nothing is compared and the check passes; the first release defines
-the API. That holds only when git lists the tags and none is a release tag: a failure to read
-``HEAD`` or to list the tags fails the check, with git's error.
+The current API (``src/``) is compared with the API of the releases before it. The latest release
+is by default the highest ``v*`` tag reachable from ``HEAD`` that is not on ``HEAD`` itself: a tag
+on the commit being checked names the candidate, never its baseline, so the check gives the same
+verdict on a commit before and after it is tagged. ``--against`` names the latest release, as the
+release workflow does (``release/check.sh api``); it must be a release tag on an ancestor of
+``HEAD`` other than ``HEAD``. Without a release before, nothing is compared and the check passes;
+the first release defines the API. That holds only when git lists the tags and none is a release
+tag: a failure to read ``HEAD`` or to list the tags fails the check, with git's error.
 
 A release tag is ``vX.Y.Z`` or a pre-release ``vX.Y.Z-alpha.N``, ``-beta.N`` or ``-rc.N`` (the
 version ``X.Y.ZaN``, ``bN`` or ``rcN`` in ``pyproject.toml``); a pre-release sorts before its
-release. A breaking change is allowed when the version in ``pyproject.toml`` bumps the major part
-over the previous release's, or, while that release is below 1.0.0, bumps the minor part (semantic
-versioning treats ``0.y`` minor releases as major ones), or when the previous release is a
-pre-release, which promises no API.
+release. The breaking changes since the latest release are reported. When it is a pre-release, which
+promises no API, they do not fail the check; the rule is then enforced against the latest final
+release in its history, if there is one, so that a pre-release cannot waive the API a final release
+promised. A breaking change since a final release is allowed only when the version in
+``pyproject.toml`` bumps the major part over the final release's, or, while that release is below
+1.0.0, bumps the minor part (semantic versioning treats ``0.y`` minor releases as major ones).
 """
 
 import argparse
@@ -138,37 +140,74 @@ def current_version(root: Path) -> Version:
     return to_version(match)
 
 
-def allows_breaking(old: Version, new: Version) -> bool:
-    """Tell whether going from ``old`` to ``new`` may break the API."""
-    if old[3] != FINAL:
-        return True
-    if new[0] != old[0]:
-        return new[0] > old[0]
-    return old[0] == 0 and new[1] > old[1]
+def latest_final(root: Path, tag: str, version: Version) -> tuple[str, Version] | None:
+    """Return the highest final release in the history of ``tag``, ``tag`` itself included."""
+    if version[3] == FINAL:
+        return tag, version
+    listing = git_or_fail(root, "list the release tags", "tag", "--merged", tag, "--list", "v*")
+    finals = [
+        (found, name)
+        for name in listing.splitlines()
+        if (found := tag_version(name)) is not None and found[3] == FINAL
+    ]
+    if not finals:
+        return None
+    found, name = max(finals)
+    return name, found
+
+
+def allows_breaking(final: Version, new: Version) -> bool:
+    """Tell whether going from the final release ``final`` to ``new`` may break the API."""
+    if new[0] != final[0]:
+        return new[0] > final[0]
+    return final[0] == 0 and new[1] > final[1]
+
+
+def breaking_since(root: Path, tag: str, current: griffe.Object | griffe.Alias, kind: str) -> int:
+    """Print the breaking changes of ``current`` since ``tag`` and return their count."""
+    previous = griffe.load_git(PACKAGE, ref=tag, repo=root, search_paths=["src"])
+    breakages = list(griffe.find_breaking_changes(previous, current))
+    print(f"api: {len(breakages)} breaking change(s) since {tag}, {kind}")
+    for breakage in breakages:
+        print(breakage.explain())
+    return len(breakages)
 
 
 def check(root: Path, against: str | None) -> int:
-    """Compare the API in ``root`` with the previous release and print the verdict."""
+    """Compare the API in ``root`` with the releases before it and print the verdict."""
     release = named_release(root, against) if against is not None else previous_release(root)
     if release is None:
-        print("api: PASS: no previous release (no v<major>.<minor>.<patch> tag before HEAD)")
+        print(
+            "api: PASS: no previous release (no release tag "
+            "v<major>.<minor>.<patch>[-alpha.N|-beta.N|-rc.N] before HEAD)"
+        )
         return 0
-    tag, old_version = release
-    current = griffe.load(PACKAGE, search_paths=[root / "src"])
-    previous = griffe.load_git(PACKAGE, ref=tag, repo=root, search_paths=["src"])
-    breakages = list(griffe.find_breaking_changes(previous, current))
+    tag, version = release
+    final = latest_final(root, tag, version)
     new_version = current_version(root)
     written = shown(new_version)
-    for breakage in breakages:
-        print(breakage.explain())
-    if not breakages:
-        print(f"api: PASS: no breaking change since {tag}")
+    current = griffe.load(PACKAGE, search_paths=[root / "src"])
+    if final is None or final[0] != tag:
+        count = breaking_since(root, tag, current, "the latest release, a pre-release")
+        if final is None:
+            if count == 0:
+                print(f"api: PASS: no breaking change since {tag}")
+            else:
+                print(
+                    f"api: PASS: {count} breaking change(s) since {tag}, allowed: "
+                    "no final release before it promises an API"
+                )
+            return 0
+    final_tag, final_version = final
+    count = breaking_since(root, final_tag, current, "the latest final release")
+    if count == 0:
+        print(f"api: PASS: no breaking change since {final_tag}")
         return 0
-    if allows_breaking(old_version, new_version):
-        print(f"api: PASS: {len(breakages)} breaking change(s) since {tag}, allowed by {written}")
+    if allows_breaking(final_version, new_version):
+        print(f"api: PASS: {count} breaking change(s) since {final_tag}, allowed by {written}")
         return 0
     print(
-        f"api: FAIL: {len(breakages)} breaking change(s) since {tag}; "
+        f"api: FAIL: {count} breaking change(s) since {final_tag}; "
         f"version {written} is not a major bump"
     )
     return 1
@@ -179,7 +218,9 @@ def main(argv: list[str], root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(
         prog="api_check.py", description="Fail on a breaking change of the public API."
     )
-    parser.add_argument("--against", metavar="TAG", help="the previous release, such as v1.2.0")
+    parser.add_argument(
+        "--against", metavar="TAG", help="the latest release before HEAD, such as v1.2.0"
+    )
     arguments = parser.parse_args(argv)
     against: str | None = arguments.against
     try:

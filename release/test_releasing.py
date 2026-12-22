@@ -384,7 +384,11 @@ class Pep440Version(unittest.TestCase):
 
 
 class ApiCommand(Repository):
-    """``release/check.sh api`` passes the release before the tag to the engine."""
+    """``release/check.sh api`` passes the version before the tag to the engine.
+
+    That version may be a pre-release: the engine reports the changes since it and holds
+    the tree to the API of the final release in its history.
+    """
 
     def setUp(self) -> None:
         """Add a stand-in engine verifier that records its arguments."""
@@ -414,6 +418,37 @@ class ApiCommand(Repository):
         status, out = self.check("api", "v0.2.0")
         self.assertEqual(status, 0, out)
         self.assertIn("engine: api --against v0.1.0", out)
+
+    def test_a_pre_release_after_a_final_release_is_the_baseline(self) -> None:
+        self.git("tag", "v1.0.0")
+        self.set_version("1.0.1rc1")
+        self.commit("fix: a change")
+        self.git("tag", "v1.0.1-rc.1")
+        self.set_version("1.0.1")
+        self.commit("fix: another change")
+        self.git("tag", "v1.0.1")
+        status, out = self.check("api", "v1.0.1")
+        self.assertEqual(status, 0, out)
+        self.assertIn("engine: api --against v1.0.1-rc.1", out)
+        self.assertEqual(self.check("latest", "v1.0.1"), (0, "v1.0.1-rc.1\n"))
+        self.assertEqual(self.check("previous", "v1.0.1"), (0, "v1.0.0\n"))
+
+    def test_only_pre_releases_are_still_compared(self) -> None:
+        self.git("tag", "v0.1.0-alpha.1")
+        self.set_version("0.1.0a2")
+        self.commit("fix: a change")
+        self.git("tag", "v0.1.0-alpha.2")
+        status, out = self.check("api", "v0.1.0-alpha.2")
+        self.assertEqual(status, 0, out)
+        self.assertIn("engine: api --against v0.1.0-alpha.1", out)
+
+    def test_the_first_pre_release_runs_no_comparison(self) -> None:
+        self.git("tag", "v0.1.0-alpha.1")
+        status, out = self.check("api", "v0.1.0-alpha.1")
+        self.assertEqual(status, 0, out)
+        self.assertIn("is the first release", out)
+        self.assertNotIn("engine:", out)
+        self.assertEqual(self.check("latest", "v0.1.0-alpha.1"), (0, ""))
 
     def test_the_first_release_runs_no_comparison(self) -> None:
         self.git("tag", "v0.1.0")
