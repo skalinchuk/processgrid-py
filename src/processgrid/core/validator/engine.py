@@ -71,8 +71,9 @@ def accept(world: World, schemas: SchemaSet) -> tuple[Context, list[Diagnostic]]
             read.append(_Read(document.name, reading.value))
         else:
             unreadable[document.name] = reading.diagnostics
+    # A document that cannot be read describes no package.
     roots = world.package_roots(
-        [item.name for item in read if _text(item.value, "kind") == "Package"] + list(unreadable)
+        [item.name for item in read if _text(item.value, "kind") == "Package"]
     )
     found: list[Diagnostic] = []
     manifests: list[Manifest] = []

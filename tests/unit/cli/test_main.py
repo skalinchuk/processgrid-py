@@ -438,21 +438,19 @@ def test_hidden_files_of_a_package_are_not_validated(
     )
 
 
-def test_a_package_inside_another_is_a_misplaced_descriptor(
+def test_a_package_inside_another_is_a_package_of_its_own(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _manifest(tmp_path / "lab" / "processgrid.yaml", package())
     _manifest(tmp_path / "lab" / "s.yaml", skill())
     _manifest(tmp_path / "lab" / "sub" / "processgrid.yaml", package("sub"))
-    # The process beside the nested descriptor belongs to lab, so it sees the skill of lab: its
-    # call resolves, and only its input, which it does not give, is wrong (PGV021, not PGV015).
+    # The process beside the nested descriptor belongs to sub, the nearest root above it, which
+    # does not depend on lab: the skill of lab is not available to it (PGV015), and the nested
+    # descriptor is no misplaced one (no PGV065).
     _manifest(tmp_path / "lab" / "sub" / "p.yaml", process())
     code, out, _ = _run(capsys, "validate", "--json", "lab")
-    assert (code, _codes(out)) == (
-        1,
-        [("PGV021", "lab/sub/p.yaml"), ("PGV065", "lab/sub/processgrid.yaml")],
-    )
+    assert (code, _codes(out)) == (1, [("PGV015", "lab/sub/p.yaml")])
 
 
 def test_an_environment_in_place_of_the_descriptor_exits_with_two(
