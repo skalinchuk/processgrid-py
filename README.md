@@ -12,7 +12,7 @@ Alpha. The first release is an alpha: its API and its command line can still cha
 
 Python 3.12 or 3.13 is required.
 
-<!-- test: skip installs from the package index -->
+<!-- test: setup install -->
 ```sh
 pip install --pre processgrid
 ```
@@ -169,12 +169,17 @@ How the layers fit together and which may import which: [docs/architecture.md](d
 
 [uv](https://docs.astral.sh/uv/) is required. The supported Python versions are 3.12 and 3.13. The default interpreter, named in `.python-version`, is 3.12; the gates that measure (coverage, mutation, benchmarks) run on it alone, and the `compatibility` check runs the tests on the other supported versions. Every tool runs from the locked environment (`uv.lock`).
 
-<!-- test: skip sets up a clone of this repository -->
+In a clone:
+
+<!-- test: setup clone -->
 ```sh
 uv sync --locked
-scripts/verify.sh            # every check, in order
-scripts/verify.sh <check>    # one check
-scripts/verify.sh --list     # the names of the checks
+```
+
+Then `scripts/verify.sh` runs every check, in order, `scripts/verify.sh --list` prints the names of the checks, and the name of one runs that check alone:
+
+```text
+scripts/verify.sh <check> [<arguments>]
 ```
 
 Each check ends with one verdict line, `<check>: PASS` or `<check>: FAIL`, and exits non-zero on failure.
@@ -202,9 +207,8 @@ The thresholds of `tests`, `mutation` and `benchmark` are in `[tool.quality-gate
 
 `api` compares the public API with the releases before it. The latest release is the highest release tag reachable from `HEAD` that is not on `HEAD` itself. A release tag is `v<major>.<minor>.<patch>` or a pre-release `v<major>.<minor>.<patch>-alpha.N`, `-beta.N` or `-rc.N` (the version `X.Y.ZaN`, `bN` or `rcN` in `pyproject.toml`); a pre-release sorts before its release. A tag on the commit being checked names the candidate, never its baseline, so a commit gets the same verdict before and after it is tagged. To name the latest release explicitly, as the release workflow does (`release/check.sh api <tag>` names the highest version tag before the tag being released):
 
-<!-- test: skip needs a release tag -->
-```sh
-scripts/verify.sh api --against v1.2.0
+```text
+scripts/verify.sh api --against <tag>
 ```
 
 The named tag must be a release tag, a pre-release included, on an ancestor of `HEAD`, other than `HEAD`. Before the first release there is no release to compare with, nothing is compared and the check passes: the first release defines the API. That is decided only from a successful listing of the tags with no release tag in it, and a failure of git to read `HEAD` or to list the tags fails the check with git's error. The breaking changes since the latest release are always reported. When the latest release is a final release, a breaking change passes only when the version in `pyproject.toml` bumps the major part over that release's, or, below 1.0.0, its minor part. When it is a pre-release, which promises no API, the changes since it do not fail the check by themselves; the same rule is then enforced against the latest final release in its history, so a pre-release never waives the API that a final release promised: after `v1.0.0` and `v1.0.1-rc.1`, a break of the API of `v1.0.0` fails in `1.0.1` and passes in `2.0.0a1`. With only pre-releases before it, no API is promised and any change passes. The check needs the tags, so CI checks out the full history. `tests/unit/test_public_api.py` lists the public names, and fails when one of them lacks a docstring or a type annotation.
@@ -223,8 +227,7 @@ The baseline is never measured on a local machine: it is imported from the resul
 2. Download the artefact of that run: `gh run download <run-id> --name benchmark-results --dir <dir>`.
 3. Import it, naming the run:
 
-   <!-- test: skip needs the results of a hosted run -->
-   ```sh
+   ```text
    scripts/verify.sh benchmark --import-baseline <run-id> <dir>/benchmark-*.json
    ```
 
@@ -237,13 +240,11 @@ A benchmark that the baseline does not name yet (a new one, or every one before 
 
 `mutation` mutates the core, runs the unit and property tests against every mutant (`MUTATION_WORKERS`, default 2, in parallel; the properties on the same examples in every run) and scores each shard of the core on its own. A shard is a sub-package of `processgrid.core` that holds code (`canonical`, `cel`, `diagnostics`, `digests`, `documents`, `interpreter`, `model`, `schema`, `validator`), or `core` for the modules directly in `processgrid.core`; `scripts/mutation_gate.py shards` lists them.
 
-<!-- test: skip mutates the core, which takes hours -->
-```sh
-scripts/verify.sh mutation                     # the modules of the core changed against the default branch, or every shard
-scripts/verify.sh mutation --changed           # the changed modules alone
-scripts/verify.sh mutation --shard cel         # one shard (repeat --shard for more)
-scripts/verify.sh mutation --all               # every shard
+```text
+scripts/verify.sh mutation [--changed | --all | --shard <name>...]
 ```
+
+Without an argument it mutates the modules of the core changed against the default branch, or every shard; `--changed` mutates the changed modules alone, `--shard <name>` one shard (repeat it for more, as in `--shard cel`) and `--all` every shard.
 
 Without an argument, the modules mutated are those that differ between the merge base of the default branch and the working tree: committed, staged, unstaged or new. The default branch is the one the remote names, else `main`; `MUTATION_BASE` names another. When no module of the core changed (at the tip of the default branch, or after a change to the documents alone), it mutates every shard instead and says so, so that `scripts/verify.sh` without an argument, which runs `mutation` without one, verifies any checkout and never passes having mutated nothing. `--changed` mutates the changed modules alone and fails, naming `--shard` and `--all`, when none changed. The nightly workflow runs one job per shard, each with `--shard`.
 

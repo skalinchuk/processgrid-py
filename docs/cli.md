@@ -258,7 +258,7 @@ approvals:
 
 The release of the specification has a worked example, two packages in its directory `examples/packages`: a reception of a laboratory that classifies requests with an agent, asks a manager about urgent ones and registers them with a skill written in TypeScript. In a clone of this repository, beside those packages, it validates and runs with the recordings in `tests/data/worked/`; the TypeScript skill and the model are replaced by recordings:
 
-<!-- test: skip needs the packages of the specification release; tests/unit/test_documents.py runs it beside them -->
+<!-- test: setup worked-example -->
 ```sh
 pg validate packages/sample-reception packages/lab-records
 pg run packages/sample-reception sample-request \
