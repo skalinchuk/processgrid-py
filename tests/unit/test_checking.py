@@ -1,5 +1,6 @@
 """The functions for tools that judge manifests: the formats of the conformance cases."""
 
+import json
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -107,7 +108,11 @@ def test_an_expression_is_checked_and_evaluated(
 
 
 def test_an_absent_value_has_a_type() -> None:
-    note: JsonObject = {"type": "object", "properties": {"text": {"type": "string"}}}
+    note: JsonObject = {
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "additionalProperties": False,
+    }
     given: JsonObject = {
         "language": "cel",
         "expression": "${ x.text }",
@@ -181,6 +186,88 @@ def test_an_expression_case_that_its_format_rejects(given: JsonValue, message: s
         checking.evaluate(given)
 
 
+DATED: JsonObject = {"type": "string", "format": "date-time"}
+CLOSED: JsonObject = {
+    "type": "object",
+    "properties": {"a": {"type": "string"}},
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("schema", "value", "outside", "message"),
+    [
+        (
+            {"type": "integer"},
+            1,
+            True,
+            "the value of the variable x is a value of its type, but valueOutsideType says that",
+        ),
+        (
+            {"type": "integer"},
+            "a",
+            False,
+            "the value of the variable x is not a value of its type, and valueOutsideType does",
+        ),
+        ({"type": "integer"}, "a", None, "the value of the variable x is not a value of its"),
+        (DATED, "2026-02-30T10:00:00Z", None, "the value of the variable x is not a value of"),
+        (DATED, "2026-02-28T10:00:00Z", True, "the value of the variable x is a value of its"),
+        (CLOSED, {"a": 1}, False, "the value of the variable x is not a value of its type"),
+        (
+            {"type": "object", "properties": {"a": {"type": "string"}}},
+            {"a": "b"},
+            None,
+            'the type of the variable x is not a schema of the type profile at "": ',
+        ),
+        (
+            {"type": "string", "pattern": "("},
+            "(",
+            True,
+            "the type of the variable x is not a schema of the type profile",
+        ),
+        (
+            {"type": "object", "$defs": {}, "$ref": "#/$defs/none"},
+            {},
+            None,
+            "the type of the variable x is not a schema of the type profile",
+        ),
+        ({"type": "nonsense"}, 1, None, "the type of the variable x is not a schema of the"),
+    ],
+)
+def test_a_variable_the_case_format_forbids_is_refused(
+    schema: JsonValue, value: JsonValue, outside: bool | None, message: str
+) -> None:
+    declared: JsonObject = {"type": schema, "value": value}
+    if outside is not None:
+        declared["valueOutsideType"] = outside
+    given: JsonObject = {"language": "cel", "expression": "x", "variables": {"x": declared}}
+    with pytest.raises(ValueError, match=re.escape(message)):
+        checking.evaluate(given)
+
+
+@pytest.mark.parametrize(
+    ("schema", "value", "outside", "outcome"),
+    [
+        ({"type": "integer"}, 1, None, "value"),
+        ({"type": "integer"}, 1, False, "value"),
+        ({"type": "integer"}, "a", True, "evaluation-error"),
+        (DATED, "2026-02-28T10:00:00Z", None, "value"),
+        (DATED, "2026-02-30T10:00:00Z", True, "evaluation-error"),
+        (CLOSED, {"a": "b"}, None, "value"),
+        (CLOSED, {"a": 1}, True, "evaluation-error"),
+        ({}, 1, None, "type-error"),
+    ],
+)
+def test_a_variable_in_or_outside_its_type_as_it_says_is_evaluated(
+    schema: JsonValue, value: JsonValue, outside: bool | None, outcome: str
+) -> None:
+    declared: JsonObject = {"type": schema, "value": value}
+    if outside is not None:
+        declared["valueOutsideType"] = outside
+    given: JsonObject = {"language": "cel", "expression": "x", "variables": {"x": declared}}
+    assert checking.evaluate(given)["outcome"] == outcome
+
+
 def test_a_variable_that_lies_outside_its_type_on_purpose_is_evaluated() -> None:
     given: JsonObject = {
         "language": "cel",
@@ -191,6 +278,8 @@ def test_a_variable_that_lies_outside_its_type_on_purpose_is_evaluated() -> None
 
 
 VALIDATION = 'the given of a validation case is not of the case format at "'
+ONE: JsonObject = {"a.yaml": {}}
+"""A map of one manifest, which the case format accepts whatever the manifest is."""
 
 
 @pytest.mark.parametrize(
@@ -200,36 +289,44 @@ VALIDATION = 'the given of a validation case is not of the case format at "'
         ({}, f'{VALIDATION}": Required property is missing: the required members ["manifests"]'),
         ({"manifests": []}, f'{VALIDATION}/manifests": Value has the wrong type'),
         (
-            {"manifests": {}, "environment": {}},
+            {"manifests": ONE, "environment": {}},
             f'{VALIDATION}/environment": Required property is missing: the required members'
             ' ["name"] are missing',
         ),
         (
-            {"manifests": {}, "enviroment": {"name": "dev"}},
+            {"manifests": ONE, "enviroment": {"name": "dev"}},
             f'{VALIDATION}/enviroment": Object has a property that is not allowed: "enviroment"',
         ),
         (
-            {"manifests": {}, "environment": {"name": "dev", "secrets": "not-a-list"}},
+            {"manifests": ONE, "environment": {"name": "dev", "secrets": "not-a-list"}},
             f'{VALIDATION}/environment/secrets": Value has the wrong type: "not-a-list" is not of'
             ' type "array"',
         ),
         (
-            {"manifests": {}, "registry": {}},
+            {"manifests": ONE, "registry": {}},
             f'{VALIDATION}/registry": Required property is missing: the required members'
             ' ["versions"] are missing',
         ),
         (
-            {"manifests": {}, "registry": {"versions": [], "transition": {}}},
+            {"manifests": ONE, "registry": {"versions": [], "transition": {}}},
             f'{VALIDATION}/registry/transition": Required property is missing: the required'
             ' members ["kind", "name", "version", "to"] are missing',
         ),
         (
-            {"manifests": {}, "files": {"../../etc/passwd": "x"}},
+            {"manifests": ONE, "files": {"../../etc/passwd": "x"}},
             f'{VALIDATION}/files": Property name is not allowed',
         ),
         ({"manifests": {"A.yaml": {}}}, f'{VALIDATION}/manifests": Property name is not allowed'),
-        ({"manifests": {}, "now": "not a time"}, f'{VALIDATION}/now": String does not match'),
-        ({"manifests": {}, "files": {"a": 1}}, f'{VALIDATION}/files/a": '),
+        ({"manifests": ONE, "now": "not a time"}, f'{VALIDATION}/now": String does not match'),
+        ({"manifests": ONE, "files": {"a": 1}}, f'{VALIDATION}/files/a": '),
+        ({"manifests": {}}, f'{VALIDATION}/manifests": it gives no manifest'),
+        ({"manifests": {}, "files": {"a.yaml": "a: 1\n"}}, f'{VALIDATION}/manifests": it gives'),
+        (
+            {"manifests": ONE, "now": "2026-02-30T10:00:00Z"},
+            f"{VALIDATION}/now\": '2026-02-30T10:00:00Z' is no instant",
+        ),
+        ({"manifests": ONE, "now": "2026-03-01T24:00:00Z"}, f'{VALIDATION}/now": '),
+        ({"manifests": ONE, "now": "2026-03-01T10:00:00+24:00"}, f'{VALIDATION}/now": '),
     ],
 )
 def test_a_validation_case_that_its_format_rejects(given: JsonValue, message: str) -> None:
@@ -318,24 +415,31 @@ def embedded(files: dict[str, JsonValue], name: str = "processgrid.yaml") -> Jso
     return {"manifests": {name: reading.value}, "files": rest}
 
 
-def found(given: JsonObject) -> tuple[JsonValue, list[tuple[JsonValue, ...]]]:
-    result = checking.validate(given)
+def listing(result: JsonObject) -> tuple[JsonValue, list[tuple[JsonValue, ...]]]:
     return result["outcome"], [
         (each["code"], each["source"], each["pointer"]) for each in diagnostics(result)
     ]
+
+
+def found(given: JsonObject) -> tuple[JsonValue, list[tuple[JsonValue, ...]]]:
+    return listing(checking.validate(given))
+
+
+def found_files(files: dict[str, JsonValue]) -> tuple[JsonValue, list[tuple[JsonValue, ...]]]:
+    return listing(checking.validate_files(files))
 
 
 def test_a_descriptor_given_as_a_file_is_validated_as_embedded() -> None:
     files = label_desk()
     expected = ("invalid", [("PGV069", "processgrid.yaml", "/spec/exports/processes/0")])
     assert found(embedded(files)) == expected
-    assert found({"manifests": {}, "files": files}) == expected
+    assert found_files(files) == expected
 
 
 def test_the_package_of_the_guide_is_valid_with_its_descriptor_as_a_file() -> None:
     files = label_desk()
     files["processgrid.yaml"] = (LABEL_DESK / "processgrid.yaml").read_text(encoding="utf-8")
-    assert found({"manifests": {}, "files": files}) == ("valid", [])
+    assert found_files(files) == ("valid", [])
     assert found(embedded(files)) == ("valid", [])
 
 
@@ -353,26 +457,26 @@ def test_the_paths_a_descriptor_lists_are_checked_as_a_file_and_embedded(
     path: str, expected: tuple[JsonValue, list[tuple[JsonValue, ...]]]
 ) -> None:
     files: dict[str, JsonValue] = {"processgrid.yaml": LISTING.format(path)}
-    assert found({"manifests": {}, "files": files}) == expected
+    assert found_files(files) == expected
     assert found(embedded(files)) == expected
 
 
 def test_a_listed_path_that_exists_is_valid_as_a_file_and_embedded() -> None:
     files: dict[str, JsonValue] = {"processgrid.yaml": LISTING.format("docs"), "docs/a.md": "a"}
-    assert found({"manifests": {}, "files": files}) == ("valid", [])
+    assert found_files(files) == ("valid", [])
     assert found(embedded(files)) == ("valid", [])
 
 
 @pytest.mark.parametrize("top", ["", "sub/"])
 def test_a_descriptor_file_that_its_schema_rejects_is_reported(top: str) -> None:
     files: dict[str, JsonValue] = {f"{top}processgrid.yaml": "kind: Package\n"}
-    outcome, listed = found({"manifests": {}, "files": files})
+    outcome, listed = found_files(files)
     assert (outcome, [code for code, _, _ in listed]) == ("invalid", ["PGS001"])
     assert found(embedded(files, f"{top}processgrid.yaml")) == (outcome, listed)
 
 
 def test_a_descriptor_file_that_cannot_be_read_is_reported() -> None:
-    outcome, listed = found({"manifests": {}, "files": {"processgrid.yaml": "a: [not yaml"}})
+    outcome, listed = found_files({"processgrid.yaml": "a: [not yaml"})
     assert (outcome, [(code, source) for code, source, _ in listed]) == (
         "invalid",
         [("PGV001", "processgrid.yaml")],
@@ -393,14 +497,10 @@ def test_a_number_of_too_many_digits_to_write_is_reported_as_not_canonical() -> 
     files["processgrid.yaml"] = (LABEL_DESK / "processgrid.yaml").read_text(encoding="utf-8")
     skill = str(files["skills/match-label.yaml"])
     files["skills/match-label.yaml"] = skill.replace("maximum: 1", "maximum: 1" + "0" * 5000)
-    outcome, listed = found({"manifests": {}, "files": files})
+    outcome, listed = found_files(files)
     assert outcome == "invalid"
     assert ("PGV058", "skills/match-label.yaml", "/spec/output/properties/score/maximum") in listed
-    [diagnostic] = [
-        d
-        for d in diagnostics(checking.validate({"manifests": {}, "files": files}))
-        if d["code"] == "PGV058"
-    ]
+    [diagnostic] = [d for d in diagnostics(checking.validate_files(files)) if d["code"] == "PGV058"]
     assert diagnostic["message"] == (
         "The number 1.0000000000000000\u2026e+5000 cannot be written exactly in canonical JSON."
     )
@@ -435,7 +535,64 @@ def test_a_file_wrong_in_any_way_has_a_result(
     files["processgrid.yaml"] = (LABEL_DESK / "processgrid.yaml").read_text(encoding="utf-8")
     assert old in str(files[path])
     files[path] = str(files[path]).replace(old, new, 1)
-    as_files: JsonObject = {"manifests": {}, "files": files}
-    for given in (as_files, embedded(files)):
-        outcome, listed = found(given)
+    for outcome, listed in (found_files(files), found(embedded(files))):
         assert (outcome, {str(code) for code, _, _ in listed} >= codes) == ("invalid", True)
+
+
+FILES = "the files of a package and the given beside them is not of the case format at "
+
+
+@pytest.mark.parametrize(
+    ("files", "given", "message"),
+    [
+        ({}, None, "the files of the package hold no file of manifests: nothing to check"),
+        ({"readme.md": "a"}, None, "the files of the package hold no file of manifests"),
+        ({".hidden/a.yaml": "a: 1\n"}, None, f'{FILES}"/files": Property name is not allowed'),
+        ({"skills/a.yaml": "a: 1\n"}, {"manifests": {}}, "the given beside the files has manif"),
+        ({"skills/a.yaml": "a: 1\n"}, {"files": {}}, "the given beside the files has files"),
+        ({"skills/a.yaml": "a: 1\n"}, [], "the given beside the files is not an object"),
+        ([], None, f'{FILES}"/files": Value has the wrong type'),
+        ({"a.yaml": 1}, None, f'{FILES}"/files/a.yaml": '),
+        ({"a.yaml": "a: 1\n"}, {"now": "2026-02-29T10:00:00Z"}, f'{FILES}"/now": \'2026-02-29'),
+        ({"a.yaml": "a: 1\n"}, {"enviroment": {"name": "dev"}}, f'{FILES}"/enviroment": Object'),
+        ({"a.yaml": "a: 1\n"}, {"environment": {}}, f'{FILES}"/environment": Required property'),
+    ],
+)
+def test_a_package_of_files_that_the_case_format_rejects_is_refused(
+    files: JsonValue, given: JsonValue, message: str
+) -> None:
+    for function in (checking.validate_files, checking.scopes_files):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            function(files, given=given)
+
+
+def test_a_package_of_files_is_validated_with_the_contexts_beside_it() -> None:
+    files: dict[str, JsonValue] = {"count.yaml": json.dumps(process("${ input.n }"))}
+    assert checking.validate_files(files) == {"outcome": "valid", "diagnostics": []}
+    beside: JsonObject = {
+        "registry": {
+            "versions": [],
+            "transition": {"kind": "Process", "name": "count", "version": "1.0.0", "to": "draft"},
+        },
+        "now": "2024-02-29T10:00:00Z",
+    }
+    found = checking.validate_files(files, given=beside)
+    assert listing(found) == ("invalid", [("PGV061", "count.yaml", "/metadata/version")])
+    assert checking.validate({"manifests": {"count.yaml": process("${ input.n }")}, **beside}) == (
+        found
+    )
+
+
+def test_the_scopes_of_a_package_of_files_are_those_of_its_manifests() -> None:
+    files: dict[str, JsonValue] = {
+        "count.yaml": json.dumps(process("${ input.n }")),
+        "processgrid.yaml": LISTING.format("count.yaml"),
+    }
+    [place] = checking.scopes_files(files)
+    assert (place["manifest"], place["pointer"]) == ("count.yaml", "/spec/steps/done/output")
+    variables = place["variables"]
+    assert isinstance(variables, dict)
+    assert variables["input"] == INPUT
+    # A descriptor that leaves the file out of its manifests leaves no place to check.
+    files["processgrid.yaml"] = LISTING.format("docs")
+    assert checking.scopes_files(files) == []

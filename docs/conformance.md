@@ -33,8 +33,18 @@ A tool that judges manifests without running them, such as a checker of an autho
 | `validate(given)` | the `given` of a `validation` case: `{"manifests": {<name>: <manifest>, ...}}`, and the `files`, `environment`, `registry` and `now` that the case format allows | `{"outcome": "valid" \| "invalid", "diagnostics": [...]}`, the diagnostics in the specification's format and order; `invalid` when one of them is an error |
 | `evaluate(given)` | the `given` of an `expression` case: `language` (only `cel`), `expression`, optionally `form`, and `variables`, each with its `type` and `value` | `{"outcome": "value", "value": ..., "type": ...}`, `{"outcome": "absent", "type": ...}`, or `type-error` or `evaluation-error` with `diagnostics` |
 | `scopes(given)` | the `given` of a `validation` case | for every place of a manifest that holds expressions: `manifest`, `pointer`, the schema of each variable there (`variables`), the type the place `requires`, and the `form` in which a string there is read |
+| `validate_files(files, *, given=None)` | a package given wholly as files, with no manifest embedded: `files` as in a `validation` case, the descriptor `processgrid.yaml` and the manifests included; `given` optionally holds `environment`, `registry` and `now`, and never `manifests` or `files` | what `validate` returns |
+| `scopes_files(files, *, given=None)` | the same as `validate_files` | what `scopes` returns, with the name of a file of manifests in `manifest` |
 
-A `given` that its case format rejects is a mistake of the caller, and raises `ValueError`. The manifests are given as JSON data, by their file names; the files that they refer to, and the documents of a package that are read from its files, are given with their text under `files`.
+A `given` that its case format rejects is a mistake of the caller, and raises `ValueError`. That is the case format's JSON Schema and the rules that the specification's `conformance/README.md` adds to it, which no JSON Schema can express:
+
+- a validation case gives at least one manifest, so `validate` and `scopes` refuse `{"manifests": {}}`: a package given wholly as files goes to `validate_files` or `scopes_files`, which refuse files that hold no file of manifests, an empty map among them, since there would be nothing to check;
+- a name of `files` is never also the name of an embedded manifest;
+- `now` is an RFC 3339 date and time that exists: `2026-02-30T10:00:00Z` has the form, but is no instant;
+- the `type` of a variable of an expression case is a schema of the type profile;
+- the `value` of a variable is a value of its `type` exactly when `valueOutsideType` is not `true`: a value inside its type with the flag, and one outside it without the flag, are both refused.
+
+The manifests are given as JSON data, by their file names; the files that they refer to, and the documents of a package that are read from its files, are given with their text under `files`.
 
 ```python
 from processgrid.checking import evaluate, scopes, validate

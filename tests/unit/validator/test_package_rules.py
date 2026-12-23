@@ -33,16 +33,19 @@ def test_a_package_manifest_elsewhere_than_the_descriptor_is_reported() -> None:
     assert check(PACKAGES, {"lab/processgrid.yaml": package()}, files={}) == []
 
 
-def test_a_descriptor_inside_another_package_is_misplaced() -> None:
+def test_a_descriptor_inside_another_package_is_the_root_of_its_own() -> None:
     manifests: dict[str, JsonValue] = {
-        "lab/processgrid.yaml": package(),
-        "lab/sub/processgrid.yaml": package("sub"),
+        "lab/processgrid.yaml": package(dependencies={"sub": "^1"}),
+        "lab/sub/processgrid.yaml": package("sub", exports={"skills": ["measure-ph"]}),
+        "lab/sub/s.yaml": skill(),
         "top/processgrid.yaml": package("top"),
     }
-    found = check(PACKAGES, manifests, files={})
-    assert where(found) == [("PGV065", "lab/sub/processgrid.yaml", "")]
+    assert check(PACKAGES, manifests, files={}) == []
+    context, _ = accept(World.from_case({"manifests": manifests, "files": {}}), SCHEMAS)
+    owners = {m.source: m.root for m in context.manifests}
+    assert owners["lab/sub/s.yaml"] == "lab/sub"
     nested = {"processgrid.yaml": package("top"), "lab/processgrid.yaml": package()}
-    assert where(check(PACKAGES, nested, files={})) == [("PGV065", "lab/processgrid.yaml", "")]
+    assert check(PACKAGES, nested, files={}) == []
 
 
 def test_a_path_of_manifests_that_does_not_exist_is_reported() -> None:
@@ -171,29 +174,36 @@ def test_a_chain_of_dependencies_is_followed_to_its_end() -> None:
     assert where(found) == [("PGV068", "b/processgrid.yaml", "/spec/dependencies/c")]
 
 
-@pytest.mark.parametrize(
-    "files",
-    [
-        {"vendor/processgrid.yaml": b"a: [\n"},
-        {"other/processgrid.yaml": b"a: [\n"},
-        {},
-    ],
-    ids=["unreadable", "unreadable-elsewhere", "rejected"],
-)
-def test_a_dependency_whose_descriptor_was_not_accepted_is_not_known(
-    files: dict[str, bytes | Link],
-) -> None:
+def test_a_dependency_whose_descriptor_was_not_accepted_is_not_known() -> None:
     rejected = package("vendor", exports={"skills": ["measure-ph"]})
     rejected["spec"] = {"bogus": True}
     manifests: dict[str, JsonValue] = {
         "lab/processgrid.yaml": package(dependencies={"vendor": "^1"}),
         "lab/p.yaml": process(),
         "vendor/s.yaml": skill(),
+        "vendor/processgrid.yaml": rejected,
     }
-    if not files:
-        manifests["vendor/processgrid.yaml"] = rejected
-    found = check([*PACKAGES, "PGV015"], manifests, files=files)
+    found = check([*PACKAGES, "PGV015"], manifests, files={})
     assert [d for d in found if d.code.startswith("PGV")] == []
+
+
+@pytest.mark.parametrize("where_unreadable", ["vendor", "other"])
+def test_a_descriptor_that_cannot_be_read_makes_no_package_to_depend_on(
+    where_unreadable: str,
+) -> None:
+    # The case has no descriptor at its root: no package is named vendor, and the skill beside it
+    # lies in no package, so lab can see it through no dependency.
+    manifests: dict[str, JsonValue] = {
+        "lab/processgrid.yaml": package(dependencies={"vendor": "^1"}),
+        "lab/p.yaml": process(),
+        "vendor/s.yaml": skill(),
+    }
+    files: dict[str, bytes | Link] = {f"{where_unreadable}/processgrid.yaml": b"a: [\n"}
+    found = check([*PACKAGES, "PGV015"], manifests, files=files)
+    assert where(found) == [
+        ("PGV015", "lab/p.yaml", "/spec/steps/measure/uses"),
+        ("PGV068", "lab/processgrid.yaml", "/spec/dependencies/vendor"),
+    ]
 
 
 def test_a_rejected_descriptor_of_a_version_out_of_range_hides_no_missing_dependency() -> None:

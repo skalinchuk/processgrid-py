@@ -74,7 +74,8 @@ def test_accept_keeps_the_manifests_valid_under_their_schemas() -> None:
     assert set(context.unreadable) == {"bad.yaml", "broken/processgrid.yaml"}
     assert sorted({d.source or "" for d in found}) == ["lab/odd.yaml", "list.yaml", "wrong.yaml"]
     assert all(d.code.startswith("PGS") for d in found)
-    assert set(context.resolver.packages) == {"lab", "broken"}
+    # A descriptor that cannot be read is reported, and makes no package of its directory.
+    assert set(context.resolver.packages) == {"lab"}
     assert context.resolver.rejected == (
         Rejected("wrong.yaml", "Environment", "bench", None),
         Rejected("list.yaml", None, None, None),

@@ -23,21 +23,25 @@ the time of the check. A ``World`` holds them:
 
 Names are relative paths with ``/`` between segments; they say which package a document or file
 belongs to. A ``Package`` manifest named ``processgrid.yaml``, or ending in ``/processgrid.yaml``,
-is the descriptor of a package whose root is the directory of that name (``nearest_root``), unless
-it lies inside another package: "a package does not contain another", so it is a file of the
-package around it, a ``Package`` manifest that is not the descriptor (``PGV065``), and the files
-beside it belong to that package too (``World.package_roots``). ``outside`` names the documents
-that a caller gives apart from every package: they belong to none, whatever their names say
+is the descriptor of a package whose root is the directory of that name, inside the directory of
+another package or not ("The manifests of a package"; the case format's "Packages in a case").
+Every other document and file belongs to the package at the nearest root above it
+(``nearest_root``), whether or not the ``manifests`` of a descriptor further up lead there. A file
+of that name that cannot be read, or that is a manifest of another kind, is a file of manifests
+wherever it lies and makes no root (``World.package_roots``). ``outside`` names the documents that
+a caller gives apart from every package: they belong to none, whatever their names say
 (``World.package_of``). ``roots`` names the roots of the packages when a caller says which
-directories are packages: each is one whatever its descriptor holds, and no other directory is.
+directories are packages; the packages inside them are found by their descriptors.
 
 Two constructors build a world from what a caller has: ``World.from_case`` from the ``given`` of a
 validation case of the conformance suite, and ``World.from_packages`` from the contents of package
-directories that a caller has read, as bytes. Either decides which files are files of manifests by
-"The manifests of a package": every ``.yaml`` or ``.yml`` file where the descriptor's
-``manifests`` list looks, or anywhere in the package without that list, and a file the list names
-by its own path. A file with a segment of its path that begins with ``.`` is not a file of the
-package ("The digest of a package"), so it is never one of its manifests.
+directories that a caller has read, as bytes. Both apply one rule (``_documents``): every regular
+file named as a descriptor is read, and decides by what it holds whether its directory is a root;
+then each other file is a file of manifests by "The manifests of a package" of the nearest root
+above it: every ``.yaml`` or ``.yml`` file where the descriptor's ``manifests`` list looks, or
+anywhere in the package without that list, and a file the list names by its own path. A file with
+a segment of its path from its root that begins with ``.`` is not a file of the package ("The
+digest of a package"), so it is never one of its manifests.
 """
 
 import base64
@@ -189,13 +193,18 @@ def _other_kind(descriptor: JsonValue) -> str | None:
     return kind if isinstance(kind, str) and kind in CONTAINED_KINDS else None
 
 
+def _hidden(relative: str) -> bool:
+    """Whether a segment of ``relative``, a path from the root of a package, begins with ``.``."""
+    return any(segment.startswith(".") for segment in relative.split("/"))
+
+
 def is_manifest_file(relative: str, listed: tuple[str, ...] | None) -> bool:
     """Whether the file at ``relative`` from its package's root is a file of manifests.
 
     ``listed`` is the ``manifests`` of the descriptor, ``None`` when it lists none: then every
     ``.yaml`` and ``.yml`` file of the package is one, the descriptor aside.
     """
-    if any(segment.startswith(".") for segment in relative.split("/")):
+    if _hidden(relative):
         # A hidden file is not a file of the package, so not one of its manifests either.
         return False
     found = relative.endswith(MANIFEST_SUFFIXES)
@@ -262,60 +271,46 @@ def _kind(value: JsonValue) -> JsonValue:
     return value.get("kind") if isinstance(value, dict) else None
 
 
-def _descriptor_files(
-    files: Mapping[str, File], listed: dict[str, tuple[str, ...] | None]
+def _documents(
+    files: Mapping[str, File], listed: dict[str, tuple[str, ...] | None], known: frozenset[str]
 ) -> list[Document]:
-    """Return the files named as a descriptor that are files of manifests, the outer ones first.
+    """Return the documents of manifests among ``files``, and add the roots they make to ``listed``.
 
-    Such a file is a manifest as an embedded one is. When it lies in no package and is read as a
-    ``Package``, or cannot be read, it is the descriptor of its package: its ``manifests`` (none
-    when it cannot be read) are added to ``listed`` by its root, so that they decide which files
-    below it are manifests, and a package it contains is one no longer (``_outermost``). Whether it
-    is itself a file of manifests is decided by the package around it, so the files nearer the top
-    are read first.
+    ``listed`` holds the roots known before, each with the ``manifests`` of its descriptor; the
+    files named in ``known`` are descriptors already read. Every other regular file named as a
+    descriptor is a file of manifests wherever it lies; read as a ``Package``, it is the descriptor
+    of a package at its directory, nested in another or not, and its ``manifests`` are added by its
+    root. One that cannot be read, or is a manifest of another kind, makes no root. A file hidden
+    from the nearest root known above it is not one of its package. The order in which they are
+    read does not matter: a root is either known before (``listed``) or found here, and a segment
+    that begins with ``.`` between such a root and a file below it is in the file's whole name, so
+    the file is hidden from every root above it. Then each other regular file is a file of
+    manifests by the ``manifests`` of the nearest root above it (``is_manifest_file``).
     """
     found: list[Document] = []
-    named = [name for name in files if is_descriptor_name(name)]
-    for name in sorted(named, key=lambda name: name.count("/")):
+    named = [name for name in files if is_descriptor_name(name) and name not in known]
+    for name in named:
         content = files[name]
-        root = nearest_root(name, frozenset(listed))
-        paths = None if root is None else listed[root]
-        relative = _relative(name, root)
-        # Only the file at the top of a case without a descriptor around it is named as the
-        # descriptor relative to its package: it is a manifest as any other file there.
-        if not isinstance(content, bytes) or not (
-            relative == DESCRIPTOR or is_manifest_file(relative, paths)
+        if not isinstance(content, bytes) or _hidden(
+            _relative(name, nearest_root(name, frozenset(listed)))
         ):
             continue
         document = Document(name, content)
         found.append(document)
         reading = document.read()
-        if root is not None:
-            # A package does not contain another: this is a file of the package around it.
-            continue
-        if not isinstance(reading, Parsed):
-            listed[root_of(name)] = None
-        elif _kind(reading.value) == "Package":
+        if isinstance(reading, Parsed) and _kind(reading.value) == "Package":
             listed[root_of(name)] = listed_paths(reading.value)
-        else:
-            continue
-        kept = _outermost(listed)
-        listed.clear()
-        listed.update(kept)
-    return found
-
-
-def _outermost(
-    listed: Mapping[str, tuple[str, ...] | None],
-) -> dict[str, tuple[str, ...] | None]:
-    """Return the packages of ``listed`` inside no other: a package does not contain another."""
     roots = frozenset(listed)
-    return {
-        root: paths
-        for root, paths in listed.items()
-        # The descriptor at the top is named "/processgrid.yaml" here, which lies below no root.
-        if nearest_root(f"{root}/{DESCRIPTOR}", roots - {root}) is None
-    }
+    for name, content in files.items():
+        root = nearest_root(name, roots)
+        paths = None if root is None else listed[root]
+        if (
+            isinstance(content, bytes)
+            and not is_descriptor_name(name)
+            and is_manifest_file(_relative(name, root), paths)
+        ):
+            found.append(Document(name, content))
+    return found
 
 
 def _object(value: JsonValue, what: str) -> JsonObject:
@@ -401,21 +396,17 @@ class World:
     def package_roots(self, descriptors: Iterable[str]) -> frozenset[str]:
         """Return ``roots`` when given, else the roots that the names of the descriptors say.
 
-        ``descriptors`` are the names of the documents that are ``Package`` manifests or cannot be
-        read; those named as a descriptor describe a package at their directory. A document outside
-        every package describes none. A descriptor inside another package is a file of that
-        package, not the root of one: a package does not contain another.
+        ``descriptors`` are the names of the documents that are ``Package`` manifests; those named
+        as a descriptor describe a package at their directory, inside another package or not. A
+        document outside every package describes none, and a document that cannot be read
+        describes none either: it is reported, and the case has no descriptor at its root.
         """
         if self.roots is not None:
             return self.roots
-        names = [
-            name for name in descriptors if is_descriptor_name(name) and name not in self.outside
-        ]
-        candidates = frozenset(root_of(name) for name in names)
         return frozenset(
             root_of(name)
-            for name in names
-            if nearest_root(name, candidates - {root_of(name)}) is None
+            for name in descriptors
+            if is_descriptor_name(name) and name not in self.outside
         )
 
     def package_of(self, name: str, roots: frozenset[str]) -> str | None:
@@ -433,13 +424,11 @@ class World:
         """
         manifests = _object(given.get("manifests"), "the manifests")
         documents = [Document(name, Parsed(value)) for name, value in manifests.items()]
-        listed = _outermost(
-            {
-                root_of(name): listed_paths(value)
-                for name, value in manifests.items()
-                if is_descriptor_name(name) and _kind(value) == "Package"
-            }
-        )
+        listed = {
+            root_of(name): listed_paths(value)
+            for name, value in manifests.items()
+            if is_descriptor_name(name) and _kind(value) == "Package"
+        }
         files: dict[str, File] | None = None
         if "files" in given:
             files = {
@@ -449,17 +438,7 @@ class World:
             for name in files:
                 if name in manifests:
                     raise ValueError(f"the file {name} is also the name of an embedded manifest")
-            documents += _descriptor_files(files, listed)
-            for name, content in files.items():
-                root = nearest_root(name, frozenset(listed))
-                paths = None if root is None else listed[root]
-                relative = _relative(name, root)
-                if (
-                    isinstance(content, bytes)
-                    and not is_descriptor_name(name)
-                    and is_manifest_file(relative, paths)
-                ):
-                    documents.append(Document(name, content))
+            documents += _documents(files, listed, frozenset())
         return cls(
             tuple(documents),
             files,
@@ -485,8 +464,11 @@ class World:
         Each package maps the path of every file under its root, relative to the root, to its
         content. The files are the whole of **P**; the documents are the descriptor and every file
         of manifests that the descriptor's ``manifests`` makes one, then the documents ``outside``
-        every package, which belong to none whatever their names. ``directories`` maps the root of a
-        package to the paths of the directories under it, an empty one included.
+        every package, which belong to none whatever their names. A regular file named as a
+        descriptor below a root is read as ``World.from_case`` reads one: as a ``Package``, its
+        directory is the root of a package of its own, inside the one given, and what lies below it
+        belongs to that package (``_documents``). ``directories`` maps the root of a package to the
+        paths of the directories under it, an empty one included.
 
         The descriptor is read from the regular file ``processgrid.yaml`` at the root, or from the
         regular file of the package a symbolic link there leads to (``followed``); the link stays a
@@ -497,6 +479,7 @@ class World:
         """
         documents: list[Document] = []
         files: dict[str, File] = {}
+        listed: dict[str, tuple[str, ...] | None] = {}
         for root, contents in packages.items():
             named = f"{root}/{DESCRIPTOR}" if root else DESCRIPTOR
             descriptor = followed(contents, DESCRIPTOR)
@@ -513,13 +496,10 @@ class World:
                 raise ValueError(
                     f"the descriptor {named} is a manifest of the kind {other}, not a Package"
                 )
-            paths = listed_paths(value)
-            for relative, content in contents.items():
-                name = f"{root}/{relative}" if root else relative
-                files[name] = content
-                manifest = relative != DESCRIPTOR and is_manifest_file(relative, paths)
-                if isinstance(content, bytes) and manifest:
-                    documents.append(Document(name, content))
+            listed[root] = listed_paths(value)
+            files.update({f"{root}/{path}" if root else path: c for path, c in contents.items()})
+        known = frozenset(document.name for document in documents)
+        documents += _documents(files, listed, known)
         loose = tuple(outside)
         return cls(
             (*documents, *loose),
@@ -529,7 +509,7 @@ class World:
             now,
             engine,
             frozenset(document.name for document in loose),
-            frozenset(packages),
+            frozenset(listed),
             frozenset(
                 f"{root}/{relative}" if root else relative
                 for root, found in (directories or {}).items()

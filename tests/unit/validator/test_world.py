@@ -227,21 +227,43 @@ def test_a_descriptor_file_at_the_top_makes_the_whole_case_one_package() -> None
     assert names(world) == ["processgrid.yaml", "skills/a.yaml"]
 
 
-def test_the_package_around_a_descriptor_file_decides_whether_it_is_a_manifest() -> None:
-    # The outer descriptor is read first, whatever the order of the files: its list leaves out
-    # the nested descriptor, so that one is a plain file and lists nothing.
+def test_a_descriptor_file_inside_another_package_is_the_root_of_its_own() -> None:
+    # Each is read wherever it lies, inside the paths the outer descriptor lists (skills) or not
+    # (other), and the nearest root above a file decides whether it is a manifest.
     files: JsonObject = {
         "lab/other/processgrid.yaml": "kind: Package\n",
         "lab/other/c.yaml": "c: 1\n",
         "lab/processgrid.yaml": LAB.decode(),
         "lab/skills/processgrid.yaml": "kind: Package\nspec: {manifests: [none]}\n",
         "lab/skills/a.yaml": "a: 1\n",
+        "lab/skills/b/x.yaml": "x: 1\n",
+    }
+    world = World.from_case({"manifests": {}, "files": files})
+    assert names(world) == [
+        "lab/other/c.yaml",
+        "lab/other/processgrid.yaml",
+        "lab/processgrid.yaml",
+        "lab/skills/processgrid.yaml",
+    ]
+    context, _ = accept(world, _spec.schema_set())
+    assert set(context.resolver.packages) == {"lab", "lab/other", "lab/skills"}
+
+
+def test_an_outer_descriptor_file_read_after_a_nested_one_changes_nothing() -> None:
+    # Whatever the order of the files, the package below owns what lies below it.
+    files: JsonObject = {
+        "lab/skills/w/processgrid.yaml": "kind: Package\nspec: {manifests: [p]}\n",
+        "lab/skills/w/p/a.yaml": "a: 1\n",
+        "lab/skills/w/b.yaml": "b: 1\n",
+        "lab/processgrid.yaml": LAB.decode(),
+        "lab/skills/c.yaml": "c: 1\n",
     }
     world = World.from_case({"manifests": {}, "files": files})
     assert names(world) == [
         "lab/processgrid.yaml",
-        "lab/skills/a.yaml",
-        "lab/skills/processgrid.yaml",
+        "lab/skills/c.yaml",
+        "lab/skills/w/p/a.yaml",
+        "lab/skills/w/processgrid.yaml",
     ]
 
 
@@ -255,30 +277,37 @@ def test_a_descriptor_file_that_cannot_be_read_lists_nothing() -> None:
             "files": {**files, "lab/x/processgrid.yaml": "kind: Package\nspec: {manifests: []}\n"},
         }
     )
-    # The nested descriptor is a file of the package around it, which looks everywhere.
-    assert names(nested) == [
-        "b.yaml",
-        "lab/processgrid.yaml",
-        "lab/x/a.yaml",
-        "lab/x/processgrid.yaml",
-    ]
+    # The descriptor that cannot be read makes no root, so the one below it is a root of its own,
+    # which lists no path: its file is no manifest.
+    assert names(nested) == ["b.yaml", "lab/processgrid.yaml", "lab/x/processgrid.yaml"]
+    context, _ = accept(nested, _spec.schema_set())
+    assert set(context.resolver.packages) == {"lab/x"}
+    assert set(context.unreadable) == {"lab/processgrid.yaml"}
 
 
-def test_an_embedded_descriptor_inside_another_package_lists_nothing() -> None:
+def test_an_embedded_descriptor_inside_another_package_is_the_root_of_its_own() -> None:
     world = World.from_case(
         {
             "manifests": {
                 "lab/processgrid.yaml": descriptor(manifests=["skills"]),
                 "lab/skills/processgrid.yaml": descriptor(manifests=["none"]),
+                "lab/units/processgrid.yaml": descriptor(),
             },
-            "files": {"lab/skills/a.yaml": "a: 1\n", "lab/b.yaml": "b: 1\n"},
+            "files": {
+                "lab/skills/a.yaml": "a: 1\n",
+                "lab/b.yaml": "b: 1\n",
+                "lab/units/c.yaml": "c: 1\n",
+            },
         }
     )
     assert names(world) == [
         "lab/processgrid.yaml",
-        "lab/skills/a.yaml",
         "lab/skills/processgrid.yaml",
+        "lab/units/c.yaml",
+        "lab/units/processgrid.yaml",
     ]
+    context, _ = accept(world, _spec.schema_set())
+    assert set(context.resolver.packages) == {"lab", "lab/skills", "lab/units"}
 
 
 @pytest.mark.parametrize(
@@ -286,12 +315,13 @@ def test_an_embedded_descriptor_inside_another_package_lists_nothing() -> None:
     [
         {"processgrid.yaml": {"type": "link", "target": "x.txt"}},
         {"processgrid.yaml": "kind: Skill\n"},
+        {"processgrid.yaml": "a: ["},
         {"a/processgrid.yaml": "kind: Package\n", "a/b/processgrid.yaml": "kind: Package\n"},
     ],
 )
 def test_a_descriptor_file_after_one_that_describes_nothing_is_read(skipped: JsonObject) -> None:
-    # The descriptor of zz lies deeper than the files named as a descriptor that describe no
-    # package of their own: a link, a manifest of another kind, one inside another package.
+    # The descriptor of zz lies deeper than files named as a descriptor that describe no package
+    # around it: a link, a manifest of another kind, one that cannot be read, packages beside it.
     files: JsonObject = {
         **skipped,
         "zz/y/x/processgrid.yaml": LAB.decode(),
@@ -522,7 +552,7 @@ def test_a_hidden_file_is_never_a_manifest() -> None:
     assert is_manifest_file("x.yaml", ("x.yaml",))
 
 
-def test_the_roots_are_those_of_descriptors_in_no_other_package() -> None:
+def test_the_roots_are_those_of_descriptors_nested_or_not() -> None:
     world = World((), outside=frozenset({"out/processgrid.yaml"}))
     named = [
         "lab/processgrid.yaml",
@@ -533,10 +563,11 @@ def test_the_roots_are_those_of_descriptors_in_no_other_package() -> None:
         "out/processgrid.yaml",
         "../far/processgrid.yaml",
     ]
-    assert world.package_roots(named) == frozenset({"lab", "units", "../far"})
-    assert world.package_roots(["processgrid.yaml", "lab/processgrid.yaml"]) == frozenset({""})
-    assert world.package_roots(["processgrid.yaml", "../x/processgrid.yaml"]) == frozenset(
-        {"", "../x"}
+    assert world.package_roots(named) == frozenset(
+        {"lab", "lab/sub", "lab/sub/deep", "units", "../far"}
+    )
+    assert world.package_roots(["processgrid.yaml", "lab/processgrid.yaml"]) == frozenset(
+        {"", "lab"}
     )
     assert world.package_roots([]) == frozenset()
 
@@ -577,6 +608,39 @@ def test_a_rejected_descriptor_keeps_its_package(descriptor: bytes) -> None:
     assert {d.source for d in found} == {"lab/processgrid.yaml"}
 
 
+def test_a_package_directory_holds_the_packages_inside_it_apart() -> None:
+    contents: dict[str, bytes | Link] = {
+        "processgrid.yaml": LAB,
+        "skills/a.yaml": b"a: 1\n",
+        "skills/w/processgrid.yaml": b"kind: Package\nspec: {manifests: [p]}\n",
+        "skills/w/p/b.yaml": b"b: 1\n",
+        "skills/w/c.yaml": b"c: 1\n",
+        "other/processgrid.yaml": b"kind: Package\n",
+        "other/d.yaml": b"d: 1\n",
+        "skills/bad/processgrid.yaml": b"a: [",
+        "skills/bad/e.yaml": b"e: 1\n",
+        "skills/.h/processgrid.yaml": b"kind: Package\n",
+        "skills/.h/f.yaml": b"f: 1\n",
+        "skills/l/processgrid.yaml": Link("../w/processgrid.yaml"),
+        "skills/l/g.yaml": b"g: 1\n",
+    }
+    world = World.from_packages({"lab": contents})
+    assert names(world) == [
+        "lab/other/d.yaml",
+        "lab/other/processgrid.yaml",
+        "lab/processgrid.yaml",
+        "lab/skills/a.yaml",
+        "lab/skills/bad/e.yaml",
+        "lab/skills/bad/processgrid.yaml",
+        "lab/skills/l/g.yaml",
+        "lab/skills/w/p/b.yaml",
+        "lab/skills/w/processgrid.yaml",
+    ]
+    assert world.roots == frozenset({"lab", "lab/skills/w", "lab/other"})
+    assert world.files is not None
+    assert len(world.files) == len(contents)
+
+
 def test_a_directory_given_as_a_package_is_one_inside_another_too() -> None:
     world = World.from_packages(
         {
@@ -586,6 +650,23 @@ def test_a_directory_given_as_a_package_is_one_inside_another_too() -> None:
     )
     assert world.roots == frozenset({"lab", "lab/.units"})
     assert world.package_roots(["lab/sub/processgrid.yaml"]) == world.roots
+
+
+def test_a_descriptor_is_hidden_only_by_its_path_from_the_root_above_it() -> None:
+    # The root is named with a segment that begins with ".", which its files do not repeat.
+    contents: dict[str, bytes | Link] = {
+        "processgrid.yaml": b"kind: Package\n",
+        "sub/processgrid.yaml": b"kind: Package\nspec: {manifests: [a.yaml]}\n",
+        "sub/a.yaml": b"a: 1\n",
+        "sub/b.yaml": b"b: 1\n",
+    }
+    world = World.from_packages({"lab/.units": contents})
+    assert world.roots == frozenset({"lab/.units", "lab/.units/sub"})
+    assert names(world) == [
+        "lab/.units/processgrid.yaml",
+        "lab/.units/sub/a.yaml",
+        "lab/.units/sub/processgrid.yaml",
+    ]
 
 
 def test_the_directories_of_packages_are_named_apart_from_their_files() -> None:

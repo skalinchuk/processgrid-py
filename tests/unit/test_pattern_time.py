@@ -124,8 +124,8 @@ def _timed[T](run: Callable[[], T]) -> tuple[T, float]:
 
 @pytest.mark.parametrize(("pattern", "text"), SLOW_WITH_BACKTRACKING)
 def test_validation_takes_linear_time(pattern: str, text: str) -> None:
-    world: JsonObject = {"manifests": {}, "files": _package(pattern, text)}
-    result, seconds = _timed(lambda: checking.validate(world))
+    files = _package(pattern, text)
+    result, seconds = _timed(lambda: checking.validate_files(files))
     print(f"validate {pattern!r} against {len(text)} characters: {seconds:.3f} s")
     # The case does not match the pattern, and that is what validation finds: the only finding.
     assert result["outcome"] == "invalid"
@@ -151,7 +151,6 @@ def test_evaluation_takes_linear_time(pattern: str, text: str) -> None:
 
 def test_the_package_is_valid_with_a_text_that_matches() -> None:
     # The negative of the timed cases: the same package, with a label the pattern accepts.
-    world: JsonObject = {"manifests": {}, "files": _package("^(a+)+$", "a" * LENGTH)}
-    result = checking.validate(world)
+    result = checking.validate_files(_package("^(a+)+$", "a" * LENGTH))
     assert result == {"outcome": "valid", "diagnostics": []}
     assert compile_portable("(x+x+)+y").search("x" * LENGTH + "y")
