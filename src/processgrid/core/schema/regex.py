@@ -499,38 +499,42 @@ _BEYOND = MAX_PROGRAM + 1
 """What a size beyond the bound is counted as, so that nested counts keep the sizes small."""
 
 
+def _parts(node: Node) -> tuple[Node, ...]:
+    """Return the nodes whose instructions those of ``node`` are made of."""
+    if isinstance(node, Seq):
+        return node.items
+    if isinstance(node, Alt):
+        return node.options
+    if isinstance(node, Repeat) and not isinstance(node.item, CharSet):
+        return (node.item,)
+    return ()
+
+
 def _sizes(tree: Node) -> dict[int, int]:
     """Return the instructions that the program of each node of ``tree`` has, by the node's ``id``.
 
     A size beyond ``MAX_PROGRAM`` is counted as ``_BEYOND``. The sizes are those ``compile_program``
     writes, worked out from the tree alone, without writing any instruction, and without recursion:
-    a node is put back behind its parts and summed once they are known.
+    the nodes are listed parents first, then summed from the last, each after its parts.
     """
-    sizes: dict[int, int] = {}
-    pending: list[tuple[Node, bool]] = [(tree, False)]
+    listed: list[Node] = []
+    pending = [tree]
     while pending:
-        node, summed = pending.pop()
-        if isinstance(node, CharSet | Start | End) or (
-            isinstance(node, Repeat) and isinstance(node.item, CharSet)
-        ):
-            sizes[id(node)] = 1
-            continue
-        parts = (
-            node.items
-            if isinstance(node, Seq)
-            else (node.options if isinstance(node, Alt) else (node.item,))
-        )
-        if not summed:
-            pending.append((node, True))
-            pending.extend((part, False) for part in parts)
-            continue
-        found = [sizes[id(part)] for part in parts]
+        node = pending.pop()
+        listed.append(node)
+        pending.extend(_parts(node))
+    sizes: dict[int, int] = {}
+    for node in reversed(listed):
+        found = [sizes[id(part)] for part in _parts(node)]
         if isinstance(node, Seq):
             total = sum(found)
         elif isinstance(node, Alt):
             total = sum(found) + 2 * (len(found) - 1)
-        else:
+        elif isinstance(node, Repeat) and found:
             total = _repeated_size(found[0], node.low, node.high)
+        else:
+            # A class, an anchor, or a repetition of a class: one instruction.
+            total = 1
         sizes[id(node)] = min(total, _BEYOND)
     return sizes
 
@@ -599,7 +603,7 @@ class _Copies:
 
     item: Node
     count: int
-    optional: bool
+    optional: bool = False
 
 
 type _Task = Node | _Label | _Split | _Jump | _Copies
@@ -629,10 +633,10 @@ def _expansion(node: Seq | Alt | Repeat | _Copies, labels: list[int]) -> list[_T
         loop = _fresh(labels)
         if low:
             # The last copy loops back to itself.
-            return [_Copies(item, low - 1, optional=False), _Label(loop), item, _Split(loop)]
+            return [_Copies(item, low - 1), _Label(loop), item, _Split(loop)]
         out = _fresh(labels)
         return [_Label(loop), _Split(out), item, _Jump(loop), _Label(out)]
-    return [_Copies(item, low, optional=False), _Copies(item, high - low, optional=True)]
+    return [_Copies(item, low), _Copies(item, high - low, optional=True)]
 
 
 def _copy(copies: _Copies, labels: list[int]) -> list[_Task]:
