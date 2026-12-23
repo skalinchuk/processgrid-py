@@ -626,9 +626,17 @@ def test_admits_tells_whether_a_value_is_a_value_of_a_type() -> None:
     [
         ("string", "an object or a boolean"),
         (None, "an object or a boolean"),
-        ({"$ref": "#/$defs/missing"}, "does not resolve"),
+        ({"$ref": "#/$defs/missing"}, "cannot decide"),
     ],
 )
 def test_admits_refuses_a_schema_that_is_not_one(schema: object, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         checking.admits(schema, 1)  # type: ignore[arg-type]
+
+
+def test_admits_cannot_decide_a_pattern_beyond_what_the_engine_compiles() -> None:
+    """The pattern is portable; matching it is beyond the engine, never a silent answer."""
+    schema: JsonObject = {"type": "string", "pattern": "(?:ab){100001}"}
+    assert checking.admits(schema, 1)["valid"] is False  # not a string: no match is needed
+    with pytest.raises(ValueError, match="cannot decide"):
+        checking.admits(schema, "ab")

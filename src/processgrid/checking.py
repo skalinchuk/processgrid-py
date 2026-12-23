@@ -277,12 +277,16 @@ def admits(schema: JsonValue, value: JsonValue) -> JsonObject:
     The answer is the engine's own validation of values, the one it applies to the values of a
     manifest, with its portable patterns and exact numbers: ``{"valid": bool, "diagnostics":
     [...]}``, the diagnostics naming, by pointers into ``value``, what is not admitted. A
-    ``schema`` that is neither an object nor a boolean, or that refers to something it does not
-    hold, is ``ValueError``.
+    ``schema`` that is neither an object nor a boolean is ``ValueError``, and so is one whose
+    validation cannot be decided: a reference to something it does not hold, or a pattern that
+    the value reaches and that is beyond what this engine compiles for matching.
     """
     if not isinstance(schema, dict | bool):
         raise ValueError("the schema of admits is an object or a boolean")
     found = _spec.schema_set().validate_value(value, {_ADMITTED: schema}, _ADMITTED)
     if found is None:
-        raise ValueError("the schema of admits has a reference that does not resolve")
+        raise ValueError(
+            "admits cannot decide: the schema has a reference that does not resolve or a pattern"
+            " beyond what this engine compiles"
+        )
     return {"valid": not found, "diagnostics": _diagnostics(found)}
