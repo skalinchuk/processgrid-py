@@ -167,11 +167,11 @@ BEYOND_PROGRAM = f"^(?:ab){{{MAX_PROGRAM // 2 + 1}}}$"
 def test_a_package_with_a_pattern_beyond_the_bound_is_valid() -> None:
     # The pattern is portable: no PGV004. The record cannot be matched against it by this engine,
     # so PGV110 does not decide it either way.
-    world: JsonObject = {"manifests": {}, "files": _package(BEYOND_PROGRAM, "ab")}
-    assert checking.validate(world) == {"outcome": "valid", "diagnostics": []}
+    found = checking.validate_files(_package(BEYOND_PROGRAM, "ab"))
+    assert found == {"outcome": "valid", "diagnostics": []}
     # Within the bound, the same record is matched, and does not match.
     within = f"^(?:ab){{{MAX_PROGRAM // 2 - 1}}}$"
-    result = checking.validate({"manifests": {}, "files": _package(within, "ab")})
+    result = checking.validate_files(_package(within, "ab"))
     findings = result["diagnostics"]
     assert isinstance(findings, list)
     assert [finding["code"] for finding in findings if isinstance(finding, dict)] == ["PGV110"]
