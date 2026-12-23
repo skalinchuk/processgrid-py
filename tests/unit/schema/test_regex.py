@@ -961,6 +961,11 @@ def test_the_instructions_of_a_program() -> None:
         ("a{4999,5000}b", ["a" * 6000 + "b"], ["a" * 4998 + "b", "a" * 6000]),
         ("^(?:a{1,5000}b)+$", ["ab" * 300, "a" * 5000 + "b" + "ab"], ["a" * 5001 + "b", "b"]),
         ("^a{0,5000}a{2,}$", ["aa", "a" * 9000], ["a"]),
+        # Runs side by side, unbounded and bounded, in either order: each is kept to its own count.
+        ("^(?:a*b|a{1}c)", ["ac", "aab", "b"], ["aac", "c"]),
+        ("^(?:a{1}c|a*b)", ["ac", "aab", "b"], ["aac", "c"]),
+        ("^(?:a*b|x{2}c)", ["xxc", "aab"], ["xxxc", "xac"]),
+        ("^(?:x{2}c|a*b)", ["xxc", "aab"], ["xxxc", "xac"]),
         # A count no text reaches.
         (f"a{{{2**63}}}", [], ["a" * 100]),
         (f"^a{{0,{2**63}}}$", ["", "a" * 100], ["b"]),
