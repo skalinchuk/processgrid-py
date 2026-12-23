@@ -732,6 +732,18 @@ def test_a_count_beyond_re_that_repeats_another_is_portable(pattern: str) -> Non
         assert compiled.python
 
 
+def test_only_a_class_is_written_for_re_with_a_count_beyond_it() -> None:
+    a = CharSet(((0x61, 0x61),))
+    assert to_python(Repeat(a, BEYOND_RE, None)).count("U00000061") == 3
+    items: list[Node] = [Seq((a, a)), Repeat(a, 2, 2), Alt((a, Seq(())))]
+    for item in items:
+        with pytest.raises(PatternTooLargeError):
+            to_python(Repeat(item, BEYOND_RE, None))
+        with pytest.raises(PatternTooLargeError):
+            to_python(Seq((a, Repeat(item, 0, BEYOND_RE))))
+        assert to_python(Repeat(item, 0, BEYOND_RE - 1))
+
+
 def test_counts_beyond_re_side_by_side_are_written_for_re() -> None:
     pattern = f"((a{{0,{BEYOND_RE}}})|b)c{{0}}(d){{{BEYOND_RE}}}(e{{{BEYOND_RE}}})+"
     compiled = compile_portable(pattern)

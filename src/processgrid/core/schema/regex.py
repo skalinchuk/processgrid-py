@@ -431,11 +431,11 @@ def _at_most(item: str, count: int) -> str:
 
 
 def _repeat(node: Repeat, written: str) -> str:
-    """Write the repetition of the item ``written`` whose count is beyond ``re``.
+    """Write the repetition of the class ``written`` whose count is beyond ``re``.
 
-    The item is written more than once, which doubles the size of the pattern at each level of
-    nesting, so only such a count is written this way. A tree within ``MAX_PROGRAM`` never nests
-    them: a count beyond ``re`` of anything but a class writes more instructions than the bound.
+    The class is written more than once, so only such a count is written this way. A tree within
+    ``MAX_PROGRAM`` repeats nothing but a class so many times: a count beyond ``re`` of anything
+    else writes more instructions than the bound.
     """
     item = f"(?:{written})"
     if node.high is None:
@@ -448,9 +448,8 @@ def to_python(node: Node) -> str:
 
     The pattern is written piece by piece from a stack, not by recursion and not by nesting
     strings, so neither the depth of the tree nor its size costs more than its own length. A count
-    beyond ``re`` is written by repeating its item (``_repeat``), so a tree that nests such counts
-    is written at a length that doubles with each of them: ``PortablePattern.python`` writes only
-    the trees within ``MAX_PROGRAM``, which never do.
+    beyond ``re`` is written by repeating its item (``_repeat``), which only a class may be: any
+    other item raises ``PatternTooLargeError``, since its program is beyond ``MAX_PROGRAM``.
     """
     pieces: list[str] = []
     pending: list[Node | str] = [node]
@@ -472,8 +471,11 @@ def to_python(node: Node) -> str:
                 pending.extend(("|", option) if index else (option,))
             pending.append("(?:")
         elif max(current.low, current.high or current.low) > _MAX_RE_COUNT:
-            # The item is written in full, once, and repeated by ``_repeat``.
-            pieces.append(_repeat(current, to_python(current.item)))
+            if not isinstance(current.item, CharSet):
+                # Its program is beyond the bound (``_repeat``), and repeating the item written
+                # out would double the pattern at each such count it holds.
+                raise PatternTooLargeError(MAX_PROGRAM)
+            pieces.append(_repeat(current, _char_set(current.item.intervals)))
         else:
             high = "" if current.high is None else str(current.high)
             pending.extend((f"){{{current.low},{high}}}", current.item, "(?:"))
