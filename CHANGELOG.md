@@ -2,7 +2,7 @@
 
 The user-facing changes of each release, newest first. Each section is written by `release/check.sh changelog "" <tag>` from the conventional commits of the release (see [release/README.md](release/README.md#changelog)).
 
-## v0.1.0-alpha.1 (2026-12-21)
+## v0.1.0-alpha.1 (2026-12-23)
 
 ### Features
 
@@ -42,7 +42,8 @@ The user-facing changes of each release, newest first. Each section is written b
 - @skill and the embedded engine API (793aaa2)
 - **cli:** pg run (6f482c0)
 - **validator:** type the input of a metric and keep the length of a mapped list (34b9c7d)
-- validate and evaluate in the formats of the conformance cases (092131b)
+- validate and evaluate in the formats of the conformance cases (c248d37)
+- tell whether a value is a value of a type (78e3da5)
 
 ### Fixes
 
@@ -161,6 +162,23 @@ The user-facing changes of each release, newest first. Each section is written b
 - **runtime:** deliver a call again that nothing answers (687d971)
 - **runtime:** lose nothing when the store fails or the engine stops (3c8aefc)
 - **runtime:** stop a run whose child cannot be read, and close at once (641a628)
+- **scripts:** take a pre-release tag as the baseline of the API check (9453980)
+- **validator:** read a package descriptor given as a file (a96d3ab)
+- hold processgrid.checking to the case formats (27eb4e5)
+- **release:** refuse a version below an earlier tag, publish to PyPI (f16de05)
+- **core:** match patterns in linear time (fdaf0cd)
+- **release:** install the locked dependencies before probing the wheel (7d16730)
+- **scripts:** hold a release to the last final API (dbd67f7)
+- **core:** decide portability by the grammar alone (849d024)
+- **release:** list the commits whose subjects predate the length rule (ad0fe55)
+- **core:** bound the work of counted repetitions (57f3fdb)
+- **validator:** own each file by its nearest package root (8121289)
+- **core:** write a pattern for re only within the program bound (c0c1419)
+- refuse case inputs the case format forbids (1ec2d4f)
+- **core:** keep each step of compiling a pattern finite (ee9d7a8)
+- **core:** write only a class for re with a count beyond it (ca13b20)
+- **core:** size a pattern in one pass over its tree (d05051a)
+- say when admits cannot decide (795dfef)
 
 ### Performance
 
