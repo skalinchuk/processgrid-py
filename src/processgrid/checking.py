@@ -8,7 +8,8 @@ case formats: ``validate`` the outcome and the diagnostics of the manifests and 
 the outcome, the type and the value of one expression. ``scopes`` gives, for every place of a
 manifest that holds expressions, the types of the variables that validation derives there.
 ``validate_files`` and ``scopes_files`` do the same for a package given wholly as files, with no
-manifest embedded, which a validation case cannot be.
+manifest embedded, which a validation case cannot be. ``admits`` tells whether a value is a value
+of a type, by the validation the engine applies to the values of a manifest.
 
 Each ``given`` is first validated against its definition in the release's
 ``conformance/case.schema.json`` (``validationGiven`` or ``expressionGiven``), then by the rules
@@ -41,7 +42,7 @@ from processgrid.core.validator.scope import places
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ["evaluate", "scopes", "scopes_files", "validate", "validate_files"]
+__all__ = ["admits", "evaluate", "scopes", "scopes_files", "validate", "validate_files"]
 
 _CASES = "conformance/case.schema.json"
 _SHARED = ("schemas/common/diagnostic.schema.json",)
@@ -264,3 +265,24 @@ def scopes_files(files: JsonValue, *, given: JsonValue = None) -> list[JsonObjec
     of ``scopes``, with the name of a file of manifests in ``manifest``.
     """
     return _places(_files_world(files, given))
+
+
+_ADMITTED = "urn:processgrid:checking:admits"
+"""The name the type of ``admits`` is given: the type is self-contained, so nothing refers to it."""
+
+
+def admits(schema: JsonValue, value: JsonValue) -> JsonObject:
+    """Tell whether ``value`` is a value of the self-contained type ``schema``.
+
+    The answer is the engine's own validation of values, the one it applies to the values of a
+    manifest, with its portable patterns and exact numbers: ``{"valid": bool, "diagnostics":
+    [...]}``, the diagnostics naming, by pointers into ``value``, what is not admitted. A
+    ``schema`` that is neither an object nor a boolean, or that refers to something it does not
+    hold, is ``ValueError``.
+    """
+    if not isinstance(schema, dict | bool):
+        raise ValueError("the schema of admits is an object or a boolean")
+    found = _spec.schema_set().validate_value(value, {_ADMITTED: schema}, _ADMITTED)
+    if found is None:
+        raise ValueError("the schema of admits has a reference that does not resolve")
+    return {"valid": not found, "diagnostics": _diagnostics(found)}

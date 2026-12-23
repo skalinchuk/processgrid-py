@@ -3,6 +3,7 @@
 import json
 import re
 from copy import deepcopy
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -596,3 +597,38 @@ def test_the_scopes_of_a_package_of_files_are_those_of_its_manifests() -> None:
     # A descriptor that leaves the file out of its manifests leaves no place to check.
     files["processgrid.yaml"] = LISTING.format("docs")
     assert checking.scopes_files(files) == []
+
+
+def test_admits_tells_whether_a_value_is_a_value_of_a_type() -> None:
+    """The engine's validation of values: exact numbers, portable patterns, pointers."""
+    bound: JsonObject = {"type": "number", "minimum": Decimal("1.0000000000000001")}
+    assert checking.admits(bound, Decimal("1.0000000000000001")) == {
+        "valid": True,
+        "diagnostics": [],
+    }
+    below = checking.admits(bound, 1)
+    assert below["valid"] is False
+    assert below["diagnostics"]
+    shaped: JsonObject = {
+        "type": "object",
+        "properties": {"code": {"type": "string", "pattern": "^[A-Z]{3}$"}},
+    }
+    assert checking.admits(shaped, {"code": "ABC"})["valid"] is True
+    wrong = checking.admits(shaped, {"code": "abc"})
+    assert wrong["valid"] is False
+    assert [d["pointer"] for d in diagnostics(wrong)] == ["/code"]
+    assert checking.admits(True, "anything") == {"valid": True, "diagnostics": []}
+    assert checking.admits(False, 1)["valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("schema", "message"),
+    [
+        ("string", "an object or a boolean"),
+        (None, "an object or a boolean"),
+        ({"$ref": "#/$defs/missing"}, "does not resolve"),
+    ],
+)
+def test_admits_refuses_a_schema_that_is_not_one(schema: object, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        checking.admits(schema, 1)  # type: ignore[arg-type]

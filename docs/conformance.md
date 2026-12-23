@@ -35,6 +35,7 @@ A tool that judges manifests without running them, such as a checker of an autho
 | `scopes(given)` | the `given` of a `validation` case | for every place of a manifest that holds expressions: `manifest`, `pointer`, the schema of each variable there (`variables`), the type the place `requires`, and the `form` in which a string there is read |
 | `validate_files(files, *, given=None)` | a package given wholly as files, with no manifest embedded: `files` as in a `validation` case, the descriptor `processgrid.yaml` and the manifests included; `given` optionally holds `environment`, `registry` and `now`, and never `manifests` or `files` | what `validate` returns |
 | `scopes_files(files, *, given=None)` | the same as `validate_files` | what `scopes` returns, with the name of a file of manifests in `manifest` |
+| `admits(schema, value)` | a self-contained type (an object or a boolean, its references inside it) and a value | `{"valid": …, "diagnostics": […]}`: whether the engine admits the value under the type, by the validation it applies to the values of a manifest (portable patterns, exact numbers), the diagnostics pointing into the value |
 
 A `given` that its case format rejects is a mistake of the caller, and raises `ValueError`. That is the case format's JSON Schema and the rules that the specification's `conformance/README.md` adds to it, which no JSON Schema can express:
 
