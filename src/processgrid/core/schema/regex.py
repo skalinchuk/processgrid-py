@@ -836,10 +836,14 @@ class PortablePattern:
 
     @property
     def python(self) -> str:
-        """The pattern written for ``re``; only for a pattern within ``MAX_PROGRAM``."""
-        if _sizes(self.tree)[id(self.tree)] > MAX_PROGRAM:
-            raise PatternTooLargeError(MAX_PROGRAM)
-        return to_python(self.tree)
+        """The pattern written for ``re``; only for a pattern within ``MAX_PROGRAM``.
+
+        The program is compiled first, which checks the bound at each instruction it writes: a tree
+        beyond it, which may nest counts beyond ``re``, is never written out.
+        """
+        if self.program.ops:
+            return to_python(self.tree)
+        raise AssertionError  # pragma: no mutate - unreachable: a program ends with its match
 
     def search(self, text: str) -> bool:
         """Whether the pattern matches some part of ``text``: the profile's unanchored match."""

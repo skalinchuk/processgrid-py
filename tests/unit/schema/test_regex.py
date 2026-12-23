@@ -13,6 +13,7 @@ from processgrid.core.schema.regex import (
     PatternTooLargeError,
     PortablePattern,
     _Parser,  # pyright: ignore[reportPrivateUsage] - the guard against a parser that is stuck
+    _sizes,  # pyright: ignore[reportPrivateUsage] - the sizes the bound is checked by, unwritten
     compile_portable,
     compile_program,
     parse_portable,
@@ -831,6 +832,9 @@ TOO_LARGE = (
 )
 def test_the_size_of_a_program(pattern: str, instructions: int) -> None:
     assert size(compile_portable(pattern)) == instructions
+    # The bound is checked by the sizes worked out from the tree: they are those written.
+    tree = parse_portable(pattern)
+    assert _sizes(tree)[id(tree)] == instructions
 
 
 HALF = MAX_PROGRAM // 2
@@ -876,6 +880,9 @@ HALF = MAX_PROGRAM // 2
 def test_a_program_beyond_the_bound_is_portable_and_not_matched(accepted: str, beyond: str) -> None:
     within = compile_portable(accepted)
     assert size(within) <= MAX_PROGRAM
+    assert _sizes(within.tree)[id(within.tree)] == size(within)
+    beyond_tree = parse_portable(beyond)
+    assert _sizes(beyond_tree)[id(beyond_tree)] == MAX_PROGRAM + 1
     # Past the bound, the pattern is read as any other: only matching it fails, with the bound.
     compiled = compile_portable(beyond)
     assert compiled.tree == parse_portable(beyond)
