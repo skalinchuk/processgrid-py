@@ -519,12 +519,10 @@ def _sizes(tree: Node) -> dict[int, int]:
     writes, worked out from the tree alone, without writing any instruction, and without recursion:
     the nodes are listed parents first, then summed from the last, each after its parts.
     """
-    listed: list[Node] = []
-    pending = [tree]
-    while pending:
-        node = pending.pop()
-        listed.append(node)
-        pending.extend(_parts(node))
+    listed = [tree]
+    # The list grows while it is gone through, until every node is in it.
+    for node in listed:
+        listed.extend(_parts(node))
     sizes: dict[int, int] = {}
     for node in reversed(listed):
         found = [sizes[id(part)] for part in _parts(node)]

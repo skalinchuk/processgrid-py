@@ -737,8 +737,9 @@ def test_only_a_class_is_written_for_re_with_a_count_beyond_it() -> None:
     assert to_python(Repeat(a, BEYOND_RE, None)).count("U00000061") == 3
     items: list[Node] = [Seq((a, a)), Repeat(a, 2, 2), Alt((a, Seq(())))]
     for item in items:
-        with pytest.raises(PatternTooLargeError):
+        with pytest.raises(PatternTooLargeError) as raised:
             to_python(Repeat(item, BEYOND_RE, None))
+        assert raised.value.limit == MAX_PROGRAM
         with pytest.raises(PatternTooLargeError):
             to_python(Seq((a, Repeat(item, 0, BEYOND_RE))))
         assert to_python(Repeat(item, 0, BEYOND_RE - 1))
