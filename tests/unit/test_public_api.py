@@ -46,7 +46,7 @@ PUBLIC: dict[str, tuple[str, ...]] = {
         "skill",
     ),
     "processgrid.sync": ("Engine",),
-    "processgrid.checking": ("evaluate", "scopes", "validate"),
+    "processgrid.checking": ("evaluate", "scopes", "scopes_files", "validate", "validate_files"),
     "processgrid.ports": (
         "Call",
         "Connection",

@@ -1677,7 +1677,8 @@ def test_an_expression_case_passes_with_an_equivalent_type(spec: Path, tmp_path:
     [
         ({"environments/bench.yaml": ENVIRONMENT}, "pass"),
         ({"environments/elsewhere.yaml": ENVIRONMENT}, "pass"),
-        ({}, "pass"),
+        # No manifest: the case format asks for one at least, so the engine refuses the case.
+        ({}, "error"),
         # Not an object: the envelope rejects it, and that is reported beside the file's PGV001.
         ({"environments/bench.yaml": None}, "fail"),
         ({"environments/bench.yaml": {**ENVIRONMENT, "metadata": {"name": "cold-room"}}}, "pass"),

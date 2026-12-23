@@ -557,7 +557,7 @@ def test_a_package_directory_is_validated_as_its_files_are(
         (d["code"], d["source"], d["pointer"]) for d in _diagnostics(out) if isinstance(d, dict)
     ]
     assert (code, found, err) == (*expected, "")
-    checked = checking.validate({"manifests": {}, "files": files})
+    checked = checking.validate_files(files)
     listed = checked["diagnostics"]
     assert isinstance(listed, list)
     assert [(d["code"], d["source"], d["pointer"]) for d in listed if isinstance(d, dict)] == found

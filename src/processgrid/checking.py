@@ -7,11 +7,17 @@ return what such a case expects of an engine, so their input and output are thos
 case formats: ``validate`` the outcome and the diagnostics of the manifests and files, ``evaluate``
 the outcome, the type and the value of one expression. ``scopes`` gives, for every place of a
 manifest that holds expressions, the types of the variables that validation derives there.
+``validate_files`` and ``scopes_files`` do the same for a package given wholly as files, with no
+manifest embedded, which a validation case cannot be.
 
 Each ``given`` is first validated against its definition in the release's
-``conformance/case.schema.json`` (``validationGiven`` or ``expressionGiven``): a ``given`` that its
-case format rejects is a defect of the caller, ``ValueError`` naming the first thing wrong with it.
-Every ``given`` the format accepts has a result.
+``conformance/case.schema.json`` (``validationGiven`` or ``expressionGiven``), then by the rules
+that the case format's ``conformance/README.md`` adds to it and that no JSON Schema can express: a
+validation case gives at least one manifest, never names a file as it names a manifest, and its
+``now`` is an instant that exists; the type of a variable of an expression case is a schema of the
+type profile, and its value is a value of that type exactly when ``valueOutsideType`` is not true.
+A ``given`` that its case format rejects is a defect of the caller, ``ValueError`` naming the first
+thing wrong with it. Every ``given`` the format accepts has a result.
 """
 
 from functools import cache
@@ -22,7 +28,10 @@ from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.cel import Checked, Failed, Form, check
 from processgrid.core.cel import evaluate as run
 from processgrid.core.cel.types import export
+from processgrid.core.cel.validity import Declared
 from processgrid.core.diagnostics import ABSENT, Diagnostic
+from processgrid.core.schema.assignability.formats import date_time
+from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.reduction import shown
 from processgrid.core.schema.types import Type
 from processgrid.core.validator import World, accept
@@ -32,12 +41,15 @@ from processgrid.core.validator.scope import places
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ["evaluate", "scopes", "validate"]
+__all__ = ["evaluate", "scopes", "scopes_files", "validate", "validate_files"]
 
 _CASES = "conformance/case.schema.json"
 _SHARED = ("schemas/common/diagnostic.schema.json",)
 """The schemas the case format refers to, beside its own."""
 _GIVEN = "urn:processgrid:checking:given"
+_PROFILE = "profiles/json-schema-profile.schema.json"
+"""The meta-schema of the type profile."""
+_VALIDATION = "the given of a validation case"
 
 _LANGUAGE = "cel"
 _FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
@@ -84,10 +96,46 @@ def _diagnostics(found: tuple[Diagnostic, ...] | list[Diagnostic]) -> list[JsonV
     return [diagnostic.to_json() for diagnostic in found]
 
 
+def _checked_world(case: JsonObject, what: str) -> World:
+    """Return the world of a ``given`` its schema accepts, once its ``now`` is an instant."""
+    now = case.get("now")
+    if isinstance(now, str) and not date_time(now):
+        # The schema checks the form of the text only: 2026-02-30T00:00:00Z has that form.
+        raise ValueError(
+            f"{what} is not of the case format at {shown('/now')}: {now!r} is no instant"
+        )
+    return World.from_case(case)
+
+
 def _world(given: JsonValue) -> World:
-    what = "the given of a validation case"
-    _conforming(given, "validationGiven", what)
-    return World.from_case(_object(given, what))
+    _conforming(given, "validationGiven", _VALIDATION)
+    case = _object(given, _VALIDATION)
+    if case.get("manifests") == {}:
+        raise ValueError(
+            f"{_VALIDATION} is not of the case format at {shown('/manifests')}: it gives no"
+            " manifest; a package given wholly as files is validated by validate_files"
+        )
+    return _checked_world(case, _VALIDATION)
+
+
+def _files_world(files: JsonValue, given: JsonValue) -> World:
+    what = "the files of a package and the given beside them"
+    beside = _object({} if given is None else given, "the given beside the files")
+    for member in ("manifests", "files"):
+        if member in beside:
+            raise ValueError(f"the given beside the files has {member}, which it cannot have")
+    case: JsonObject = {**beside, "manifests": {}, "files": files}
+    _conforming(case, "validationGiven", what)
+    world = _checked_world(case, what)
+    if not world.documents:
+        raise ValueError("the files of the package hold no file of manifests: nothing to check")
+    return world
+
+
+def _verdict(world: World) -> JsonObject:
+    found = checked(world, _spec.schema_set())
+    errors = any(diagnostic.severity == "error" for diagnostic in found)
+    return {"outcome": "invalid" if errors else "valid", "diagnostics": _diagnostics(found)}
 
 
 def validate(given: JsonValue) -> JsonObject:
@@ -96,9 +144,20 @@ def validate(given: JsonValue) -> JsonObject:
     Return ``{"outcome": "valid" | "invalid", "diagnostics": [...]}``: the diagnostics in the
     specification's format and order, ``invalid`` when one of them is an error.
     """
-    found = checked(_world(given), _spec.schema_set())
-    errors = any(diagnostic.severity == "error" for diagnostic in found)
-    return {"outcome": "invalid" if errors else "valid", "diagnostics": _diagnostics(found)}
+    return _verdict(_world(given))
+
+
+def validate_files(files: JsonValue, *, given: JsonValue = None) -> JsonObject:
+    """Validate a package given wholly as files, with no manifest embedded.
+
+    ``files`` has the form of ``files`` in a validation case: every file of the package, the
+    descriptor ``processgrid.yaml`` and the manifests included, by its name. ``given`` holds the
+    other contexts a validation case may give (``environment``, ``registry`` and ``now``), and
+    neither ``manifests`` nor ``files``; ``None`` gives none. The files are read as a validation
+    case reads its ``files``, and the result is that of ``validate``. Files that hold no file of
+    manifests leave nothing to check: ``ValueError``, as for every input the case format refuses.
+    """
+    return _verdict(_files_world(files, given))
 
 
 def evaluate(given: JsonValue) -> JsonObject:
@@ -125,7 +184,7 @@ def evaluate(given: JsonValue) -> JsonObject:
         declared = _object(variable, f"the variable {name}")
         if "type" not in declared or "value" not in declared:
             raise ValueError(f"the variable {name} lacks its type or its value")
-        types[name] = Type(declared["type"])
+        types[name] = _variable_type(name, declared)
         values[name] = declared["value"]
     found = check(expression, types, form=form)
     if not isinstance(found, Checked):
@@ -138,17 +197,34 @@ def evaluate(given: JsonValue) -> JsonObject:
     return {"outcome": "value", "value": result, "type": found.schema()}
 
 
-def scopes(given: JsonValue) -> list[JsonObject]:
-    """Return the places that hold expressions in the manifests of a validation case's ``given``.
+def _variable_type(name: str, declared: JsonObject) -> Type:
+    """Return the type of a variable once it is a profile schema that its value lies in or not.
 
-    Each is ``{"manifest", "pointer", "variables", "requires", "form"}``: the name of the manifest
-    in ``manifests``, the JSON pointer of the place, the schema of each variable that validation
-    derives there (each a document of its own), the type the place must have (``bool``, ``list``,
-    ``timestamp``, ``string`` or ``text``; ``null`` for any value), and the form in which a string
-    there is read. Only manifests that their schema accepts have places; a variable whose type
-    validation does not know has the empty schema, which accepts every value.
+    The value lies in the type exactly when ``valueOutsideType`` is not true.
     """
-    context, _ = accept(_world(given), _spec.schema_set())
+    schema = declared["type"]
+    problems = _spec.schema_set().validate(schema, _PROFILE) or check_profile(Type(schema))
+    if problems:
+        first = problems[0]
+        raise ValueError(
+            f"the type of the variable {name} is not a schema of the type profile at"
+            f" {shown(first.pointer)}: {first.message}"
+        )
+    found = Type(schema)
+    outside = declared.get("valueOutsideType") is True
+    if Declared(found).admits(declared["value"]) is outside:
+        raise ValueError(
+            f"the value of the variable {name} is a value of its type, but valueOutsideType says"
+            " that it is not"
+            if outside
+            else f"the value of the variable {name} is not a value of its type, and"
+            " valueOutsideType does not say so"
+        )
+    return found
+
+
+def _places(world: World) -> list[JsonObject]:
+    context, _ = accept(world, _spec.schema_set())
     found: list[JsonObject] = []
     for manifest in context.manifests:
         for place in places(context, manifest):
@@ -166,3 +242,25 @@ def scopes(given: JsonValue) -> list[JsonObject]:
                 }
             )
     return found
+
+
+def scopes(given: JsonValue) -> list[JsonObject]:
+    """Return the places that hold expressions in the manifests of a validation case's ``given``.
+
+    Each is ``{"manifest", "pointer", "variables", "requires", "form"}``: the name of the manifest
+    in ``manifests``, the JSON pointer of the place, the schema of each variable that validation
+    derives there (each a document of its own), the type the place must have (``bool``, ``list``,
+    ``timestamp``, ``string`` or ``text``; ``null`` for any value), and the form in which a string
+    there is read. Only manifests that their schema accepts have places; a variable whose type
+    validation does not know has the empty schema, which accepts every value.
+    """
+    return _places(_world(given))
+
+
+def scopes_files(files: JsonValue, *, given: JsonValue = None) -> list[JsonObject]:
+    """Return the places that hold expressions in a package given wholly as files.
+
+    ``files`` and ``given`` are those of ``validate_files``, and refused alike; the result is that
+    of ``scopes``, with the name of a file of manifests in ``manifest``.
+    """
+    return _places(_files_world(files, given))
