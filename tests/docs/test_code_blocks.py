@@ -1,15 +1,26 @@
 """Every Python and shell block of the user documents runs, and does what the document says.
 
-The markers that a document may put before a block are described in ``tests/docs/blocks.py``.
-The test prints how many blocks it ran, wrote and compared, and every block it skipped with the
-reason; it fails on a document that is missing or has no block, and when fewer than
-``MINIMUM`` blocks run.
+The markers that a document may put before a block are described in ``tests/docs/blocks.py``, and
+the setups a block may name in ``tests/docs/fixtures.py``. No block of code is left untested: each
+runs here, or a job of CI that the test checks runs it. The test prints how many blocks it ran,
+wrote and compared, and every block that a job runs; it fails on a document that is missing or has
+no block, and when fewer than ``MINIMUM`` blocks run.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tests.docs.blocks import Block, DocumentError, Tally, parse, run_document
+from tests.docs.blocks import (
+    Block,
+    DocumentError,
+    Place,
+    Tally,
+    job_problem,
+    parse,
+    run_document,
+)
+from tests.docs.fixtures import Setups
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCUMENTS = (
@@ -43,10 +54,13 @@ def _blocks(document: str) -> list[Block]:
 
 def test_every_block_runs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tally = Tally()
+    scratch = tmp_path / "setups"
+    scratch.mkdir()
+    setups = Setups(scratch).named()
     for number, document in enumerate(_documents()):
         directory = tmp_path / str(number)
         directory.mkdir()
-        run_document(_blocks(document), directory, tally)
+        run_document(_blocks(document), directory, tally, setups)
     with capsys.disabled():
         print(f"\n{tally.summary()}")
     assert not tally.failures, "\n\n".join(tally.failures)
@@ -94,8 +108,15 @@ raise SystemExit("seeded")
 
 def _run(text: str, directory: Path) -> Tally:
     tally = Tally()
-    run_document(parse(text, "seeded.md"), directory, tally)
+    run_document(parse(text, "seeded.md"), directory, tally, {"here": _here})
     return tally
+
+
+def _here(place: Place) -> Place:
+    """A setup that moves the later blocks into ``here/`` and names it in ``WHERE``."""
+    directory = place.directory / "here"
+    directory.mkdir()
+    return replace(place, directory=directory, environment={**place.environment, "WHERE": "here"})
 
 
 def test_a_broken_python_block_fails(tmp_path: Path) -> None:
@@ -143,7 +164,7 @@ def test_an_output_after_no_run_fails(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "between",
     [
-        "<!-- test: skip it needs the network -->\n```sh\necho yes\n```\n",
+        "<!-- test: job ci.yml conformance -->\n```sh\nuv sync --locked\n```\n",
         "```yaml\nyes\n```\n",
         "<!-- test: file a.yaml -->\n```yaml\nyes\n```\n",
     ],
@@ -159,11 +180,120 @@ def test_an_output_after_a_block_not_run_is_not_compared_with_an_earlier_one(
     assert "an output marker follows no block run" in tally.failures[0]
 
 
-def test_a_skipped_block_is_not_run_and_is_reported(tmp_path: Path) -> None:
-    tally = _run("<!-- test: skip it needs the network -->\n```sh\nfalse\n```\n", tmp_path)
+@pytest.mark.parametrize("language", ["sh", "python", "yaml", "text"])
+def test_no_block_is_skipped(language: str) -> None:
+    text = f"<!-- test: skip it needs the network -->\n```{language}\nfalse\n```\n"
+    with pytest.raises(DocumentError, match=r"seeded\.md:1: no block is skipped"):
+        parse(text, "seeded.md")
+
+
+@pytest.mark.parametrize("language", ["", "console", "py", "zsh", "shell-session", "pycon"])
+def test_a_block_of_a_language_that_is_not_run_or_shown_fails(language: str) -> None:
+    with pytest.raises(DocumentError, match=r"seeded\.md:1: a block of the language"):
+        parse(f"```{language}\nfalse\n```\n", "seeded.md")
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["scripts/verify.sh --list", "pg version", "uv sync --locked", "pip install processgrid"],
+)
+def test_a_command_that_can_run_fails_in_a_text_block(command: str) -> None:
+    with pytest.raises(DocumentError, match="which can run: put it in a block of code"):
+        parse(f"```text\n{command}\n```\n", "seeded.md")
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["scripts/verify.sh <check>", "pg validate [--json] PATH...", "the output of pg version"],
+)
+def test_a_command_with_a_placeholder_may_stand_in_a_text_block(command: str) -> None:
+    (block,) = parse(f"```text\n{command}\n```\n", "seeded.md")
+    assert not block.code
+
+
+def test_an_output_may_hold_a_command(tmp_path: Path) -> None:
+    text = "```sh\necho pg version\n```\n<!-- test: output -->\n```text\npg version\n```\n"
+    assert not _run(text, tmp_path).failures
+
+
+def test_a_setup_runs_before_its_block_and_holds_for_the_blocks_after_it(tmp_path: Path) -> None:
+    text = (
+        "<!-- test: setup here -->\n```sh\ntouch made\n```\n"
+        '```sh\n[ "$WHERE" = here ] && [ -f made ] && [ "$(basename "$PWD")" = here ]\n```\n'
+    )
+    tally = _run(text, tmp_path)
     assert not tally.failures
+    assert len(tally.run) == 2
+    assert (tmp_path / "here" / "made").is_file()
+
+
+def test_a_broken_block_after_a_setup_fails(tmp_path: Path) -> None:
+    tally = _run("<!-- test: setup here -->\n```sh\nfalse\n```\n", tmp_path)
+    assert "seeded.md:2: exited with 1, not 0" in tally.failures[0]
+
+
+def test_an_unknown_setup_fails(tmp_path: Path) -> None:
+    tally = _run("<!-- test: setup elsewhere -->\n```sh\ntrue\n```\n", tmp_path)
     assert not tally.run
-    assert "skipped seeded.md:2: it needs the network" in tally.summary()
+    assert tally.failures == ["seeded.md:2: no setup is named 'elsewhere'"]
+
+
+WORKFLOW = """
+jobs:
+  docs:
+    steps:
+      - uses: actions/checkout@v0
+      - run: uv sync --locked
+      - run: |
+          scripts/verify.sh conformance
+      - run: echo done
+  lenient:
+    steps:
+      - run: uv sync --locked
+        continue-on-error: true
+"""
+
+
+def _linked(tmp_path: Path, job: str, commands: str) -> str | None:
+    (tmp_path / "ci.yml").write_text(WORKFLOW, encoding="utf-8")
+    (block,) = parse(f"<!-- test: job ci.yml {job} -->\n```sh\n{commands}```\n", "seeded.md")
+    return job_problem(block, tmp_path)
+
+
+def test_a_block_that_its_job_runs_passes(tmp_path: Path) -> None:
+    assert _linked(tmp_path, "docs", "uv sync --locked\nscripts/verify.sh conformance\n") is None
+
+
+@pytest.mark.parametrize(
+    ("job", "commands", "message"),
+    [
+        ("docs", "uv sync --locked\nscripts/verify.sh tests\n", "does not run the commands"),
+        ("docs", "scripts/verify.sh conformance\nuv sync --locked\n", "does not run the commands"),
+        ("docs", "uv sync --locked\necho done\n", "does not run the commands"),
+        ("other", "uv sync --locked\n", "has no job other"),
+        ("lenient", "uv sync --locked\n", "may skip or ignore a command"),
+    ],
+)
+def test_a_block_that_its_job_does_not_run_fails(
+    tmp_path: Path, job: str, commands: str, message: str
+) -> None:
+    problem = _linked(tmp_path, job, commands)
+    assert problem is not None
+    assert problem.startswith("seeded.md:2: ")
+    assert message in problem
+
+
+def test_a_job_in_a_workflow_that_does_not_exist_fails(tmp_path: Path) -> None:
+    (block,) = parse("<!-- test: job none.yml docs -->\n```sh\ntrue\n```\n", "seeded.md")
+    assert job_problem(block, tmp_path) == "seeded.md:2: the workflow none.yml does not exist"
+
+
+def test_a_block_linked_to_a_job_is_counted_and_not_run(tmp_path: Path) -> None:
+    tally = _run("<!-- test: job ci.yml conformance -->\n```sh\nfalse\n```\n", tmp_path)
+    assert not tally.run
+    assert len(tally.linked) == 1
+    assert "does not run the commands of the block" in tally.failures[0]
+    assert "seeded.md:2: run by the job conformance of ci.yml" in tally.summary()
 
 
 def test_a_file_is_written_before_the_next_block(tmp_path: Path) -> None:
@@ -184,11 +314,19 @@ def test_a_block_of_another_language_is_not_run(tmp_path: Path) -> None:
     ("text", "message"),
     [
         ("<!-- test: skipp x -->\n```sh\ntrue\n```\n", "a test marker that is not known"),
-        ("<!-- test: skip -->\n```sh\ntrue\n```\n", "needs its reason"),
+        ("<!-- test: skip -->\n```sh\ntrue\n```\n", "no block is skipped"),
         ("<!-- test: file -->\n```sh\ntrue\n```\n", "needs its path"),
+        ("<!-- test: setup -->\n```sh\ntrue\n```\n", "needs its name"),
+        ("<!-- test: job ci.yml -->\n```sh\ntrue\n```\n", "needs its workflow and its job"),
+        ("<!-- test: setup here -->\n```yaml\nx: 1\n```\n", "before a block that is not code"),
+        ("<!-- test: job ci.yml a -->\n```python\npass\n```\n", "runs shell commands"),
+        (
+            "<!-- test: setup here -->\n<!-- test: job ci.yml a -->\n```sh\ntrue\n```\n",
+            "needs no setup here",
+        ),
         ("<!-- test: exit one -->\n```sh\ntrue\n```\n", "is not a number"),
-        ("<!-- test: skip x -->\nprose\n```sh\ntrue\n```\n", "stands before no block"),
-        ("text\n<!-- test: skip x -->\n", "stands before no block"),
+        ("<!-- test: exit 1 -->\nprose\n```sh\ntrue\n```\n", "stands before no block"),
+        ("text\n<!-- test: exit 1 -->\n", "stands before no block"),
         ("```sh\ntrue\n", "is not closed"),
     ],
 )

@@ -120,7 +120,10 @@ class Repository(unittest.TestCase):
         shutil.copytree(
             HERE,
             self.root / "release",
-            ignore=shutil.ignore_patterns("__pycache__", "test_*"),
+            # The accepted subjects name commits of this repository alone.
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "test_*", "accepted-subjects.txt"
+            ),
         )
         self.git("init", "-q", "-b", "main")
         self.set_version("0.1.0")
@@ -165,6 +168,127 @@ class Repository(unittest.TestCase):
             check=False,
         )
         return done.returncode, done.stdout + done.stderr
+
+
+LONG = "fix: " + "a subject longer than the limit of the conventional commit rule " * 2
+"""A conventional subject of more than 72 characters."""
+
+
+class CommitsCommand(Repository):
+    """``release/check.sh commits`` and the subjects accepted over the length limit."""
+
+    def head(self) -> str:
+        """Return the hash of the last commit."""
+        return self.git("rev-parse", "HEAD").strip()
+
+    def accept(self, *lines: str) -> None:
+        """Write ``release/accepted-subjects.txt`` with a header and ``lines``."""
+        text = "# Subjects made before the limit was checked.\n\n" + "".join(
+            f"{line}\n" for line in lines
+        )
+        path = self.root / "release" / "accepted-subjects.txt"
+        path.write_text(text, encoding="utf-8")
+
+    def test_a_listed_long_subject_is_accepted_and_counted(self) -> None:
+        self.commit(LONG)
+        self.accept(self.head())
+        self.commit("fix: a short subject")
+        status, out = self.check("commits")
+        self.assertEqual(status, 0, out)
+        self.assertIn("commits: 1 subject(s) over 72 characters accepted", out)
+        self.assertIn("(1 listed)", out)
+        self.assertIn("commits: OK (3 conventional commits in HEAD)", out)
+
+    def test_a_long_subject_that_is_not_listed_fails(self) -> None:
+        self.commit(LONG)
+        listed = self.head()
+        self.commit(LONG + " again")
+        self.accept(listed)
+        status, out = self.check("commits")
+        self.assertEqual(status, 1, out)
+        self.assertIn("characters, more than 72", out)
+        self.assertIn("commits: FAIL (1 of 3 not conventional in HEAD)", out)
+
+    def test_a_long_subject_fails_without_the_file(self) -> None:
+        self.commit(LONG)
+        status, out = self.check("commits")
+        self.assertEqual(status, 1, out)
+        self.assertNotIn("accepted", out)
+
+    def test_every_other_rule_applies_to_a_listed_subject(self) -> None:
+        for subject in (LONG + ".", "feature: " + LONG[5:], LONG[5:]):
+            with self.subTest(subject=subject):
+                self.commit(subject)
+                self.accept(self.head())
+                status, out = self.check("commits", "HEAD~1..HEAD")
+                self.assertEqual(status, 1, out)
+                self.assertIn("commits: FAIL (1 of 1 not conventional", out)
+
+    def test_a_listed_subject_within_the_limit_is_stale(self) -> None:
+        self.commit(LONG)
+        long = self.head()
+        self.commit("fix: a short subject")
+        self.accept(long, self.head())
+        status, out = self.check("commits")
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"{self.head()}: its subject is 20 characters, within 72", out)
+        self.assertIn("commits: FAIL (1 of the 2 commits listed", out)
+
+    def test_a_listed_commit_outside_the_history_is_stale(self) -> None:
+        self.commit(LONG)
+        listed = self.head()
+        self.git("checkout", "-q", "-b", "other", "HEAD~1")
+        self.commit("fix: on another line")
+        self.accept(listed)
+        status, out = self.check("commits")
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"{listed}: not a commit in the history of HEAD", out)
+        self.accept("0" * 40)
+        status, out = self.check("commits")
+        self.assertEqual(status, 1, out)
+        self.assertIn("not a commit in the history of HEAD", out)
+
+    def test_a_listed_commit_before_the_range_is_in_its_history(self) -> None:
+        self.commit(LONG)
+        self.accept(self.head())
+        self.git("tag", "v0.1.0")
+        self.commit("fix: after the release")
+        status, out = self.check("commits")
+        self.assertEqual(status, 0, out)
+        self.assertIn("commits: 0 subject(s) over 72 characters accepted", out)
+        self.assertIn("commits: OK (1 conventional commits in v0.1.0..HEAD)", out)
+
+    def test_an_empty_or_malformed_file_fails(self) -> None:
+        self.commit(LONG)
+        sha = self.head()
+        cases = {
+            "lists no commit": (),
+            "is not a full commit hash": (sha[:12],),
+            "is listed twice": (sha, sha),
+        }
+        for message, lines in cases.items():
+            with self.subTest(message=message):
+                self.accept(*lines)
+                status, out = self.check("commits")
+                self.assertEqual(status, 1, out)
+                self.assertIn("commits: FAIL (accepted-subjects.txt", out)
+                self.assertIn(message, out)
+        self.accept(f"{sha} trailing words")
+        status, out = self.check("commits")
+        self.assertEqual(status, 1, out)
+        self.assertIn("is not a full commit hash", out)
+
+    def test_the_tip_of_a_range(self) -> None:
+        cases = {
+            "HEAD": "HEAD",
+            "v1..HEAD": "HEAD",
+            "v1..": "HEAD",
+            "v1...main": "main",
+            "abc": "abc",
+        }
+        for revision_range, tip in cases.items():
+            with self.subTest(revision_range=revision_range):
+                self.assertEqual(releasing.range_tip(revision_range), tip)
 
 
 class Precedence(unittest.TestCase):
@@ -384,7 +508,11 @@ class Pep440Version(unittest.TestCase):
 
 
 class ApiCommand(Repository):
-    """``release/check.sh api`` passes the release before the tag to the engine."""
+    """``release/check.sh api`` passes the version before the tag to the engine.
+
+    That version may be a pre-release: the engine reports the changes since it and holds
+    the tree to the API of the final release in its history.
+    """
 
     def setUp(self) -> None:
         """Add a stand-in engine verifier that records its arguments."""
@@ -414,6 +542,37 @@ class ApiCommand(Repository):
         status, out = self.check("api", "v0.2.0")
         self.assertEqual(status, 0, out)
         self.assertIn("engine: api --against v0.1.0", out)
+
+    def test_a_pre_release_after_a_final_release_is_the_baseline(self) -> None:
+        self.git("tag", "v1.0.0")
+        self.set_version("1.0.1rc1")
+        self.commit("fix: a change")
+        self.git("tag", "v1.0.1-rc.1")
+        self.set_version("1.0.1")
+        self.commit("fix: another change")
+        self.git("tag", "v1.0.1")
+        status, out = self.check("api", "v1.0.1")
+        self.assertEqual(status, 0, out)
+        self.assertIn("engine: api --against v1.0.1-rc.1", out)
+        self.assertEqual(self.check("latest", "v1.0.1"), (0, "v1.0.1-rc.1\n"))
+        self.assertEqual(self.check("previous", "v1.0.1"), (0, "v1.0.0\n"))
+
+    def test_only_pre_releases_are_still_compared(self) -> None:
+        self.git("tag", "v0.1.0-alpha.1")
+        self.set_version("0.1.0a2")
+        self.commit("fix: a change")
+        self.git("tag", "v0.1.0-alpha.2")
+        status, out = self.check("api", "v0.1.0-alpha.2")
+        self.assertEqual(status, 0, out)
+        self.assertIn("engine: api --against v0.1.0-alpha.1", out)
+
+    def test_the_first_pre_release_runs_no_comparison(self) -> None:
+        self.git("tag", "v0.1.0-alpha.1")
+        status, out = self.check("api", "v0.1.0-alpha.1")
+        self.assertEqual(status, 0, out)
+        self.assertIn("is the first release", out)
+        self.assertNotIn("engine:", out)
+        self.assertEqual(self.check("latest", "v0.1.0-alpha.1"), (0, ""))
 
     def test_the_first_release_runs_no_comparison(self) -> None:
         self.git("tag", "v0.1.0")

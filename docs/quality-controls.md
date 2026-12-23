@@ -36,7 +36,7 @@ Details: [`release/README.md`](../release/README.md). Workflows: [`.github/workf
 | Changelog | `release/check.sh changelog [<from>] [<to>]` |
 | Change level of the published schemas (`schemas/**/*.schema.json`) | `release/check.sh schemas [<base>]` |
 | The version tag matches the metadata and the change (breaking needs major) | `release/check.sh version <tag>` |
-| The public API against the release before the tag | `release/check.sh api <tag>` |
+| The public API against the version before the tag, a pre-release included, and against the final release before that while the version promises its API | `release/check.sh api <tag>` |
 | The `release` environment requires a reviewer's approval (release workflow only) | `release/check.sh approval [<environment>]` |
 | Sign the artefacts in `dist/` and publish the release (release workflow only) | `release/check.sh sign <dir>`, `release/check.sh publish <tag> <dir> <notes>` |
 

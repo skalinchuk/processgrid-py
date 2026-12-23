@@ -3,11 +3,14 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from api_check import PACKAGE, main
+
+ROOT = Path(__file__).resolve().parents[2]
 
 COMPATIBLE = "def area(width: int, height: int = 1) -> int:\n    return width * height\n"
 BREAKING = "def area(width: int, height: int) -> int:\n    return width * height\n"
@@ -88,8 +91,8 @@ def test_a_pre_release_is_the_baseline_and_promises_no_api(
     commit(tmp_path, "0.1.0a2", BREAKING, "fix: require the height")
     assert main([], tmp_path) == 0
     assert (
-        verdict(capsys)
-        == "api: PASS: 1 breaking change(s) since v0.1.0-alpha.1, allowed by 0.1.0a2"
+        verdict(capsys) == "api: PASS: 1 breaking change(s) since v0.1.0-alpha.1, allowed: "
+        "no final release before it promises an API"
     )
     git(tmp_path, "tag", "v0.1.0-rc.1")
     commit(tmp_path, "0.1.0", BREAKING, "chore: release 0.1.0")
@@ -209,3 +212,140 @@ def test_no_release_tag_is_the_first_release(
     git(tmp_path, "tag", "release-candidate")
     assert main([], tmp_path) == 0
     assert verdict(capsys).startswith("api: PASS: no previous release")
+
+
+# A history of final releases and pre-releases: the changes since the latest pre-release are
+# reported, and the latest final release keeps the API it promised while the version promises it.
+
+REMOVED = "def perimeter(width: int, height: int) -> int:\n    return 2 * (width + height)\n"
+"""The module without ``area``, which every release before it had."""
+
+
+@pytest.fixture
+def mixed(tmp_path: Path) -> Path:
+    """``v1.0.0``, then a compatible ``v1.0.1-rc.1``."""
+    (tmp_path / "src" / PACKAGE).mkdir(parents=True)
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path, "1.0.0", COMPATIBLE, "feat: area")
+    git(tmp_path, "tag", "v1.0.0")
+    commit(tmp_path, "1.0.1rc1", COMPATIBLE + REMOVED, "feat: perimeter")
+    git(tmp_path, "tag", "v1.0.1-rc.1")
+    return tmp_path
+
+
+def test_a_pre_release_does_not_waive_the_api_of_the_last_final_release(
+    mixed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(mixed, "1.0.1", REMOVED, "fix: remove area")
+    assert main([], mixed) == 1
+    out = capsys.readouterr().out
+    assert "api: 1 breaking change(s) since v1.0.1-rc.1, the latest release, a pre-release" in out
+    assert "api: 1 breaking change(s) since v1.0.0, the latest final release" in out
+    assert out.strip().splitlines()[-1] == (
+        "api: FAIL: 1 breaking change(s) since v1.0.0; version 1.0.1 is not a major bump"
+    )
+
+
+def test_the_named_pre_release_keeps_the_final_release_before_it(
+    mixed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(mixed, "1.0.1", REMOVED, "fix: remove area")
+    git(mixed, "tag", "v1.0.1")
+    assert main(["--against", "v1.0.1-rc.1"], mixed) == 1
+    assert verdict(capsys).startswith("api: FAIL: 1 breaking change(s) since v1.0.0;")
+
+
+def test_a_break_of_the_pre_release_alone_is_reported_and_passes(
+    mixed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(mixed, "1.0.1", COMPATIBLE, "fix: drop the perimeter again")
+    assert main([], mixed) == 0
+    out = capsys.readouterr().out
+    assert "api: 1 breaking change(s) since v1.0.1-rc.1, the latest release, a pre-release" in out
+    assert out.strip().splitlines()[-1] == "api: PASS: no breaking change since v1.0.0"
+
+
+def test_a_major_bump_after_the_pre_release_allows_the_break(
+    mixed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(mixed, "2.0.0a1", REMOVED, "feat!: remove area")
+    assert main([], mixed) == 0
+    assert verdict(capsys) == "api: PASS: 1 breaking change(s) since v1.0.0, allowed by 2.0.0a1"
+
+
+def test_only_pre_releases_follow_the_pre_release_rule(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "src" / PACKAGE).mkdir(parents=True)
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path, "1.0.0a1", COMPATIBLE, "feat: area")
+    git(tmp_path, "tag", "v1.0.0-alpha.1")
+    commit(tmp_path, "1.0.0a2", COMPATIBLE, "fix: nothing")
+    git(tmp_path, "tag", "v1.0.0-alpha.2")
+    commit(tmp_path, "1.0.0", REMOVED, "feat!: remove area")
+    assert main([], tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "api: 1 breaking change(s) since v1.0.0-alpha.2, the latest release" in out
+    assert "since v1.0.0-alpha.1" not in out
+    assert out.strip().splitlines()[-1] == (
+        "api: PASS: 1 breaking change(s) since v1.0.0-alpha.2, allowed: "
+        "no final release before it promises an API"
+    )
+
+
+def release_check(root: Path, tag: str) -> subprocess.CompletedProcess[str]:
+    """Run ``release/check.sh api <tag>`` in ``root`` with this repository's checks.
+
+    ``uv run --locked --quiet python`` is the interpreter of this session: the scratch project has
+    no lock.
+    """
+    for name in (
+        "release/check.sh",
+        "release/releasing.py",
+        "scripts/verify.sh",
+        "scripts/api_check.py",
+    ):
+        (root / name).parent.mkdir(exist_ok=True)
+        shutil.copy2(ROOT / name, root / name)
+    shim = root / "bin" / "uv"
+    shim.parent.mkdir()
+    shim.write_text(
+        '#!/bin/sh\n[ "$1 $2 $3 $4" = "run --locked --quiet python" ] || exit 64\n'
+        f'shift 4\nexec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return subprocess.run(
+        ["release/check.sh", "api", tag],
+        cwd=root,
+        env={**os.environ, "PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_release_job_holds_a_release_to_the_last_final_api(mixed: Path) -> None:
+    commit(mixed, "1.0.1", REMOVED, "fix: remove area")
+    git(mixed, "tag", "v1.0.1")
+    done = release_check(mixed, "v1.0.1")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "comparing the public API of v1.0.1 with v1.0.1-rc.1" in done.stdout
+    assert "api: 1 breaking change(s) since v1.0.1-rc.1, the latest release" in done.stdout
+    assert done.stdout.strip().splitlines()[-2:] == [
+        "api: FAIL: 1 breaking change(s) since v1.0.0; version 1.0.1 is not a major bump",
+        "api: FAIL",
+    ]
+
+
+def test_the_release_job_compares_pre_releases_by_the_pre_release_rule(tmp_path: Path) -> None:
+    (tmp_path / "src" / PACKAGE).mkdir(parents=True)
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path, "1.0.0a1", COMPATIBLE, "feat: area")
+    git(tmp_path, "tag", "v1.0.0-alpha.1")
+    commit(tmp_path, "1.0.0a2", REMOVED, "feat!: remove area")
+    git(tmp_path, "tag", "v1.0.0-alpha.2")
+    done = release_check(tmp_path, "v1.0.0-alpha.2")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "api: 1 breaking change(s) since v1.0.0-alpha.1, the latest release" in done.stdout
+    assert done.stdout.strip().splitlines()[-1] == "api: PASS"

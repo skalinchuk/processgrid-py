@@ -6,7 +6,7 @@ From an empty directory to a process that calls Python code, runs inside a progr
 
 Python 3.12 or 3.13 is required.
 
-<!-- test: skip installs from the package index -->
+<!-- test: setup install -->
 ```sh
 pip install --pre processgrid
 ```

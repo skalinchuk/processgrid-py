@@ -14,9 +14,9 @@ The engine passes a case only when its whole output matches, by the comparison r
 
 ## Running it
 
-In a clone of this repository, with [uv](https://docs.astral.sh/uv/):
+In a clone of this repository, with [uv](https://docs.astral.sh/uv/) (the job `conformance` of the CI workflow runs exactly these commands):
 
-<!-- test: skip runs the whole suite in a clone; the conformance check and a test of this repository run it -->
+<!-- test: job ci.yml conformance -->
 ```sh
 uv sync --locked
 scripts/verify.sh conformance

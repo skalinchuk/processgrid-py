@@ -37,7 +37,7 @@ The workflow then builds and checks the release, waits for a maintainer's approv
 | --- | --- |
 | Lint the commits since the previous release | `release/check.sh commits vX.Y.Z` |
 | Check the version against the metadata, the commits and the schemas | `release/check.sh version vX.Y.Z` |
-| Compare the public API with the previous release (the engine's `scripts/verify.sh api --against <previous-tag>`) | `release/check.sh api vX.Y.Z` |
+| Compare the public API with the version before the tag, a pre-release included, and hold it to the final release before that (the engine's `scripts/verify.sh api --against <latest-tag>`) | `release/check.sh api vX.Y.Z` |
 | Build the artefacts into `dist/` | `scripts/verify.sh build` |
 | Add the SBOM to `dist/` | `security/check.sh sbom dist/sbom.cdx.json` |
 | Write the release notes | `release/check.sh changelog "" vX.Y.Z` |
@@ -57,6 +57,8 @@ Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`
 A breaking change is marked by `!` or by a `BREAKING CHANGE:` footer.
 `release/check.sh commits [<range>]` fails on any other message; the [commits workflow](../.github/workflows/commits.yml) runs it on every pull request and push to `main`.
 Merge commits are not linted.
+
+**Accepted subjects.** [`accepted-subjects.txt`](accepted-subjects.txt), when it exists, lists commits whose subjects are longer than the limit and were made before the limit was checked when a commit is made; the history is not rewritten to shorten them. It holds one full commit hash per line, after a header of `#` lines that says why. `release/check.sh commits` exempts exactly the listed commits from the length rule, and from no other rule: a listed subject with another fault still fails. It prints how many subjects of the range it accepted and how many the file lists, and it fails, before linting anything, when the file lists no commit or has a line that is not a full commit hash or a hash listed twice, and when a listed commit is stale: not in the history of the end of the range (`HEAD` by default), or with a subject no longer over the limit. A commit before the start of the range, such as one before the last release, stays listed; it is in the history, and is not counted. The file is never extended to let a new commit through: a new commit meets the limit, and without the file every subject must.
 
 ## Changelog
 
@@ -78,7 +80,7 @@ Before 1.0.0 a breaking change needs a minor step, as Semantic Versioning allows
 
 **The previous release** of a tag is the highest release tag (pre-releases left out) in the tag's history other than the tag itself, even one on the same commit; `release/check.sh previous <tag>` prints it.
 Versions are made in one line, on `main`: a tag that is not above every earlier version tag in its history, pre-releases included, fails every check that compares with it, rather than being treated as a first release. Tags are ordered as PEP 440 orders their versions: `v1.0.0-alpha.2` before `v1.0.0-alpha.10`, `alpha` before `beta` before `rc`, and a release after each of its pre-releases; an earlier tag whose pre-release label has no PEP 440 form cannot be ordered and fails the check.
-The same previous release is the baseline of the engine's public-API check in the release workflow, `release/check.sh api <tag>`, which runs `scripts/verify.sh api --against <previous-tag>`: the version being published is compared with the API its users already have, and a tag on the current commit is never its own baseline.
+**The latest version** before a tag is the highest version tag in the tag's history other than the tag itself, pre-releases included; `release/check.sh latest <tag>` prints it. It is the baseline of the engine's public-API check in the release workflow, `release/check.sh api <tag>`, which runs `scripts/verify.sh api --against <latest-tag>`: the engine reports the changes since that version and holds the version being published to the API of the latest final release in its history, which its users already have, unless the version may break it. A pre-release in between never waives that API, and with only pre-releases before it the changes are still compared and reported. A tag on the current commit is never its own baseline, and the engine's check without `--against` chooses the same baseline before the tag is made.
 
 **Published schemas** are the JSON Schemas the engine publishes for others to rely on.
 An engine keeps them in `schemas/` at the repository root, as `*.schema.json` files, at the path they are published under.

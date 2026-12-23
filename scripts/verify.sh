@@ -3,7 +3,8 @@
 #
 #   scripts/verify.sh                 # every check, in order; fails if any fails
 #   scripts/verify.sh <check> [args]  # one check
-#   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named previous release
+#   scripts/verify.sh api --against vX.Y.Z    # the API diff against a named latest release, and
+#                                     # the final release in its history
 #   scripts/verify.sh spec-data [archive]     # the vendored specification data and models against
 #                                     # the release archive (default: $PROCESSGRID_SPEC_ARCHIVE)
 #   scripts/verify.sh mutation [--changed | --all | --shard <name>...]
@@ -138,8 +139,9 @@ check_conformance_progress() {
     conformance/passing.txt "${update[@]}"
 }
 
-# "--against <tag>" names the previous release; by default it is the highest release tag
-# reachable from HEAD and not on HEAD.
+# "--against <tag>" names the latest release, a pre-release included; by default it is the highest
+# release tag reachable from HEAD and not on HEAD. The changes since it are reported, and the API of
+# the latest final release in its history is kept while the version promises it.
 check_api() { run python scripts/api_check.py "$@"; }
 
 # The wheel and source distribution in dist/; the wheel must import under the package name.
@@ -151,16 +153,39 @@ check_build() {
     [ -f "$artefact" ] || { echo "missing artefact: $artefact"; return 1; }
   done
   ls -1 dist
-  # The wheel installs and imports under the package name, in a new environment without the
-  # project, with its run-time dependencies from the local cache; the package itself is reinstalled,
-  # so a wheel of the same file name built before is never used instead. The wheel must ship the
-  # vendored specification data unchanged and import the generated models.
-  uv run --isolated --no-project --offline --reinstall-package processgrid --quiet \
-    --with "${artefacts[0]}" python -I -c "$wheel_probe" || return 1
+  local probe status=0
+  probe="$(mktemp -d)" || return 1
+  probe_wheel "$probe" "$root/${artefacts[0]}" || status=$?
+  rm -rf "$probe"
+  return "$status"
+}
+
+# The wheel installs and imports under the package name in a new environment of its own, made in
+# <dir>, as on a release runner whose cache is empty: the run-time dependencies are installed first,
+# at the exact versions and hashes of uv.lock (from the package index when the cache does not have
+# them), then the wheel without resolving anything, and the installed set is checked to satisfy the
+# wheel's requirements. The package is fetched again from the wheel, so a wheel of the same file name
+# built before is never used instead. The probe runs in <dir>, outside the source tree, and fails if
+# the package it imports is not the installed one. The wheel must ship the vendored specification
+# data unchanged and import the generated models.
+probe_wheel() {
+  local dir="$1" wheel="$2"
+  uv export --locked --quiet --no-dev --no-emit-project --format requirements-txt \
+    --output-file "$dir/requirements.txt" || return 1
+  uv venv --quiet "$dir/venv" || return 1
+  uv pip install --quiet --python "$dir/venv" --require-hashes -r "$dir/requirements.txt" ||
+    return 1
+  uv pip install --quiet --python "$dir/venv" --no-deps --refresh-package processgrid "$wheel" ||
+    return 1
+  uv pip check --quiet --python "$dir/venv" || return 1
+  (cd "$dir" && "$dir/venv/bin/python" -I -c "$wheel_probe" "$root")
 }
 
 wheel_probe='
+import sys
 import processgrid, processgrid._spec as spec, processgrid.core.model as model
+source = sys.argv[1]
+assert not processgrid.__file__.startswith(source), f"imported from the source tree: {processgrid.__file__}"
 files = spec.files()
 assert files, "the wheel ships no specification data"
 assert not spec.altered(), f"changed in the wheel: {spec.altered()}"

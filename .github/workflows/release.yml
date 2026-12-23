@@ -57,7 +57,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - run: release/check.sh commits "$GITHUB_REF_NAME"
       - run: release/check.sh version "$GITHUB_REF_NAME"
-      # The public API against the release before this tag, never against the tag itself.
+      # The public API against the version before this tag (a pre-release included) and the final
+      # release before that, never against the tag itself.
       - run: release/check.sh api "$GITHUB_REF_NAME"
       - run: scripts/verify.sh build
       - run: security/check.sh sbom dist/sbom.cdx.json

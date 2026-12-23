@@ -12,8 +12,10 @@
 #                                               large enough step for the commits and schemas
 #   release/check.sh previous <tag>             print the release before <tag> (nothing for the
 #                                               first release); fails if <tag> is not above it
-#   release/check.sh api <tag>                  compare the public API with the release before
-#                                               <tag>: scripts/verify.sh api --against <previous>
+#   release/check.sh latest <tag>               print the version before <tag>, a pre-release
+#                                               included (nothing for the first release)
+#   release/check.sh api <tag>                  compare the public API with the versions before
+#                                               <tag>: scripts/verify.sh api --against <latest>
 #   release/check.sh approval [<environment>]   the release environment (default: release) of
 #                                               this repository requires a reviewer's approval
 #   release/check.sh sign <dir>                 sign every file of <dir> with Sigstore (keyless)
@@ -85,19 +87,27 @@ check_previous() {
   releasing previous "$1"
 }
 
-# The engine's API check compares the checked-out tree with the release it is given. The
-# baseline is chosen here, from the tag being released, so that a tag on the current
-# commit can never be its own baseline.
+check_latest() {
+  [[ $# -eq 1 ]] || die "usage: release/check.sh latest <tag>"
+  releasing latest "$1"
+}
+
+# The engine's API check compares the checked-out tree with the latest version it is given,
+# a pre-release included, and reports the changes since it; the engine holds the tree to the
+# API of the latest final release in that version's history, unless the version of the tree
+# may break it. The baseline is chosen here, from the tag being released, so that a tag on
+# the current commit can never be its own baseline; scripts/verify.sh api without --against
+# chooses the same baseline before a tag is made.
 check_api() {
   [[ $# -eq 1 ]] || die "usage: release/check.sh api <tag>"
-  local previous
-  previous=$(releasing previous "$1") || { echo "$previous"; echo "api: FAIL (no previous release could be chosen for $1)"; return 1; }
-  if [[ -z $previous ]]; then
+  local latest
+  latest=$(releasing latest "$1") || { echo "$latest"; echo "api: FAIL (no earlier version could be chosen for $1)"; return 1; }
+  if [[ -z $latest ]]; then
     echo "api: OK ($1 is the first release; there is no earlier API to compare with)"
     return 0
   fi
-  echo "api: comparing the public API of $1 with $previous"
-  scripts/verify.sh api --against "$previous"
+  echo "api: comparing the public API of $1 with $latest and the final release before it"
+  scripts/verify.sh api --against "$latest"
 }
 
 # The publishing job runs in a GitHub environment whose required reviewers approve each
@@ -148,7 +158,7 @@ check_publish() {
 }
 
 command=${1:-}
-[[ -n $command ]] || die "usage: release/check.sh commits|changelog|schemas|version|previous|api|approval|sign|publish [args]"
+[[ -n $command ]] || die "usage: release/check.sh commits|changelog|schemas|version|previous|latest|api|approval|sign|publish [args]"
 shift
 case $command in
   commits) check_commits "$@" ;;
@@ -156,6 +166,7 @@ case $command in
   schemas) check_schemas "$@" ;;
   version) check_version "$@" ;;
   previous) check_previous "$@" ;;
+  latest) check_latest "$@" ;;
   api) check_api "$@" ;;
   approval) check_approval "$@" ;;
   sign) check_sign "$@" ;;
