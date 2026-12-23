@@ -1066,7 +1066,10 @@ def test_matches_with_a_pattern_beyond_the_bound_is_a_cost_limit() -> None:
     assert data["code"] == "PGX309"
     assert data["span"] == {"start": 0, "end": len(text)}
     assert data["expected"] == MAX_PROGRAM
-    assert f"more than {MAX_PROGRAM} instructions" in str(data["message"])
+    assert data["message"] == (
+        f"The pattern needs more than {MAX_PROGRAM} instructions to be matched, the most this"
+        " engine compiles."
+    )
     # At the bound, the same expression is evaluated.
     within = f"input.matches('(?:ab){{{MAX_PROGRAM // 2}}}')"
     assert outcome(within, {"type": "string"}, "ab") is False
