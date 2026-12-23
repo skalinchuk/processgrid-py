@@ -13,6 +13,7 @@ from processgrid.core.schema.assignability.check import MAX_DEPTH, type_set
 from processgrid.core.schema.assignability.instances import valid
 from processgrid.core.schema.assignability.positions import Node
 from processgrid.core.schema.assignability.values import json_equal
+from processgrid.core.schema.regex import MAX_PROGRAM
 from processgrid.core.schema.types import Type
 from processgrid.core.schema.verdict import Assignable, NotAssignable, OverLimit, Verdict
 
@@ -1300,3 +1301,28 @@ def test_recursion_assumed_where_only_one_side_follows_a_reference() -> None:
 def test_the_discriminator_is_found_whatever_the_order_of_the_branches() -> None:
     optional_first: JsonObject = {"anyOf": [record({"kind": {"const": "b"}}), tagged("a")]}
     decided_no(tagged("a"), optional_first)
+
+
+BEYOND_PROGRAM = f"^(?:ab){{{MAX_PROGRAM // 2 + 1}}}$"
+"""A portable pattern whose program has more instructions than the engine compiles."""
+
+
+def test_a_value_to_match_against_a_pattern_beyond_the_bound_is_over_the_limit() -> None:
+    target: JsonObject = {"type": "string", "pattern": BEYOND_PROGRAM}
+    assert answer({"const": "ab"}, target) == OverLimit(
+        f"a value of the comparison is to be matched against a pattern that needs more than"
+        f" {MAX_PROGRAM} instructions, the most this engine compiles"
+    )
+    # Within the bound, the same value is decided.
+    within: JsonObject = {"type": "string", "pattern": f"^(?:ab){{{MAX_PROGRAM // 2 - 1}}}$"}
+    assert isinstance(answer({"const": "ab"}, within), NotAssignable)
+
+
+def test_a_value_of_a_source_beyond_the_bound_is_kept_and_not_witnessed() -> None:
+    empty: JsonObject = {"type": "string", "maxLength": 0, "pattern": BEYOND_PROGRAM}
+    # The empty string cannot be validated against the source: it is kept, and the target has it.
+    yes(empty, {"type": "string", "maxLength": 0})
+    # The target rejects it, but it is not shown to be an instance of the source.
+    verdict = decided_no(empty, {"type": "string", "minLength": 1})
+    assert verdict.counterexample == ABSENT
+    assert verdict.reason.startswith("the target rejects the value ''")

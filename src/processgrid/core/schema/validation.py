@@ -45,7 +45,7 @@ from processgrid.core.schema.assignability.formats import FORMATS
 from processgrid.core.schema.assignability.values import significand
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.reduction import FALSE_KEYWORD, DiagnosticTable, Reducer, data
-from processgrid.core.schema.regex import PortablePattern, compile_portable
+from processgrid.core.schema.regex import PatternTooLargeError, PortablePattern, compile_portable
 from processgrid.core.schema.types import Type
 
 TABLE = "schemas/common/schema-diagnostics.json"
@@ -356,8 +356,9 @@ class SchemaSet:
         document of ``documents`` is a schema its references may reach, each by its absolute URI,
         so that a relative reference resolves against the URI of the document that holds it. The
         diagnostics are reduced as those of a manifest are, with pointers into ``instance``.
-        ``None`` when the validation cannot be decided: a reference that does not resolve, or
-        references that lead on for ever.
+        ``None`` when the validation cannot be decided: a reference that does not resolve,
+        references that lead on for ever, or a ``pattern`` to match whose program is beyond the
+        bound of this engine (``processgrid.core.schema.regex.MAX_PROGRAM``).
         """
         prepared: dict[str, JsonObject | bool] = {}
         for name, document in documents.items():
@@ -394,7 +395,7 @@ class SchemaSet:
                     _decimal(instance)  # pyright: ignore[reportArgumentType]
                 )
             )
-        except (RecursionError, Unresolvable):
+        except (RecursionError, Unresolvable, PatternTooLargeError):
             return None
         return Reducer(self.table, follow, None).reduce(errors)
 

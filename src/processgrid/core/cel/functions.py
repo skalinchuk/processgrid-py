@@ -208,6 +208,7 @@ def pattern_problem(pattern: str) -> str | None:
 def search(pattern: str, text: str) -> bool:
     """Whether the portable ``pattern`` matches a substring of ``text``.
 
-    The checker has accepted ``pattern``; a pattern outside the subset raises ``NotPortableError``.
+    The checker has accepted ``pattern``; a pattern outside the subset raises ``NotPortableError``,
+    and one whose program is beyond the bound of this engine ``PatternTooLargeError``.
     """
     return compile_portable(pattern).search(text)

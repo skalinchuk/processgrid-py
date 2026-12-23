@@ -8,15 +8,19 @@ gives the pattern the profile's meaning: the match is a search, unanchored; ``$`
 input and nowhere else; ``.`` is any code point but the four line terminators; ``\d``, ``\w`` and
 ``\s`` are ASCII.
 
-A pattern is matched by a program compiled from its tree and run over the text once, in time that
-grows with the length of the text times the size of the program, so that no pattern and no text
-take exponential time, as they can with the backtracking of ``re``. The size of the program is
-bounded by ``MAX_PROGRAM``; a pattern beyond it is refused. ``to_python`` writes the same meaning
-for ``re``, the reference the matcher is tested against. No walk of the tree here uses recursion:
-the profile puts no limit on the nesting.
+Whether a pattern is portable is decided by the grammar alone: ``parse_portable`` refuses no
+pattern of the subset, whatever its size. A pattern is matched by a program compiled from its tree
+the first time it is matched, and run over the text once, in time that grows with the length of the
+text times the size of the program, so that no pattern and no text take exponential time, as they
+can with the backtracking of ``re``. The size of the program is a resource of this engine, bounded
+by ``MAX_PROGRAM``: matching a pattern beyond it raises ``PatternTooLargeError``, which is not a
+verdict on the pattern. ``to_python`` writes the same meaning for ``re``, the reference the matcher
+is tested against. No walk of the tree here uses recursion: the profile puts no limit on the
+nesting.
 """
 
 from bisect import bisect_right
+from collections import deque
 from dataclasses import dataclass, field
 
 from processgrid.core.schema.regex_syntax import (
@@ -68,14 +72,32 @@ _SURROGATES = (0xD800, 0xDFFF)
 _ASCII_END = 0x7F
 
 MAX_PROGRAM = 200_000
-"""The most instructions the program of a pattern may have; a larger pattern is refused.
+"""The most instructions the program of a pattern may have: a limit of this engine, not the subset.
 
 A pattern is matched by a program of instructions, in time that grows with the length of the text
 times the number of instructions. A repetition of a single class is one instruction, whatever its
 count; any other repetition writes the instructions of its item as many times as its count says,
 so counts nested in one another multiply. The bound keeps the size of the program, and with it the
-time and the memory of a match, within reach.
+time and the memory of a match, within reach. A pattern beyond it is portable all the same: only
+matching it raises ``PatternTooLargeError``.
 """
+
+
+class PatternTooLargeError(Exception):
+    """A portable pattern whose program would exceed ``MAX_PROGRAM``, when it is to be matched.
+
+    This is a limit of the engine's resources, not a fault of the pattern: the pattern is in the
+    subset, and validation accepts it. ``limit`` is the bound that was exceeded.
+    """
+
+    def __init__(self, limit: int) -> None:
+        """Name the ``limit`` in the message."""
+        super().__init__(
+            f"the pattern needs more than {limit} instructions to be matched, the most this engine"
+            " compiles"
+        )
+        self.limit = limit
+
 
 # The largest count ``re`` takes in one quantifier: it refuses counts from 2**32 - 1 on. A larger
 # count is written as nested repetitions that accept the same strings, which repeats the item.
@@ -115,26 +137,17 @@ class _Atom:
 class _Group:
     """A group being read (``opened`` the offset of its ``(``; ``None``: the whole pattern).
 
-    ``options`` are its alternatives read so far, ``items`` the terms of the one being read,
-    ``beyond_re`` whether it holds a repetition counted beyond ``re``, and ``options_size`` and
-    ``items_size`` the instructions of the program that the options and the items take.
+    ``options`` are its alternatives read so far, ``items`` the terms of the one being read.
     """
 
     opened: int | None
     options: list[Seq] = field(default_factory=list[Seq])
     items: list[Node] = field(default_factory=list[Node])
-    beyond_re: bool = False
-    options_size: int = 0
-    items_size: int = 0
 
     def content(self) -> Node:
         """Return the tree of the group: its one alternative, or the choice of them."""
         options = [*self.options, Seq(tuple(self.items))]
         return options[0] if len(options) == 1 else Alt(tuple(options))
-
-    def size(self) -> int:
-        """Return the number of instructions the program of ``content`` has."""
-        return self.options_size + self.items_size + 2 * len(self.options)
 
 
 class _Parser:
@@ -173,8 +186,6 @@ class _Parser:
                 self.at += 1
                 group.options.append(Seq(tuple(group.items)))
                 group.items = []
-                group.options_size += group.items_size
-                group.items_size = 0
             elif char == ")":
                 if group.opened is None:
                     # The only character that ends an alternative without ending the pattern.
@@ -185,56 +196,29 @@ class _Parser:
                 # A group of one item only groups it: the item stands for the group.
                 if isinstance(content, Seq) and len(content.items) == 1:
                     content = content.items[0]
-                self.term(groups[-1], content, group.size(), group.opened, inner=group.beyond_re)
+                self.term(groups[-1], content)
             elif char == "(":
                 groups.append(self.group())
             elif char in "^$":
                 self.anchor(group, char)
             else:
-                position = self.at
-                self.term(group, self.atom(), 1, position, inner=False)
-
-    def add(self, group: "_Group", item: Node, size: int, position: int) -> None:
-        """Add ``item``, of ``size`` instructions, to ``group``; refuse a program too large."""
-        group.items.append(item)
-        group.items_size += size
-        if group.size() > MAX_PROGRAM:
-            raise self.fail(
-                f"the pattern needs more than {MAX_PROGRAM} instructions to match from here on,"
-                " which this engine does not support",
-                position,
-            )
+                self.term(group, self.atom())
 
     def anchor(self, group: "_Group", char: str) -> None:
-        position = self.at
         self.at += 1
         if self.peek() in _QUANTIFIERS:
             raise self.fail(f"a quantifier follows the anchor '{char}'", self.at)
-        self.add(group, Start() if char == "^" else End(), 1, position)
+        group.items.append(Start() if char == "^" else End())
 
-    def term(self, group: "_Group", atom: Node, size: int, position: int, *, inner: bool) -> None:
-        """Add ``atom``, of ``size`` instructions at ``position``, and its quantifier to ``group``.
-
-        ``inner``: the atom is a group that holds a repetition counted beyond ``re``.
-        """
+    def term(self, group: "_Group", atom: Node) -> None:
+        """Add ``atom`` and its quantifier, if one follows, to ``group``."""
         if self.peek() not in _QUANTIFIERS:
-            self.add(group, atom, size, position)
-            group.beyond_re |= inner
+            group.items.append(atom)
             return
-        quantified = self.at
         low, high = self.quantifier()
         if self.peek() in _QUANTIFIERS:
             raise self.fail("a quantifier follows another quantifier", self.at)
-        beyond = (low if high is None else high) > _MAX_RE_COUNT
-        if beyond and inner:
-            raise self.fail(
-                f"a repetition counted beyond {_MAX_RE_COUNT} repeats another one,"
-                " which this engine does not support",
-                quantified,
-            )
-        repeated = 1 if isinstance(atom, CharSet) else _repeated_size(size, low, high)
-        self.add(group, Repeat(atom, low, high), repeated, quantified)
-        group.beyond_re |= inner or beyond
+        group.items.append(Repeat(atom, low, high))
 
     def atom(self) -> Node:
         char = self.text[self.at]
@@ -447,10 +431,11 @@ def _at_most(item: str, count: int) -> str:
 
 
 def _repeat(node: Repeat, written: str) -> str:
-    """Write the repetition of the item ``written`` whose count is beyond ``re``.
+    """Write the repetition of the class ``written`` whose count is beyond ``re``.
 
-    The item is written more than once, which doubles the size of the pattern at each level of
-    nesting, so only such a count is written this way, and the parser keeps them from nesting.
+    The class is written more than once, so only such a count is written this way. A tree within
+    ``MAX_PROGRAM`` repeats nothing but a class so many times: a count beyond ``re`` of anything
+    else writes more instructions than the bound.
     """
     item = f"(?:{written})"
     if node.high is None:
@@ -462,7 +447,9 @@ def to_python(node: Node) -> str:
     """Return a pattern that ``re.search`` matches as the profile matches ``node``.
 
     The pattern is written piece by piece from a stack, not by recursion and not by nesting
-    strings, so neither the depth of the tree nor its size costs more than its own length.
+    strings, so neither the depth of the tree nor its size costs more than its own length. A count
+    beyond ``re`` is written by repeating its item (``_repeat``), which only a class may be: any
+    other item raises ``PatternTooLargeError``, since its program is beyond ``MAX_PROGRAM``.
     """
     pieces: list[str] = []
     pending: list[Node | str] = [node]
@@ -484,9 +471,11 @@ def to_python(node: Node) -> str:
                 pending.extend(("|", option) if index else (option,))
             pending.append("(?:")
         elif max(current.low, current.high or current.low) > _MAX_RE_COUNT:
-            # The parser keeps such a count from holding another one: the item is written in full,
-            # once, and repeated by ``_repeat``.
-            pieces.append(_repeat(current, to_python(current.item)))
+            if not isinstance(current.item, CharSet):
+                # Its program is beyond the bound (``_repeat``), and repeating the item written
+                # out would double the pattern at each such count it holds.
+                raise PatternTooLargeError(MAX_PROGRAM)
+            pieces.append(_repeat(current, _char_set(current.item.intervals)))
         else:
             high = "" if current.high is None else str(current.high)
             pending.extend((f"){{{current.low},{high}}}", current.item, "(?:"))
@@ -498,13 +487,56 @@ def _repeated_size(size: int, low: int, high: int | None) -> int:
 
     The item is written ``low`` times, or ``high - low`` times more, each behind an instruction that
     may skip it. When ``high`` is ``None``, the last copy loops back with one more instruction, and
-    with no copy the item is written once in a loop of two. A copy counts one instruction at least,
-    for the work of writing it out even when it writes nothing.
+    with no copy the item is written once in a loop of two. An item that writes no instruction
+    matches only the empty string, and so does its repetition, which writes none either.
     """
-    copy = max(size, 1)
+    if not size:
+        return 0
     if high is None:
-        return low * copy + 1 if low else size + 2
-    return low * copy + (high - low) * (size + 1)
+        return low * size + 1 if low else size + 2
+    return low * size + (high - low) * (size + 1)
+
+
+_BEYOND = MAX_PROGRAM + 1
+"""What a size beyond the bound is counted as, so that nested counts keep the sizes small."""
+
+
+def _parts(node: Node) -> tuple[Node, ...]:
+    """Return the nodes whose instructions those of ``node`` are made of."""
+    if isinstance(node, Seq):
+        return node.items
+    if isinstance(node, Alt):
+        return node.options
+    if isinstance(node, Repeat) and not isinstance(node.item, CharSet):
+        return (node.item,)
+    return ()
+
+
+def _sizes(tree: Node) -> dict[int, int]:
+    """Return the instructions that the program of each node of ``tree`` has, by the node's ``id``.
+
+    A size beyond ``MAX_PROGRAM`` is counted as ``_BEYOND``. The sizes are those ``compile_program``
+    writes, worked out from the tree alone, without writing any instruction, and without recursion:
+    the nodes are listed parents first, then summed from the last, each after its parts.
+    """
+    listed = [tree]
+    # The list grows while it is gone through, until every node is in it.
+    for node in listed:
+        listed.extend(_parts(node))
+    sizes: dict[int, int] = {}
+    for node in reversed(listed):
+        found = [sizes[id(part)] for part in _parts(node)]
+        if isinstance(node, Seq):
+            total = sum(found)
+        elif isinstance(node, Alt):
+            total = sum(found) + 2 * (len(found) - 1)
+        elif isinstance(node, Repeat) and found:
+            total = _repeated_size(found[0], node.low, node.high)
+        else:
+            # A class, an anchor, or a repetition of a class: one instruction.
+            total = 1
+        sizes[id(node)] = min(total, _BEYOND)
+    return sizes
 
 
 # --- Matching ---------------------------------------------------------------------------------
@@ -515,10 +547,14 @@ def _repeated_size(size: int, low: int, high: int | None) -> int:
 # the work at each position is bounded by the size of the program, and a match takes time that
 # grows with the length of the text times the size of the program, never exponentially.
 #
-# A repetition of one class is the single instruction ``_RUN``, which keeps the counts of the
-# repetitions that reach it as the bits of an ``int``: bit ``k`` set means that the class has been
-# matched ``k`` times. The counts grow by one with each code point read, so they never exceed the
-# length of the text, whatever the count of the pattern.
+# A repetition of one class is the single instruction ``_RUN``, which keeps the threads inside it as
+# the positions where they entered it, the oldest first, so that the count of each is the distance
+# from there and nothing is written as the counts grow. At each position a run takes in one thread
+# at most, and drops those that have read more than the most from the front, so its work is bounded
+# by a constant, whatever its counts and the length of the text. It keeps one thread for each
+# position since the most (or, unbounded, the least) was last reached, at most one for each code
+# point of the text: the memory of a match grows with the length of the text times the number of
+# runs, and its time with the length of the text times the size of the program.
 
 _CHAR = 0
 """One code point of ``sets[pc]``, then on to ``pc + 1``."""
@@ -557,15 +593,31 @@ class _Jump:
     number: int
 
 
-type _Task = Node | _Label | _Split | _Jump
+@dataclass(frozen=True, slots=True)
+class _Copies:
+    """Write ``item`` ``count`` times, each behind a ``_SPLIT`` that may skip it when ``optional``.
+
+    The copies are written one at a time, so that no list of them is ever made: however large the
+    count, writing it costs no more than the instructions that it writes.
+    """
+
+    item: Node
+    count: int
+    optional: bool = False
 
 
-def _expansion(node: Seq | Alt | Repeat, labels: list[int]) -> list[_Task]:
+type _Task = Node | _Label | _Split | _Jump | _Copies
+
+
+def _expansion(node: Seq | Alt | Repeat | _Copies, labels: list[int]) -> list[_Task]:
     """Return the tasks that write ``node``, in order; ``labels`` holds the next label's number.
 
     A repetition of anything but a class repeats its item: ``low`` copies, then a loop when it is
-    unbounded, or ``high - low`` copies more, each of which may be skipped.
+    unbounded, or ``high - low`` copies more, each of which may be skipped (``_Copies``). Copies
+    are written one, then the rest.
     """
+    if isinstance(node, _Copies):
+        return _copy(node, labels)
     if isinstance(node, Seq):
         return list(node.items)
     if isinstance(node, Alt):
@@ -581,14 +633,21 @@ def _expansion(node: Seq | Alt | Repeat, labels: list[int]) -> list[_Task]:
         loop = _fresh(labels)
         if low:
             # The last copy loops back to itself.
-            return [*[item] * (low - 1), _Label(loop), item, _Split(loop)]
+            return [_Copies(item, low - 1), _Label(loop), item, _Split(loop)]
         out = _fresh(labels)
         return [_Label(loop), _Split(out), item, _Jump(loop), _Label(out)]
-    tasks = [item] * low
-    for _ in range(high - low):
-        skip = _fresh(labels)
-        tasks.extend((_Split(skip), item, _Label(skip)))
-    return tasks
+    return [_Copies(item, low), _Copies(item, high - low, optional=True)]
+
+
+def _copy(copies: _Copies, labels: list[int]) -> list[_Task]:
+    """Return the tasks that write the first of ``copies``, then the rest of them."""
+    if copies.count <= 0:
+        return []
+    rest = _Copies(copies.item, copies.count - 1, optional=copies.optional)
+    if not copies.optional:
+        return [copies.item, rest]
+    skip = _fresh(labels)
+    return [_Split(skip), copies.item, _Label(skip), rest]
 
 
 def _fresh(labels: list[int]) -> int:
@@ -611,80 +670,105 @@ class _Program:
     lows: tuple[int, ...]
     highs: tuple[int | None, ...]
 
-    def search(self, text: str) -> bool:  # noqa: PLR0912 - one loop: no call at each step
+    def search(self, text: str) -> bool:  # noqa: PLR0912, PLR0915 - one loop: no call at each step
         """Whether the program matches some part of ``text``.
 
-        A thread is an instruction and, at a ``_RUN``, its counts. A thread starts at the first
-        instruction at each position, so the match is unanchored. At each position the threads are
-        followed to the instructions that wait for a code point (each instruction once), then each
-        of those reads the code point or drops its thread. The loop calls no function of this
-        module, so that a match costs no more than its own steps.
+        A thread is an instruction, or, inside a ``_RUN``, the position where it entered the run. A
+        thread starts at the first instruction at each position, so the match is unanchored. At each
+        position the threads are followed to the instructions that wait for a code point (each
+        instruction once), then each of those reads the code point or drops its threads. The loop
+        calls no function of this module, so that a match costs no more than its own steps.
         """
         ops, sets, targets, lows, highs = self.ops, self.sets, self.targets, self.lows, self.highs
         end = len(text)
-        stepped: list[tuple[int, int]] = []
+        stepped: list[int] = []
+        # The threads inside each run, by the position where each entered it, the oldest first:
+        # ``position - entered`` is the count of the class it has read.
+        runs: dict[int, deque[int]] = {}
         # The loop ends at the ``break`` at the end of the text, whatever the range says beyond it.
         for position in range(end + 1):  # pragma: no mutate - see above
-            threads = [*stepped, (0, 1)]
-            waiting: dict[int, int] = {}
+            threads = [*stepped, 0]
+            # A run may end where its oldest thread has read the least of its count: the others
+            # have read fewer, and none has read more than the most (they are dropped before).
+            threads.extend(
+                pc + 1 for pc, entered in runs.items() if position - entered[0] >= lows[pc]
+            )
+            waiting: list[int] = []
             seen: set[int] = set()
-            # Each instruction but a run is followed once, a run once more as it may end, and each
-            # pushes two threads at most: a closure that takes longer (a defect) is stopped here.
+            # Each instruction is followed once and pushes two threads at most: a closure that
+            # takes longer (a defect) is stopped here.
             budget = len(threads) + 3 * len(ops)  # pragma: no mutate - see above
             while threads:
                 budget -= 1  # pragma: no mutate - see the budget above
                 if budget < 0:  # pragma: no mutate - see the budget above
                     raise RuntimeError("no progress")  # pragma: no mutate - see the budget above
-                pc, counts = threads.pop()
+                pc = threads.pop()
+                if pc in seen:
+                    continue
+                seen.add(pc)
                 op = ops[pc]
-                if op == _RUN:
-                    before = waiting.get(pc, 0)
-                    after = before | counts
-                    waiting[pc] = after
-                    # The run may end once a count reaches the least: followed when one first does.
-                    if before.bit_length() <= lows[pc] < after.bit_length():
-                        threads.append((pc + 1, 1))
-                elif pc not in seen:
-                    seen.add(pc)
-                    if op == _MATCH:
-                        return True
-                    if op == _CHAR:
-                        waiting[pc] = 1  # pragma: no mutate - the counts of a _CHAR are not read
-                    elif op == _SPLIT:
-                        threads.extend(((pc + 1, 1), (targets[pc], 1)))
-                    elif op == _JUMP:
-                        threads.append((targets[pc], 1))
-                    elif (op == _START and position == 0) or (op == _END and position == end):
-                        threads.append((pc + 1, 1))
+                if op == _MATCH:
+                    return True
+                if op == _CHAR:
+                    waiting.append(pc)
+                elif op == _RUN:
+                    # A thread enters the run here, with a count of 0: it may end at once when
+                    # the least is 0.
+                    runs.setdefault(pc, deque()).append(position)
+                    if not lows[pc]:
+                        threads.append(pc + 1)
+                elif op == _SPLIT:
+                    threads.extend((pc + 1, targets[pc]))
+                elif op == _JUMP:
+                    threads.append(targets[pc])
+                elif (op == _START and position == 0) or (op == _END and position == end):
+                    threads.append(pc + 1)
             if position == end:
                 break
             code_point = ord(text[position])
+            after = position + 1
             stepped = []
-            for pc, counts in waiting.items():
+            for pc in waiting:
+                index = bisect_right(sets[pc], (code_point, MAX_CODE_POINT)) - 1
+                if index >= 0 and code_point <= sets[pc][index][1]:
+                    stepped.append(pc + 1)
+            for pc in list(runs):
                 index = bisect_right(sets[pc], (code_point, MAX_CODE_POINT)) - 1
                 if index < 0 or code_point > sets[pc][index][1]:
+                    # Not of the class: every thread of the run is dropped.
+                    del runs[pc]
                     continue
-                if ops[pc] == _CHAR:
-                    stepped.append((pc + 1, 1))
-                    continue
-                # One more of the class: every count grows by one. The counts were at most the
-                # most, so only the count one beyond it can be there now, and it is dropped. In an
-                # unbounded run, a count from the least on can do whatever a smaller one can, so
-                # once there is one the counts stand still.
-                grown = counts << 1
+                # One more of the class: every count grows by one, with nothing to write, since
+                # the counts are kept as the positions where they began. A thread that has read
+                # more than the most is dropped, from the oldest on. In an unbounded run, a count
+                # from the least on can do whatever a larger one can: one such thread is kept.
+                # Each thread enters once and leaves once, so the work at each position is bounded
+                # by the number of runs, whatever the counts and the length of the text.
+                kept = runs[pc]
                 high = highs[pc]
                 if high is None:
-                    # Only memory: counts left to grow give the same answers.
-                    if counts >> lows[pc]:  # pragma: no mutate - see above
-                        grown = counts
-                elif grown >> (high + 1):
-                    grown ^= 1 << (high + 1)
-                stepped.append((pc, grown))
+                    # Only memory: threads left in the run give the same answers.
+                    least = lows[pc]
+                    while len(kept) > 1 and after - kept[1] >= least:  # pragma: no mutate - memory
+                        kept.popleft()
+                    continue
+                while kept and after - kept[0] > high:
+                    kept.popleft()
+                if not kept:
+                    del runs[pc]
         return False
 
 
 def compile_program(tree: Node) -> _Program:
-    """Return the program of ``tree``, written from a list of tasks, without recursion."""
+    """Return the program of ``tree``, written from a list of tasks, without recursion.
+
+    Raise ``PatternTooLargeError`` before writing anything when the program would have more than
+    ``MAX_PROGRAM`` instructions. The bound is checked again at each instruction written, so that
+    no way of expanding the tree can write more, whatever ``_sizes`` says.
+    """
+    sizes = _sizes(tree)
+    if sizes[id(tree)] > MAX_PROGRAM:
+        raise PatternTooLargeError(MAX_PROGRAM)
     ops: list[int] = []
     sets: list[Intervals] = []
     goes: list[int] = []
@@ -709,10 +793,16 @@ def compile_program(tree: Node) -> _Program:
             intervals = task.intervals
         elif isinstance(task, Repeat) and isinstance(task.item, CharSet):
             op, intervals, low, high = _RUN, task.item.intervals, task.low, task.high
+        elif isinstance(task, Repeat) and not sizes[id(task.item)]:
+            # A repetition of an item that writes nothing writes nothing (``_repeated_size``).
+            continue
         else:
             pending.extend(reversed(_expansion(task, labels)))
             continue
         ops.append(op)
+        if len(ops) > MAX_PROGRAM:
+            # Never with the sizes above, which are exact: a defect of theirs stops here.
+            raise PatternTooLargeError(MAX_PROGRAM)  # pragma: no mutate - see above
         sets.append(intervals)
         goes.append(label)
         lows.append(low)
@@ -726,19 +816,38 @@ def compile_program(tree: Node) -> _Program:
     return _Program(tuple(ops), tuple(sets), targets, tuple(lows), tuple(highs))
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class PortablePattern:
-    """A pattern of the subset, compiled with the profile's meaning.
+    """A pattern of the subset, with the profile's meaning; its program is written when first used.
 
-    ``program`` matches it. ``python`` is the same pattern written for ``re``: the reference of its
-    meaning, against which the tests compare the program; it is never used to match, since ``re``
-    takes exponential time on some patterns.
+    ``program`` matches it: it is compiled the first time it is asked for, so that a pattern that is
+    only checked, never matched, costs no more than its tree. ``python`` is the same pattern written
+    for ``re``: the reference of its meaning, against which the tests compare the program; it is
+    never used to match, since ``re`` takes exponential time on some patterns. Both raise
+    ``PatternTooLargeError`` for a pattern beyond ``MAX_PROGRAM``, and so does ``search``.
     """
 
     source: str
     tree: Node
-    python: str
-    program: _Program = field(repr=False, compare=False)
+    compiled: _Program | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def program(self) -> _Program:
+        """The program of the pattern, compiled once."""
+        if self.compiled is None:
+            self.compiled = compile_program(self.tree)
+        return self.compiled
+
+    @property
+    def python(self) -> str:
+        """The pattern written for ``re``; only for a pattern within ``MAX_PROGRAM``.
+
+        The program is compiled first, which checks the bound at each instruction it writes: a tree
+        beyond it, which may nest counts beyond ``re``, is never written out.
+        """
+        if self.program.ops:
+            return to_python(self.tree)
+        raise AssertionError  # pragma: no mutate - unreachable: a program ends with its match
 
     def search(self, text: str) -> bool:
         """Whether the pattern matches some part of ``text``: the profile's unanchored match."""
@@ -746,6 +855,9 @@ class PortablePattern:
 
 
 def compile_portable(pattern: str) -> PortablePattern:
-    """Return ``pattern`` compiled; raise ``NotPortableError`` when it is outside the subset."""
-    tree = parse_portable(pattern)
-    return PortablePattern(pattern, tree, to_python(tree), compile_program(tree))
+    """Return ``pattern`` read; raise ``NotPortableError`` when it is outside the subset.
+
+    Its program is compiled when it is first matched, and only then can the bound of this engine,
+    ``PatternTooLargeError``, be met.
+    """
+    return PortablePattern(pattern, parse_portable(pattern))

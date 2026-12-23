@@ -4,6 +4,10 @@ A nested quantifier such as ``^(a+)+$`` makes a backtracking matcher try every w
 text that almost matches, which doubles with each character. A manifest or an expression reaches
 the matcher of patterns through validation and through evaluation, so both are timed, against
 texts of 10 000 characters.
+
+A repetition of one class with a large count keeps a thread for each position it was entered at;
+its work at each position stays the same however long the text, which is timed by matching texts
+16 times longer and requiring at most twice the time for each character.
 """
 
 import json
@@ -14,7 +18,7 @@ import pytest
 
 from processgrid import checking
 from processgrid.core._json import JsonObject
-from processgrid.core.schema.regex import compile_portable
+from processgrid.core.schema.regex import MAX_PROGRAM, compile_portable
 
 LENGTH = 10_000
 
@@ -154,3 +158,74 @@ def test_the_package_is_valid_with_a_text_that_matches() -> None:
     result = checking.validate_files(_package("^(a+)+$", "a" * LENGTH))
     assert result == {"outcome": "valid", "diagnostics": []}
     assert compile_portable("(x+x+)+y").search("x" * LENGTH + "y")
+
+
+BEYOND_PROGRAM = f"^(?:ab){{{MAX_PROGRAM // 2 + 1}}}$"
+"""A portable pattern whose program has more instructions than the engine compiles."""
+
+
+def test_a_package_with_a_pattern_beyond_the_bound_is_valid() -> None:
+    # The pattern is portable: no PGV004. The record cannot be matched against it by this engine,
+    # so PGV110 does not decide it either way.
+    world: JsonObject = {"manifests": {}, "files": _package(BEYOND_PROGRAM, "ab")}
+    assert checking.validate(world) == {"outcome": "valid", "diagnostics": []}
+    # Within the bound, the same record is matched, and does not match.
+    within = f"^(?:ab){{{MAX_PROGRAM // 2 - 1}}}$"
+    result = checking.validate({"manifests": {}, "files": _package(within, "ab")})
+    findings = result["diagnostics"]
+    assert isinstance(findings, list)
+    assert [finding["code"] for finding in findings if isinstance(finding, dict)] == ["PGV110"]
+
+
+def test_evaluating_a_match_beyond_the_bound_is_an_evaluation_error() -> None:
+    given: JsonObject = {
+        "language": "cel",
+        "expression": f"text.matches({json.dumps(BEYOND_PROGRAM)})",
+        "form": "expression",
+        "variables": {"text": {"type": {"type": "string"}, "value": "ab"}},
+    }
+    result = checking.evaluate(given)
+    assert result["outcome"] == "evaluation-error"
+    diagnostics = result["diagnostics"]
+    assert isinstance(diagnostics, list)
+    (diagnostic,) = diagnostics
+    assert isinstance(diagnostic, dict)
+    assert (diagnostic["code"], diagnostic["expected"]) == ("PGX309", MAX_PROGRAM)
+
+
+LARGE_COUNTS = [
+    ("a{0,1000000000}b", "a"),
+    ("a{1000,1000000000}b", "a"),
+    ("a{2,}b", "a"),
+    ("^[ab]{0,1000000000}c", "ab"),
+    ("(?:x|a{2,1000000000})b", "a"),
+    ("a{0,1000000000}a{0,1000000000}b", "a"),
+]
+"""Repetitions of one class with counts larger than any text, and the text that they repeat."""
+
+SHORT, LONG = 25_000, 400_000
+"""The lengths of the texts compared: the longer is 16 times the shorter."""
+
+GROWTH = 2
+"""How many times the time of each character may grow from the shorter text to the longer."""
+
+
+def _fastest(match: Callable[[str], bool], text: str) -> float:
+    """The least of three times that ``match`` takes on ``text``, which it must not match."""
+    times: list[float] = []
+    for _ in range(3):
+        matched, seconds = _timed(lambda: match(text))
+        assert not matched
+        times.append(seconds)
+    return min(times)
+
+
+@pytest.mark.parametrize(("pattern", "unit"), LARGE_COUNTS)
+def test_a_large_count_takes_time_linear_in_the_text(pattern: str, unit: str) -> None:
+    compiled = compile_portable(pattern)
+    short = _fastest(compiled.search, unit * (SHORT // len(unit)))
+    long = _fastest(compiled.search, unit * (LONG // len(unit)))
+    print(f"{pattern!r}: {SHORT} characters {short:.3f} s, {LONG} characters {long:.3f} s")
+    assert long < GROWTH * (LONG / SHORT) * short
+    # The negative: the same pattern matches once the text ends as it asks.
+    assert compiled.search(unit * (SHORT // len(unit)) + pattern[-1])
