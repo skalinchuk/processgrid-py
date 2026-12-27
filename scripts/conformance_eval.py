@@ -581,15 +581,23 @@ def _breaches(
     live: list[drift.LiveRun] = []
     for run in _objects(timeline.get("runs", []), "the live runs"):
         identifier = _text(run.get("run"), "a live run")
+        observation = run.get("observation")
+        # A sampled run is scored as a record of the drift suite (H-DRIFT-5): its identifier,
+        # its input and no expected. A metric of std/metric is computed natively, as for the
+        # run of a suite; with no metadata and no expected, its value does not depend on the
+        # observation, which the case gives only when a distribution measure reads it.
+        metric_input: JsonObject = {
+            "case": {"id": identifier, "input": run.get("input", {})},
+            "observation": {} if observation is None else _object(observation, "an observation"),
+        }
         scores = None
         if "answers" in run:
             scores = {
-                metric: answers.read_answer(
-                    read_call(_object(call, "an answer")), runner.skills[metric][1]
+                metric: runner.score(
+                    metric, read_call(_object(call, "an answer")), metric_input
                 ).score
                 for metric, call in _object(run["answers"], "the answers").items()
             }
-        observation = run.get("observation")
         live.append(
             drift.LiveRun(
                 identifier,

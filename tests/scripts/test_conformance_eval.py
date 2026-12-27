@@ -355,6 +355,44 @@ def test_a_timeline_records_its_breaches() -> None:
     ]
 
 
+def test_a_std_answer_of_a_live_run_is_computed_natively() -> None:
+    gate: JsonObject = {**DRIFT, "metrics": ["matches"]}
+    del gate["distribution"]
+    drifting = _drifting(gate)
+    answers = drifting["answers"]
+    assert isinstance(answers, list)
+    answers[3] = {"metric": "matches", "record": "b", "output": {"score": 1}}
+    run_one: JsonObject = {
+        "run": "run-0001",
+        "at": "2026-03-02T01:00:00Z",
+        "input": {"vial": "V-1"},
+        "observation": observation(1),
+        "answers": {"matches": {"output": {"score": 0}}},
+    }
+    timeline: JsonObject = {
+        "from": "2026-03-02T00:00:00Z",
+        "until": "2026-03-03T00:00:00Z",
+        "runs": [run_one],
+    }
+    # A live run has no expected output: exact-match gives 0, and the window drifts by 1.
+    found = run(case(timeline=timeline) | drifting)
+    assert found["breaches"] == [
+        {
+            "source": "sampling",
+            "window": {"start": "2026-03-02T00:00:00Z", "end": "2026-03-03T00:00:00Z"},
+            "runs": 1,
+            "metrics": {"matches": {"score": "0", "baseline": "1", "drift": "1", "breached": True}},
+        }
+    ]
+    without_observation = {key: value for key, value in run_one.items() if key != "observation"}
+    assert run(case(timeline={**timeline, "runs": [without_observation]}) | drifting) == found
+    recorded: JsonObject = {**run_one, "answers": {"matches": {"output": {"score": 1}}}}
+    with pytest.raises(EvalError, match=r"the metric matches answers \{'score': 0\}"):
+        run(case(timeline={**timeline, "runs": [recorded]}) | drifting)
+    failed: JsonObject = {**run_one, "answers": {"matches": {"error": {"type": "unavailable"}}}}
+    assert run(case(timeline={**timeline, "runs": [failed]}) | drifting) == found
+
+
 def test_a_scheduled_re_evaluation() -> None:
     gate: JsonObject = {**DRIFT, "reevaluate": True}
     del gate["distribution"]
