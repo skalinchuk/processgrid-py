@@ -36,6 +36,7 @@ from processgrid.core.evaluation.suites import (
     Run,
     ScoreRecord,
     Suite,
+    reevaluation_scores,
     run_suite,
 )
 from processgrid.core.schema.validation import SchemaSet
@@ -260,6 +261,42 @@ class SuiteRunner:
         baseline: Baseline | Failed | None = None,
     ) -> ScoreRecord | Failed:
         """Return the run of the suite on ``records`` with what the case says of each."""
+        ids, runs, scores = self._inputs(records, observed, given_answers, None)
+        try:
+            return run_suite(
+                self.suite, ids, runs, scores, interrupted=interrupted, baseline=baseline
+            )
+        except ValueError as problem:
+            raise EvalError(str(problem)) from problem
+
+    def reevaluate(
+        self,
+        records: Sequence[JsonObject],
+        observed: Mapping[str, JsonObject],
+        given_answers: Sequence[JsonObject],
+        interrupted: Mapping[str, str],
+        selected: Sequence[str],
+    ) -> dict[str, Fraction] | None:
+        """Return the scores of the metrics ``selected`` in a scheduled re-evaluation.
+
+        Only those metrics are asked for (H-DRIFT-13): an answer of another metric is not read.
+        """
+        ids, runs, scores = self._inputs(records, observed, given_answers, selected)
+        try:
+            return reevaluation_scores(
+                self.suite, selected, ids, runs, scores, interrupted=interrupted
+            )
+        except ValueError as problem:
+            raise EvalError(str(problem)) from problem
+
+    def _inputs(
+        self,
+        records: Sequence[JsonObject],
+        observed: Mapping[str, JsonObject],
+        given_answers: Sequence[JsonObject],
+        selected: Sequence[str] | None,
+    ) -> tuple[list[str], dict[str, Run], dict[tuple[str, str], CaseScore]]:
+        """Return the records' identifiers, their runs and the answers of the metrics asked."""
         ids = [_text(record.get("id"), "the id of a record") for record in records]
         by_id = dict(zip(ids, records, strict=True))
         runs: dict[str, Run] = {}
@@ -273,16 +310,13 @@ class SuiteRunner:
         for given in given_answers:
             metric = _text(given.get("metric"), "the metric of an answer")
             record = _text(given.get("record"), "the record of an answer")
+            if selected is not None and metric not in selected:
+                continue
             if record not in observed or record not in by_id:
                 raise EvalError(f"an answer for the record {record}, which has no observation")
             metric_input: JsonObject = {"case": by_id[record], "observation": observed[record]}
             scores[metric, record] = self.score(metric, read_call(given), metric_input)
-        try:
-            return run_suite(
-                self.suite, ids, runs, scores, interrupted=interrupted, baseline=baseline
-            )
-        except ValueError as problem:
-            raise EvalError(str(problem)) from problem
+        return ids, runs, scores
 
 
 def read_call(given: JsonObject) -> Answer:
@@ -612,15 +646,13 @@ def _breaches(
     reevaluations: list[drift.Reevaluation] = []
     for again in _objects(timeline.get("reevaluations", []), "the re-evaluations"):
         observed, _ = _observations(again, runner.process)
-        found = runner.run(
+        scores_found = runner.reevaluate(
             records,
             observed,
             _objects(again.get("answers", []), "the answers"),
             _interrupted(again.get("interrupted")),
+            tuple(gate.metrics),
         )
-        scores_found = None
-        if isinstance(found, ScoreRecord):
-            scores_found = {n: s for n, s in found.scores().items() if n in gate.metrics}
         reevaluations.append(drift.Reevaluation(len(records), scores_found))
     try:
         found_breaches = drift.breaches(

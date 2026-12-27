@@ -541,3 +541,36 @@ def test_a_canary_history_gives_its_windows() -> None:
     ]
     with pytest.raises(EvalError, match="not in the order of their times"):
         run(given)
+
+
+def test_a_scheduled_re_evaluation_asks_only_the_drift_metrics() -> None:
+    gate: JsonObject = {**DRIFT, "reevaluate": True}
+    del gate["distribution"]
+    drift_answers: list[JsonValue] = [
+        {"metric": "plausible", "record": "a", "output": {"score": 0, "explanation": ""}},
+        {"metric": "plausible", "record": "b", "output": {"score": 0, "explanation": ""}},
+    ]
+    again: JsonObject = {
+        "observations": {"a": observation(1), "b": observation(1)},
+        "answers": drift_answers,
+    }
+    timeline: JsonObject = {
+        "from": "2026-03-02T00:00:00Z",
+        "until": "2026-03-03T00:00:00Z",
+        "reevaluations": [again],
+    }
+    # The metric matches is not a drift metric: the re-evaluation does not call it.
+    found = run(case(timeline=timeline) | _drifting(gate))
+    assert found["breaches"] == [
+        {
+            "source": "evaluation",
+            "window": {"start": "2026-03-02T00:00:00Z", "end": "2026-03-03T00:00:00Z"},
+            "runs": 2,
+            "metrics": {
+                "plausible": {"score": "0", "baseline": "1", "drift": "1", "breached": True}
+            },
+        }
+    ]
+    short: JsonObject = {**again, "answers": drift_answers[:1]}
+    with pytest.raises(EvalError, match="no answer of the metric plausible for the record b"):
+        run(case(timeline={**timeline, "reevaluations": [short]}) | _drifting(gate))

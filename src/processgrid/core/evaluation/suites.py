@@ -210,6 +210,43 @@ def run_suite(  # noqa: PLR0913 - what a run of a suite is handed, each apart
     )
 
 
+def reevaluation_scores(  # noqa: PLR0913 - what a re-evaluation is handed, each apart
+    suite: Suite,
+    selected: Sequence[str],
+    records: Sequence[str],
+    runs: Mapping[str, Run],
+    scores: Mapping[tuple[str, str], CaseScore],
+    *,
+    interrupted: Mapping[str, str] | None = None,
+) -> dict[str, Fraction] | None:
+    """Return the score of each metric ``selected`` in a scheduled re-evaluation (``H-DRIFT-13``).
+
+    Only the metrics of ``suite`` named in ``selected``, the drift metrics, are asked for: the
+    score of each is the aggregate of its scores over ``records``, and the other metrics of the
+    suite, its thresholds, budgets and baseline take no part. ``None``, the re-evaluation without
+    scores, when the run of a record did not end. ``ValueError`` when ``selected`` names no metric
+    of the suite or the data does not hold together.
+    """
+    names = {metric.name for metric in suite.metrics}
+    unknown = [name for name in selected if name not in names]
+    if unknown:
+        raise ValueError(f"the suite has no metric {', '.join(unknown)}")
+    if not records:
+        raise ValueError("the dataset has no record")
+    if interrupted:
+        return None
+    missing = [record for record in records if record not in runs]
+    if missing:
+        raise ValueError(f"no run of the records {', '.join(missing)}")
+    return {
+        metric.name: aggregate(
+            metric.aggregate, [_score(scores, metric, record).score for record in records]
+        )
+        for metric in suite.metrics
+        if metric.name in selected
+    }
+
+
 def _score(scores: Mapping[tuple[str, str], CaseScore], metric: Metric, record: str) -> CaseScore:
     found = scores.get((metric.name, record))
     if found is None:

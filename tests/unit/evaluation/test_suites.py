@@ -14,6 +14,7 @@ from processgrid.core.evaluation.suites import (
     Run,
     ScoreRecord,
     Suite,
+    reevaluation_scores,
     run_suite,
 )
 
@@ -250,3 +251,61 @@ def test_every_metric_with_its_aggregate() -> None:
     )
     assert found.scores() == {"first": F(0), "second": F(1, 2)}
     assert not found.passed
+
+
+TWO = Suite((Metric("accuracy", F(1)), Metric("tone", F(1), "min")))
+
+
+def test_a_re_evaluation_asks_only_the_selected_metrics() -> None:
+    runs = {"a": run(), "b": run(failed=True)}
+    scores = scored("accuracy", a=answered(F(1)), b=answered(F(0)))
+    # No answer of tone: it is not selected, and its threshold of 1 takes no part.
+    assert reevaluation_scores(TWO, ["accuracy"], ["a", "b"], runs, scores) == {"accuracy": F(1, 2)}
+    both = {**scores, **scored("tone", a=answered(F(1, 4)), b=answered(F(3, 4)))}
+    assert reevaluation_scores(TWO, ["tone", "accuracy"], ["a", "b"], runs, both) == {
+        "accuracy": F(1, 2),
+        "tone": F(1, 4),
+    }
+    assert reevaluation_scores(TWO, [], ["a"], runs, {}) == {}
+
+
+def test_a_re_evaluation_whose_run_did_not_end_has_no_scores() -> None:
+    assert (
+        reevaluation_scores(TWO, ["accuracy"], ["a", "b"], {"a": run()}, {}, interrupted={"b": "x"})
+        is None
+    )
+    assert reevaluation_scores(
+        TWO, ["accuracy"], ["a"], {"a": run()}, scored("accuracy", a=answered(F(1))), interrupted={}
+    ) == {"accuracy": F(1)}
+
+
+@pytest.mark.parametrize(
+    ("selected", "records", "runs", "scores", "message"),
+    [
+        (
+            ["accuracy", "speed", "size"],
+            ["a"],
+            {"a": run()},
+            {},
+            "the suite has no metric speed, size",
+        ),
+        (["accuracy"], [], {}, {}, "the dataset has no record"),
+        (["accuracy"], ["a", "b", "c"], {"a": run()}, {}, "no run of the records b, c"),
+        (
+            ["accuracy"],
+            ["a"],
+            {"a": run()},
+            scored("tone", a=answered(F(1))),
+            "no answer of the metric accuracy for the record a",
+        ),
+    ],
+)
+def test_a_re_evaluation_of_data_that_does_not_hold_together(
+    selected: list[str],
+    records: list[str],
+    runs: dict[str, Run],
+    scores: dict[tuple[str, str], CaseScore],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        reevaluation_scores(TWO, selected, records, runs, scores)
