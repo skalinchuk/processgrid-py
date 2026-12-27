@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [canonical, cel, core, diagnostics, digests, documents, interpreter, model, schema, validator]
+        shard: [canonical, cel, core, diagnostics, digests, documents, evaluation, interpreter, model, schema, validator]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

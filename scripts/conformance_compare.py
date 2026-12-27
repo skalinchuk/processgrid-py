@@ -17,10 +17,10 @@ valid under the specification's ``schemas/common/diagnostic.schema.json``; for `
 the emitted ``commands``, each an object with a non-empty ``type``; for ``eval`` the ``passed``
 of the run of the suite and, when it has a score record, its ``metrics`` and the other members of
 the ``record``, with the ``verdict``, ``windows``, ``gate`` and ``breaches`` it decided and the
-``observations`` it passed to the metrics when the case gives histories. The output is checked against
-that shape first: an output of another shape is never a pass. It fails, because the engine ran
-and produced something other than what the case expects; the result format keeps ``error`` for a
-case that gave no output to compare.
+``observations`` it passed to the metrics when the case gives histories. The output is checked
+against that shape first: an output of another shape is never a pass. It fails, because the
+engine ran and produced something other than what the case expects; the result format keeps
+``error`` for a case that gave no output to compare.
 """
 
 import functools

@@ -1,0 +1,392 @@
+"""The host side of an eval case: suites, baselines, gates and timelines from the case's data."""
+
+import copy
+from decimal import Decimal
+from fractions import Fraction
+
+import pytest
+
+from conformance_eval import (
+    CANARY_PENDING,
+    EvalError,
+    Pending,
+    breach_json,
+    run_case,
+    written_instant,
+)
+from processgrid import _spec
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.evaluation.drift import Breach, Measure
+
+SCORE_TYPE: JsonObject = {
+    "type": "object",
+    "properties": {"score": {"type": "number"}, "explanation": {"type": "string"}},
+    "required": ["score"],
+}
+STD_EXACT: JsonObject = {
+    "apiVersion": "processgrid/v1alpha1",
+    "kind": "Skill",
+    "metadata": {"name": "exact-match", "version": "0.1.0"},
+    "spec": {
+        "input": {},
+        "output": SCORE_TYPE,
+        "implementation": {
+            "kind": "remote",
+            "adapter": "std/metric",
+            "configuration": {"metric": "exact-match"},
+        },
+    },
+}
+
+
+def agent(version: str) -> JsonObject:
+    return {
+        "apiVersion": "processgrid/v1alpha1",
+        "kind": "Agent",
+        "metadata": {"name": "reader", "version": version},
+        "spec": {"output": {"type": "object"}},
+    }
+
+
+def case(**changes: JsonValue) -> JsonObject:
+    """Return a case of two records whose judge answers 1 and fails, with ``changes``."""
+    given: JsonObject = {
+        "manifests": {
+            "evals/accuracy.yaml": {
+                "kind": "EvalSuite",
+                "metadata": {"name": "accuracy"},
+                "spec": {
+                    "target": {"kind": "agent", "uses": "reader@^1"},
+                    "dataset": {"file": "evals/records.jsonl"},
+                    "judge": {"connection": "judge"},
+                    "metrics": {
+                        "plausible": {
+                            "class": "model-judged",
+                            "uses": "judge@^1",
+                            "threshold": Decimal("0.5"),
+                        },
+                        "matches": {
+                            "class": "deterministic",
+                            "uses": "exact-match@^0.1",
+                            "threshold": 0,
+                        },
+                    },
+                },
+            },
+            "agents/reader-1.0.0.yaml": agent("1.0.0"),
+            "agents/reader-1.1.0.yaml": agent("1.1.0"),
+            "skills/judge.yaml": {
+                "kind": "Skill",
+                "metadata": {"name": "judge", "version": "1.0.0"},
+                "spec": {"output": {"$ref": "../types/verdict.schema.json"}},
+            },
+            "skills/exact-match.yaml": STD_EXACT,
+            "environments/bench.yaml": {
+                "kind": "Environment",
+                "metadata": {"name": "bench"},
+                "spec": {
+                    "connections": {"judge": {"connection": "judge-model"}},
+                    "channels": {"agents": {"reader": {"stable": "1.0.0"}}},
+                },
+            },
+            "policies/gates.yaml": {
+                "kind": "Policy",
+                "metadata": {"name": "gates"},
+                "spec": {
+                    "environments": ["bench"],
+                    "gates": {
+                        "static": {},
+                        "evaluation": {"suites": ["accuracy"]},
+                        "performance": {"suites": ["accuracy"], "latency": {"p95": "300ms"}},
+                    },
+                },
+            },
+        },
+        "files": {
+            "types/verdict.schema.json": '{"type": "object", "required": ["score", "explanation"]}',
+            "types/broken.json": "{",
+        },
+        "environment": "bench",
+        "suite": "accuracy",
+        "target": "1.1.0",
+        "dataset": [
+            {"id": "a", "input": {}, "expected": {"ph": 7}},
+            {"id": "b", "input": {}, "expected": {"ph": 7}},
+        ],
+        "observations": {
+            "a": observation(100),
+            "b": observation(300),
+        },
+        "answers": [
+            {"metric": "plausible", "record": "a", "output": {"score": 1, "explanation": "yes"}},
+            {"metric": "plausible", "record": "b", "output": {"score": 1}},
+            {"metric": "matches", "record": "a", "output": {"score": 1}},
+            {"metric": "matches", "record": "b", "error": {"type": "unavailable"}},
+        ],
+    }
+    given.update(copy.deepcopy(changes))
+    return given
+
+
+def observation(latency: int, **changes: JsonValue) -> JsonObject:
+    return {
+        "output": {"ph": 7},
+        "path": [],
+        "toolCalls": [],
+        "latency": latency,
+        "tokens": {"input": 1, "output": 1},
+        "cost": {"amount": 1, "currency": "EUR"},
+        **changes,
+    }
+
+
+def run(given: JsonObject) -> JsonObject:
+    return run_case(given, _spec.schema_set())
+
+
+def test_the_score_record_of_the_run_of_the_suite() -> None:
+    found = run(case())
+    assert found["passed"] is True
+    assert found["metrics"] == {
+        "plausible": {"score": "0.5", "passed": True},
+        "matches": {"score": "0.5", "passed": True},
+    }
+    record = found["record"]
+    assert isinstance(record, dict)
+    assert record["judge"] == "judge-model"
+    assert record["runs"] == 2
+    assert record["latency"] == {"p50": "100ms", "p90": "300ms", "p95": "300ms", "p99": "300ms"}
+    assert "observations" not in found
+
+
+def test_a_std_answer_other_than_the_definition_gives_is_an_error() -> None:
+    given = case()
+    answers = given["answers"]
+    assert isinstance(answers, list)
+    answers[2] = {"metric": "matches", "record": "a", "output": {"score": 0}}
+    with pytest.raises(EvalError, match="answers"):
+        run(given)
+
+
+def test_a_baseline_from_the_channel() -> None:
+    found = run(
+        case(
+            baseline={"version": "1.0.0", "scores": {"plausible": "0.9", "matches": "0.5"}},
+        )
+        | _with_baseline({"channel": "stable", "maxRegression": Decimal("0.1")})
+    )
+    assert found["metrics"] == {
+        "plausible": {"score": "0.5", "passed": True, "baseline": "0.9", "regressed": True},
+        "matches": {"score": "0.5", "passed": True, "baseline": "0.5", "regressed": False},
+    }
+    assert found["passed"] is False
+
+
+def _with_baseline(baseline: JsonObject, target: str = "1.1.0") -> JsonObject:
+    given = case(target=target)
+    manifests = given["manifests"]
+    assert isinstance(manifests, dict)
+    suite = manifests["evals/accuracy.yaml"]
+    assert isinstance(suite, dict)
+    spec = suite["spec"]
+    assert isinstance(spec, dict)
+    spec["baseline"] = baseline
+    return {"manifests": manifests, "target": target}
+
+
+def test_a_channel_that_points_to_the_candidate_gives_no_baseline() -> None:
+    found = run(case() | _with_baseline({"channel": "stable"}, "1.0.0"))
+    assert found["metrics"] == {
+        "plausible": {"score": "0.5", "passed": True},
+        "matches": {"score": "0.5", "passed": True},
+    }
+
+
+def test_a_baseline_that_cannot_be_obtained_fails_the_run() -> None:
+    given = case(baseline={"version": "1.0.0", "interrupted": {"a": "not-started"}})
+    found = run(given | _with_baseline({"channel": "stable"}))
+    assert found == {"passed": False}
+    with pytest.raises(EvalError, match="not an exact score"):
+        run(
+            case(baseline={"version": "1.0.0", "scores": {"plausible": "0.50"}})
+            | _with_baseline({"channel": "stable"})
+        )
+    with pytest.raises(EvalError, match="points to no version"):
+        run(case() | _with_baseline({"channel": "canary"}))
+
+
+def test_an_interrupted_run_fails_the_suite_and_the_evaluation_gate() -> None:
+    found = run(case(interrupted={"b": "cancelled"}, gate={"gate": "evaluation"}))
+    assert found == {
+        "passed": False,
+        "gate": {"result": {"gate": "evaluation", "suites": {"accuracy": False}}, "passes": False},
+    }
+
+
+def test_the_performance_gate() -> None:
+    found = run(case(gate={"gate": "performance"}))
+    assert found["gate"] == {
+        "result": {
+            "gate": "performance",
+            "suites": ["accuracy"],
+            "latency": {"p50": "100ms", "p90": "300ms", "p95": "300ms", "p99": "300ms"},
+            "runs": 2,
+            "failedRuns": 0,
+        },
+        "passes": True,
+    }
+    with pytest.raises(EvalError, match="not one an eval case runs"):
+        run(case(gate={"gate": "static"}))
+    with pytest.raises(EvalError, match="0 policies"):
+        run(case(gate={"gate": "security"}))
+
+
+def test_a_canary_is_pending() -> None:
+    with pytest.raises(Pending, match=CANARY_PENDING):
+        run(case(canary={"channel": "stable"}))
+
+
+def test_the_observation_derived_from_a_history() -> None:
+    history: list[JsonValue] = [
+        {"type": "run.started", "time": "2026-03-02T09:00:00Z"},
+        {"type": "run.completed", "time": "2026-03-02T09:00:00.25Z", "output": {"ph": 7}},
+    ]
+    found = run(case(histories={"a": history}))
+    assert found["observations"] == {"a": observation(250, tokens={"input": 0, "output": 0})}
+    with pytest.raises(EvalError, match="no observation to take its cost from"):
+        run(case(histories={"c": history}))
+    with pytest.raises(EvalError, match=r"begins with run\.started"):
+        run(case(histories={"a": history[1:]}))
+
+
+def test_data_that_does_not_hold_together() -> None:
+    with pytest.raises(EvalError, match="no manifest of the kind Agent for reader@\\^1"):
+        run(case(target="2.0.0"))
+    with pytest.raises(EvalError, match="0 manifest"):
+        run(case(suite="other"))
+    with pytest.raises(EvalError, match="no observation"):
+        run(case(observations={"a": observation(100)}))
+    with pytest.raises(EvalError, match="neither output nor error"):
+        run(case(answers=[{"metric": "plausible", "record": "a"}]))
+    with pytest.raises(EvalError, match="no answer of the metric"):
+        run(case(answers=[]))
+    with pytest.raises(EvalError, match="is not an object"):
+        run(case(observations={"a": 1}))
+    with pytest.raises(EvalError, match="not a whole number"):
+        run(case(observations={"a": observation(-1), "b": observation(1)}))
+
+
+DRIFT: JsonObject = {
+    "suite": "accuracy",
+    "metrics": ["plausible"],
+    "window": "1d",
+    "maxDrift": Decimal("0.05"),
+    "distribution": {"overrides": Decimal("0.25"), "inputs": {"unit": 1}},
+}
+
+
+def _drifting(gate: JsonObject) -> JsonObject:
+    given = case()
+    manifests = given["manifests"]
+    assert isinstance(manifests, dict)
+    policy = manifests["policies/gates.yaml"]
+    assert isinstance(policy, dict)
+    spec = policy["spec"]
+    assert isinstance(spec, dict)
+    gates = spec["gates"]
+    assert isinstance(gates, dict)
+    gates["drift"] = gate
+    answers = given["answers"]
+    assert isinstance(answers, list)
+    answers[1] = {"metric": "plausible", "record": "b", "output": {"score": 1, "explanation": ""}}
+    return {"manifests": manifests, "answers": answers}
+
+
+def test_a_timeline_records_its_breaches() -> None:
+    runs: list[JsonValue] = [
+        {
+            "run": "run-0001",
+            "at": "2026-03-02T01:00:00Z",
+            "answers": {"plausible": {"output": {"score": 1, "explanation": ""}}},
+        },
+        {
+            "run": "run-0002",
+            "at": "2026-03-03T01:00:00Z",
+            "overridden": True,
+            "answers": {"plausible": {"output": {"score": 0}}},
+        },
+    ]
+    timeline: JsonObject = {
+        "from": "2026-03-02T00:00:00Z",
+        "until": "2026-03-04T00:00:00Z",
+        "runs": runs,
+    }
+    found = run(case(timeline=timeline) | _drifting(DRIFT))
+    assert found["passed"] is True
+    assert found["breaches"] == [
+        {
+            "source": "sampling",
+            "window": {"start": "2026-03-03T00:00:00Z", "end": "2026-03-04T00:00:00Z"},
+            "runs": 1,
+            "metrics": {
+                "plausible": {"score": "0", "baseline": "1", "drift": "1", "breached": True}
+            },
+        },
+        {
+            "source": "distribution",
+            "window": {"start": "2026-03-03T00:00:00Z", "end": "2026-03-04T00:00:00Z"},
+            "runs": 1,
+            "baseline": {"start": "2026-03-02T00:00:00Z", "end": "2026-03-03T00:00:00Z", "runs": 1},
+            "measures": {
+                "overrides": {"distance": "1", "maxShift": "0.25", "breached": True},
+                "inputs": {"unit": {"distance": "0", "maxShift": "1", "breached": False}},
+            },
+        },
+    ]
+
+
+def test_a_scheduled_re_evaluation() -> None:
+    gate: JsonObject = {**DRIFT, "reevaluate": True}
+    del gate["distribution"]
+    again: JsonObject = {
+        "observations": {"a": observation(1), "b": observation(1)},
+        "answers": [
+            {"metric": "plausible", "record": "a", "output": {"score": 0, "explanation": ""}},
+            {"metric": "plausible", "record": "b", "output": {"score": 0, "explanation": ""}},
+            {"metric": "matches", "record": "a", "output": {"score": 1}},
+            {"metric": "matches", "record": "b", "output": {"score": 1}},
+        ],
+    }
+    interrupted: JsonObject = {"interrupted": {"a": "unfinished"}}
+    timeline: JsonObject = {
+        "from": "2026-03-02T00:00:00Z",
+        "until": "2026-03-04T00:00:00Z",
+        "reevaluations": [interrupted, again],
+    }
+    found = run(case(timeline=timeline) | _drifting(gate))
+    breaches = found["breaches"]
+    assert isinstance(breaches, list)
+    assert [breach["source"] for breach in breaches if isinstance(breach, dict)] == ["evaluation"]
+    with pytest.raises(EvalError, match="re-evaluation"):
+        run(case(timeline={**timeline, "reevaluations": [again]}) | _drifting(gate))
+
+
+def test_written_instant() -> None:
+    assert written_instant(Fraction(0)) == "1970-01-01T00:00:00Z"
+    assert written_instant(Fraction(1_772_409_600) + Fraction(1, 4)) == "2026-03-02T00:00:00.25Z"
+    with pytest.raises(EvalError, match="no finite decimal fraction"):
+        written_instant(Fraction(1, 3))
+
+
+def test_breach_json_of_a_distribution_without_inputs() -> None:
+    breach = Breach(
+        "distribution",
+        Fraction(0),
+        Fraction(1),
+        2,
+        baseline=(Fraction(0), Fraction(1), 2),
+        measures={"tokens": Measure(Fraction(1), Fraction(0))},
+    )
+    assert breach_json(breach)["measures"] == {
+        "tokens": {"distance": "1", "maxShift": "0", "breached": True}
+    }

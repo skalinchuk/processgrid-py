@@ -44,6 +44,11 @@ interpreter refuses because static validation rejects them is an ``error`` with 
 its message: the format asks for valid manifests, and no decision is defined for others. Every other
 case passes or fails on its merits.
 
+An eval case is run by ``conformance_eval``: the host side resolves the suite, its metrics and
+the environment among the case's manifests and hands the core's evaluation
+(``processgrid.core.evaluation``) the data the case gives; its output is the score record, the
+gate result and the drift events, in the shape of the case's ``expect``.
+
 An http case is skipped with the reason "router not available": the engine has no host that
 answers the control API. The self-tests of http cases are not run, nor the independent
 expectations in a directory inside the self-tests of a type, which are not self-tests of the format.
@@ -69,6 +74,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema, SchemaRegistry
 
+import conformance_eval
 import vendor_spec
 from conformance_compare import (
     DIAGNOSTIC_SCHEMA,
@@ -299,15 +305,23 @@ def engine_handlers(schemas: SchemaSet) -> dict[str, Handler]:
         "validation": validation,
         "expression": expression,
         "decide": decision_handler(schemas),
-        "eval": evaluation,
+        "eval": evaluation_handler(schemas),
         "http": http,
     }
 
 
-def evaluation(case: Case) -> Handled:
-    """Skip an eval case: the engine does not run suites yet."""
-    del case  # every eval case is skipped alike
-    return Skip("the evaluation of suites is not implemented yet")
+def evaluation_handler(schemas: SchemaSet) -> Handler:
+    """Return the handler of eval cases: the host runs the suite on the case's data."""
+
+    def evaluation(case: Case) -> Handled:
+        try:
+            return Output(conformance_eval.run_case(case.given, schemas))
+        except conformance_eval.Pending as pending:
+            return Skip(str(pending))
+        except conformance_eval.EvalError as problem:
+            raise CaseError(str(problem)) from problem
+
+    return evaluation
 
 
 def case_format(engine: Engine) -> Handler:
