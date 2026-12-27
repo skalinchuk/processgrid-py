@@ -109,6 +109,7 @@ ENGINE = "processgrid"
 CASE_TYPES = ("validation", "expression", "decide")
 LANGUAGE = "cel"
 CASE_SUFFIX = ".yaml"
+CASE_SCHEMA = "case.schema.json"
 CODES = "schemas/common/diagnostic-codes.json"
 STUB_MESSAGE = "Reported by the stub engine."
 
@@ -771,10 +772,14 @@ def describe(entries: list[Entry]) -> str:
     return f"{counts['cases']} cases ({kinds}): {outcomes}"
 
 
-def describe_by_type(entries: list[Entry]) -> list[str]:
-    """Return the counts of each outcome for each case type, then every skipped case and why."""
+def describe_by_type(entries: list[Entry], types: Sequence[str] = CASE_TYPES) -> list[str]:
+    """Return the counts of each outcome for each case type, then every skipped case and why.
+
+    Every type of ``types`` has its line, also with no case, then every other type of a case.
+    """
+    others = sorted({_type_of(entry) for entry in entries} - set(types))
     lines: list[str] = []
-    for name in _types(entries):
+    for name in [*types, *others]:
         counts = totals([entry for entry in entries if _type_of(entry) == name])
         outcomes = ", ".join(f"{o} {counts[o]}" for o in ("pass", "fail", "skip", "error"))
         lines.append(f"{name}: {counts['cases']} cases: {outcomes}")
@@ -784,6 +789,49 @@ def describe_by_type(entries: list[Entry]) -> list[str]:
         if entry.outcome == "skip"
     ]
     return lines
+
+
+def case_types(case_schema: JsonValue) -> list[str]:
+    """Return the case types the case format lists: the ``type`` of each branch of its union.
+
+    A branch is a reference to a definition of the schema whose ``type`` is a constant.
+    """
+    schema = as_object(case_schema, "the case schema")
+    definitions = schema.get("$defs", {})
+    branches = schema.get("anyOf", [])
+    found: list[str] = []
+    for branch in branches if isinstance(branches, list) else []:
+        reference = branch.get("$ref") if isinstance(branch, dict) else None
+        name = str(reference).removeprefix("#/$defs/")
+        definition = definitions.get(name) if isinstance(definitions, dict) else None
+        properties = definition.get("properties") if isinstance(definition, dict) else None
+        kind = properties.get("type") if isinstance(properties, dict) else None
+        constant = kind.get("const") if isinstance(kind, dict) else None
+        if not isinstance(constant, str):
+            raise RunnerError(f"a branch of the case schema has no type: {dump_json(branch)}")
+        found.append(constant)
+    if not found:
+        raise RunnerError("the case schema lists no case type")
+    return found
+
+
+ENGINE_LEAVES_OUT = ("http",)
+"""The case types a claim as an engine leaves out: an engine has no HTTP interface."""
+
+
+def candidate_problems(entries: list[Entry], types: Sequence[str]) -> list[str]:
+    """Return why a run of a later release is not that of a claim as an engine.
+
+    Every case type the case format lists has a case, and every case passes but those of the
+    types a claim as an engine leaves out, which may be skipped.
+    """
+    by_type = Counter(_type_of(entry) for entry in entries)
+    problems = [f"the case type {name} has no case" for name in types if not by_type[name]]
+    for entry in entries:
+        allowed = ("pass", "skip") if _type_of(entry) in ENGINE_LEAVES_OUT else ("pass",)
+        if entry.outcome not in allowed:
+            problems.append(f"the case {entry.id} is {entry.outcome}")
+    return problems
 
 
 def candidate_release(spec: Path, version: str, pin: Path = PIN) -> _spec.Release:
@@ -870,22 +918,26 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.candidate and not arguments.spec_version:
         print("conformance-runner: --candidate needs the version of the release (--spec-version)")
         return 1
+    types: list[str] = []
     try:
         version = arguments.spec_version or pinned_version()
         if arguments.candidate:
+            types = case_types(read_json_file(arguments.spec / "conformance" / CASE_SCHEMA))
             entries = run_candidate(arguments.spec, arguments.result, version)
         else:
             entries = run(arguments.spec, arguments.result, version)
-    except RunnerError as error:
+    except (RunnerError, CaseError) as error:
         print(f"conformance-runner: {error}")
         return 1
     print(f"conformance-runner: {describe(entries)}; result in {arguments.result}")
     if not arguments.candidate:
         return 0
-    for line in describe_by_type(entries):
+    for line in describe_by_type(entries, types):
         print(f"candidate {version}: {line}")
-    counts = totals(entries)
-    return 1 if counts["fail"] or counts["error"] else 0
+    problems = candidate_problems(entries, types)
+    for problem in problems:
+        print(f"candidate {version}: {problem}")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

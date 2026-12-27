@@ -1019,11 +1019,89 @@ def test_a_candidate_without_the_index_of_its_schemas_is_refused(spec: Path) -> 
         runner.candidate_release(spec, "0.3.0")
 
 
+def only_types(spec: Path, *types: str) -> None:
+    """Let the release in ``spec`` have the case types ``types`` alone, and their self-tests."""
+    for folder in (spec / "conformance" / "selftest").iterdir():
+        if folder.name not in types:
+            shutil.rmtree(folder)
+    path = spec / "conformance" / "case.schema.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    schema["anyOf"] = [{"$ref": f"#/$defs/{name}Case"} for name in types]
+    path.write_text(json.dumps(schema), encoding="utf-8")
+
+
+def test_the_case_types_are_those_of_the_case_format() -> None:
+    vendored = runner.read_json_file(VENDORED / "conformance" / "case.schema.json")
+    assert runner.case_types(vendored) == ["validation", "expression", "decide"]
+    typed: JsonObject = {"properties": {"type": {"const": "eval"}}}
+    assert runner.case_types({"anyOf": [{"$ref": "#/$defs/e"}], "$defs": {"e": typed}}) == ["eval"]
+    broken_schemas: list[JsonValue] = [
+        {"anyOf": [{"$ref": "#/$defs/none"}], "$defs": {"e": typed}},
+        {"anyOf": [{"$ref": "#/$defs/e"}], "$defs": {"e": {"properties": {"type": {}}}}},
+        {"anyOf": [{"$ref": "#/$defs/e"}], "$defs": {"e": {"properties": []}}},
+        {"anyOf": [{"$ref": "#/$defs/e"}], "$defs": {"e": {"properties": {"type": 1}}}},
+        {"anyOf": [{"$ref": "#/$defs/e"}], "$defs": {"e": True}},
+        {"anyOf": [{"$ref": "#/$defs/e"}], "$defs": []},
+        {"anyOf": ["#/$defs/e"], "$defs": {"e": typed}},
+    ]
+    for broken in broken_schemas:
+        with pytest.raises(runner.RunnerError, match="a branch of the case schema has no type"):
+            runner.case_types(broken)
+    empty_schemas: list[JsonValue] = [{}, {"anyOf": []}, {"anyOf": "validation"}]
+    for empty in empty_schemas:
+        with pytest.raises(runner.RunnerError, match="the case schema lists no case type"):
+            runner.case_types(empty)
+    with pytest.raises(runner.CaseError, match="the case schema is not an object"):
+        runner.case_types([])
+
+
+def test_a_candidate_is_judged_as_a_claim_as_an_engine() -> None:
+    types = ["validation", "eval", "http"]
+    entries = [
+        runner.Entry("validation-a", "pass"),
+        runner.Entry("eval-b", "pass"),
+        runner.Entry("http-c", "skip", {"reason": "router not available"}),
+        runner.Entry("http-d", "pass"),
+    ]
+    assert runner.candidate_problems(entries, types) == []
+    assert runner.candidate_problems(entries[:2], types) == ["the case type http has no case"]
+    assert runner.candidate_problems(entries[1:], types) == ["the case type validation has no case"]
+    worse = [
+        runner.Entry("eval-e", "skip", {"reason": "not yet"}),
+        runner.Entry("validation-f", "fail", {"actual": {}}),
+        runner.Entry("http-g", "error", {"message": "broke"}),
+        runner.Entry("http-h", "fail", {"actual": {}}),
+    ]
+    assert runner.candidate_problems(entries + worse, types) == [
+        "the case eval-e is skip",
+        "the case validation-f is fail",
+        "the case http-g is error",
+        "the case http-h is fail",
+    ]
+
+
+def test_every_listed_type_has_its_line_also_without_a_case() -> None:
+    entries = [runner.Entry("eval-b", "pass"), runner.Entry("other-c", "pass")]
+    assert runner.describe_by_type(entries, ["http", "eval"]) == [
+        "http: 0 cases: pass 0, fail 0, skip 0, error 0",
+        "eval: 1 cases: pass 1, fail 0, skip 0, error 0",
+        "other: 1 cases: pass 1, fail 0, skip 0, error 0",
+    ]
+
+
 def test_the_command_line_of_a_candidate(
     spec: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
     output = str(tmp_path / "result.json")
+    # The case format lists three types, two of which have no case: the run fails.
+    assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 1
+    out = capsys.readouterr().out
+    assert "candidate 0.3.0: validation: 1 cases: pass 1, fail 0, skip 0, error 0" in out
+    assert "candidate 0.3.0: expression: 0 cases: pass 0, fail 0, skip 0, error 0" in out
+    assert "candidate 0.3.0: the case type expression has no case" in out
+    assert "candidate 0.3.0: the case type decide has no case" in out
+    only_types(spec, "validation")
     assert runner.main([str(spec), output, "--candidate"]) == 1
     assert "--candidate needs the version" in capsys.readouterr().out
     assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 0
@@ -1036,6 +1114,12 @@ def test_the_command_line_of_a_candidate(
     assert "candidate 0.3.0: validation: 2 cases: pass 1, fail 1" in capsys.readouterr().out
     assert runner.main([str(spec), output, "--spec-version", "0.2.0", "--candidate"]) == 1
     assert "is not a version later than the pinned 0.2.0" in capsys.readouterr().out
+    case_schema = spec / "conformance" / "case.schema.json"
+    kept = case_schema.read_text(encoding="utf-8")
+    case_schema.write_text('{"anyOf": []}', encoding="utf-8")
+    assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 1
+    assert "the case schema lists no case type" in capsys.readouterr().out
+    case_schema.write_text(kept, encoding="utf-8")
     shutil.rmtree(spec / "conformance" / "cases")
     assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 1
     assert "there is no directory" in capsys.readouterr().out

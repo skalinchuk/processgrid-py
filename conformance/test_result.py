@@ -156,5 +156,83 @@ class ResultFile(unittest.TestCase):
         self.assertIn("one-step of the suite has no entry", out)
 
 
+class EngineScope(unittest.TestCase):
+    """``--engine`` judges a claim as an engine: an ``http`` case may be skipped."""
+
+    def setUp(self) -> None:
+        """Unpack a specification with a flow case and an http case."""
+        self.spec = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.spec)
+        for kind, case in (("flow", "empty-flow"), ("http", "http-get")):
+            path = self.spec / "conformance" / "cases" / kind / f"{case}.yaml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"id: {case}\n", encoding="utf-8")
+        shutil.copy(HERE / "testdata" / "result.schema.json", self.spec / "conformance")
+
+    def judge(self, outcomes: dict[str, str], *flags: str) -> tuple[int, str]:
+        """Run the check on a result with ``outcomes``; return its status and output."""
+        cases: list[dict[str, object]] = []
+        for case, outcome in outcomes.items():
+            entry: dict[str, object] = {"id": case, "outcome": outcome}
+            if outcome == "skip":
+                entry["reason"] = "router not available"
+            if outcome == "fail":
+                entry["actual"] = 1
+            if outcome == "error":
+                entry["message"] = "it broke"
+            cases.append(entry)
+        counted = {o: list(outcomes.values()).count(o) for o in result.OUTCOMES}
+        data = {**VALID, "cases": cases, "totals": {"cases": len(cases), **counted}}
+        path = self.spec / "result.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = result.main([*flags, str(path), "0.1.0", str(self.spec)])
+        return status, out.getvalue()
+
+    def test_an_http_case_may_be_skipped_as_an_engine(self) -> None:
+        status, out = self.judge({"empty-flow": "pass", "http-get": "skip"}, "--engine")
+        self.assertEqual(status, 0, out)
+        self.assertIn("conformance: OK (1/2 passed, 1 http skipped as an engine", out)
+        status, out = self.judge({"empty-flow": "pass", "http-get": "pass"}, "--engine")
+        self.assertEqual(status, 0, out)
+        self.assertIn("conformance: OK (2/2 passed, 0 http skipped as an engine", out)
+
+    def test_without_the_scope_a_skipped_http_case_fails(self) -> None:
+        status, out = self.judge({"empty-flow": "pass", "http-get": "skip"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("case http-get: skip", out)
+        self.assertIn("100 % of the suite is required", out)
+
+    def test_as_an_engine_every_other_case_must_pass(self) -> None:
+        for outcome in ("skip", "fail", "error"):
+            status, out = self.judge(
+                {"empty-flow": outcome, "http-get": "skip"}, "--engine"
+            )
+            self.assertEqual(status, 1, out)
+            self.assertIn(f"case empty-flow: {outcome}", out)
+            self.assertIn(
+                "as an engine, every case but those of the type http must pass", out
+            )
+
+    def test_as_an_engine_an_http_case_may_not_fail(self) -> None:
+        for outcome in ("fail", "error"):
+            status, out = self.judge(
+                {"empty-flow": "pass", "http-get": outcome}, "--engine"
+            )
+            self.assertEqual(status, 1, out)
+            self.assertIn(f"case http-get: {outcome}", out)
+
+    def test_as_an_engine_every_case_needs_its_entry(self) -> None:
+        status, out = self.judge({"empty-flow": "pass"}, "--engine")
+        self.assertEqual(status, 1, out)
+        self.assertIn("http-get of the suite has no entry", out)
+
+    def test_the_scope_is_the_first_argument(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(result.main(["--engine"]), 2)
+            self.assertEqual(result.main(["--engine", "a", "b"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

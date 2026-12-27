@@ -13,6 +13,10 @@ entry passed. A skipped case counts as not passed.
 
 The suite is the one of the directory, which may have lost cases. With a file that
 lists cases, one id per line, each of them has to be in the suite too.
+
+With ``--engine`` the result is judged for a claim as an engine, the scope the
+conformance README of the specification defines: every case but those of the type
+``http`` must pass, and an ``http`` case may be skipped instead.
 """
 
 from __future__ import annotations
@@ -26,6 +30,9 @@ from typing import cast
 OUTCOMES = ("pass", "fail", "skip", "error")
 CASE_ID = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 ARGS = (3, 4)
+ENGINE = "--engine"
+NOT_OF_AN_ENGINE = frozenset({"http"})
+"""The case types a claim as an engine leaves out: an engine has no HTTP interface."""
 SCHEMA = Path("conformance") / "result.schema.json"
 
 
@@ -306,8 +313,13 @@ def schema_problems(data: object, spec_dir: Path) -> list[str]:
 
 def suite_ids(spec_dir: Path) -> set[str]:
     """Return the ids of the suite: ``conformance/cases/<type>/<id>.yaml``."""
+    return set(suite_types(spec_dir))
+
+
+def suite_types(spec_dir: Path) -> dict[str, str]:
+    """Return the type of each case of the suite, by its id: the directory it is in."""
     cases = spec_dir / "conformance" / "cases"
-    return {path.stem for path in cases.glob("*/*.yaml")}
+    return {path.stem: path.parent.name for path in cases.glob("*/*.yaml")}
 
 
 def listed_problems(listed: Path, suite: set[str]) -> list[str]:
@@ -323,8 +335,16 @@ def listed_problems(listed: Path, suite: set[str]) -> list[str]:
     return [f"case {i}, listed in {listed}, is not in the suite" for i in missing]
 
 
-def problems_of(data: dict[str, object], version: str, suite: set[str]) -> list[str]:
-    """Return every reason the result is not a complete, passing result."""
+def problems_of(
+    data: dict[str, object],
+    version: str,
+    suite: set[str],
+    skippable: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Return every reason the result is not a complete, passing result.
+
+    A case of ``skippable`` may be skipped instead of passed.
+    """
     problems: list[str] = []
     if data.get("formatVersion") != 1:
         problems.append("formatVersion is not 1")
@@ -345,7 +365,7 @@ def problems_of(data: dict[str, object], version: str, suite: set[str]) -> list[
             continue
         ids.append(case_id)
         counts[outcome] += 1
-        if outcome != "pass":
+        if outcome != "pass" and not (outcome == "skip" and case_id in skippable):
             problems.append(f"case {case_id}: {outcome}")
     totals = as_dict(data.get("totals"))
     expected_totals = {"cases": len(ids), **counts}
@@ -366,16 +386,23 @@ def problems_of(data: dict[str, object], version: str, suite: set[str]) -> list[
 
 
 def main(argv: list[str]) -> int:
-    """Check ``<result-file> <pinned-version> <spec-dir> [<list-of-cases>]``."""
+    """Check ``[--engine] <result-file> <version> <spec-dir> [<list-of-cases>]``."""
+    engine = bool(argv) and argv[0] == ENGINE
+    if engine:
+        argv = argv[1:]
     if len(argv) not in ARGS:
         print(
-            "usage: result.py <result-file> <pinned-version> <spec-dir>"
+            "usage: result.py [--engine] <result-file> <version> <spec-dir>"
             " [<list-of-cases>]",
             file=sys.stderr,
         )
         return 2
     result_file, version, spec_dir = Path(argv[0]), argv[1], Path(argv[2])
-    suite = suite_ids(spec_dir)
+    types = suite_types(spec_dir)
+    suite = set(types)
+    skippable = frozenset(
+        case for case, kind in types.items() if engine and kind in NOT_OF_AN_ENGINE
+    )
     try:
         raw: object = json.loads(result_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -383,7 +410,7 @@ def main(argv: list[str]) -> int:
         return 1
     data = as_dict(raw)
     problems = schema_problems(raw, spec_dir)
-    problems += problems_of(data, version, suite)
+    problems += problems_of(data, version, suite, skippable)
     for listed in argv[3:]:
         problems += listed_problems(Path(listed), suite)
     total = len(as_list(data.get("cases")))
@@ -391,10 +418,20 @@ def main(argv: list[str]) -> int:
         1 for c in as_list(data.get("cases")) if as_dict(c).get("outcome") == "pass"
     )
     rate = f"{passed}/{total} passed"
+    required = "100 % of the suite is required"
+    if engine:
+        skipped = sum(
+            1
+            for c in as_list(data.get("cases"))
+            if as_dict(c).get("outcome") == "skip" and as_dict(c).get("id") in skippable
+        )
+        kinds = ", ".join(sorted(NOT_OF_AN_ENGINE))
+        rate += f", {skipped} {kinds} skipped as an engine"
+        required = f"as an engine, every case but those of the type {kinds} must pass"
     if problems:
         for problem in problems[:50]:
             print(f"  {problem}")
-        print(f"conformance: FAIL ({rate}; 100 % of the suite is required)")
+        print(f"conformance: FAIL ({rate}; {required})")
         return 1
     print(f"conformance: OK ({rate}, specification {version})")
     return 0

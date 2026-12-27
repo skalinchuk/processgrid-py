@@ -16,7 +16,11 @@
 #                                                  SHA-256, with the data of that release; print the
 #                                                  counts of each outcome per case type and every
 #                                                  skipped case (default result:
-#                                                  reports/conformance-candidate-<version>.json).
+#                                                  reports/conformance-candidate-<version>.json);
+#                                                  fails unless the archive is whole by its own
+#                                                  SHA256SUMS, its CHANGELOG.md gives <version>,
+#                                                  every case type has a case and every case but
+#                                                  the http cases passes (a claim as an engine).
 #                                                  A local command: it never replaces the pinned run
 #   conformance/check.sh evals                     run the engine's eval suites
 #   conformance/check.sh authoring-evals           run the specification's authoring benchmark
@@ -263,16 +267,26 @@ do_candidate() {
     die "conformance: FAIL (cannot unpack $archive)"
   [[ -d $work/candidate/conformance/cases ]] ||
     die "conformance: FAIL (the archive has no conformance/cases directory)"
+  # Every file as the release's own SHA256SUMS lists it, and the version its CHANGELOG.md gives.
+  python3 "$here/release.py" "$work/candidate" "$version" ||
+    die "conformance: FAIL (the archive is not the whole release $version that its SHA256SUMS and CHANGELOG.md describe)"
   echo "candidate: specification $version, sha256 $got, from $archive (pinned: $(pin version))"
   mkdir -p "$(dirname "$result")"
   rm -f "$result"
   uv run --locked --quiet python scripts/conformance_runner.py "$work/candidate" "$result" \
     --spec-version "$version" --candidate || status=$?
   if [[ $status -ne 0 ]]; then
-    echo "candidate: FAIL (specification $version: a case failed or ended in an error, or the run stopped)"
+    echo "candidate: FAIL (specification $version: a case type has no case, a case other than an http case failed, ended in an error or was skipped, or the run stopped)"
     return 1
   fi
-  echo "candidate: OK (specification $version: no case failed or ended in an error; skipped cases are listed above)"
+  [[ -f $result ]] || die "candidate: FAIL (the runner wrote no result file at $result)"
+  # The result is judged as the pinned one is, for a claim as an engine: every case but the
+  # http cases passes.
+  if ! python3 "$here/result.py" --engine "$result" "$version" "$work/candidate"; then
+    echo "candidate: FAIL (specification $version: the result above is not that of a claim as an engine)"
+    return 1
+  fi
+  echo "candidate: OK (specification $version: every case passed but the http cases, which are listed above as skipped)"
 }
 
 do_slot() {

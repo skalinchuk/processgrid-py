@@ -18,6 +18,10 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 HERE = Path(__file__).resolve().parent
 
@@ -150,6 +154,31 @@ def release_archive(
             info = tarfile.TarInfo(member)
             info.size = len(b"unsafe\n")
             tar.addfile(info, io.BytesIO(b"unsafe\n"))
+    return archive
+
+
+def seal(spec: Path) -> None:
+    """Write the ``CHANGELOG.md`` of 0.2.0 and the ``SHA256SUMS`` of ``spec``."""
+    changelog = "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-01-01\n"
+    (spec / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    lines = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(spec)}"
+        for path in sorted(spec.rglob("*"))
+        if path.is_file()
+    ]
+    (spec / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def sealed_archive(root: Path, tamper: Callable[[Path], None] | None = None) -> Path:
+    """Write the archive of a release 0.2.0, sealed, then changed by ``tamper``."""
+    top = "processgrid-spec-0.2.0"
+    archive = release_archive(root, top)
+    spec = root / "spec-src" / top
+    seal(spec)
+    if tamper is not None:
+        tamper(spec)
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(spec, arcname=top)
     return archive
 
 
@@ -507,20 +536,49 @@ class Candidate(Repository):
         pin_archive(self.root, release_archive(self.root), "0.1.0")
         source = self.root / "later"
         source.mkdir()
-        self.archive = release_archive(source, "processgrid-spec-0.2.0")
+        self.archive = sealed_archive(source)
         self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.calls = self.root / "uv-calls"
+        self.written = self.root / "stand-in-result.json"
+        self.outcome("pass")
 
-    def uv(self, status: int) -> None:
-        """Write a ``uv`` that records its arguments and exits with ``status``."""
+    def outcome(self, outcome: str) -> None:
+        """Make the stand-in runner write a result whose one case has ``outcome``."""
+        entry: dict[str, object] = {"id": "empty-flow", "outcome": outcome}
+        if outcome == "skip":
+            entry["reason"] = "not yet"
+        totals = dict.fromkeys(("pass", "fail", "skip", "error"), 0)
+        totals[outcome] = 1
+        data = {
+            "formatVersion": 1,
+            "engine": {"name": "processgrid", "version": "0.1.0"},
+            "specVersion": "0.2.0",
+            "cases": [entry],
+            "totals": {"cases": 1, **totals},
+        }
+        self.written.write_text(json.dumps(data), encoding="utf-8")
+
+    def uv(self, status: int, *, result: bool = True) -> None:
+        """Write a ``uv`` that records its arguments and exits with ``status``.
+
+        With ``result``, it writes the stand-in result where the runner would.
+        """
+        write = f'cp {self.written} "$7"\n' if result else ""
         uv = self.bin / "uv"
         uv.write_text(
-            f'#!/usr/bin/env bash\necho "$@" >> {self.calls}\nexit {status}\n',
+            f'#!/usr/bin/env bash\necho "$@" >> {self.calls}\n{write}exit {status}\n',
             encoding="utf-8",
         )
         uv.chmod(0o755)
+
+    def sealed(self, name: str, tamper: Callable[[Path], None]) -> tuple[Path, str]:
+        """Return an archive of 0.2.0 that ``tamper`` changed after it was sealed."""
+        other = self.root / name
+        other.mkdir()
+        archive = sealed_archive(other, tamper)
+        return archive, hashlib.sha256(archive.read_bytes()).hexdigest()
 
     def candidate(self, *args: str) -> tuple[int, str]:
         """Run ``candidate`` with the stand-in ``uv`` first on the path."""
@@ -539,6 +597,8 @@ class Candidate(Repository):
         self.assertIn(f"candidate: specification 0.2.0, sha256 {self.digest}", out)
         self.assertIn("(pinned: 0.1.0)", out)
         self.assertIn("candidate: OK (specification 0.2.0", out)
+        self.assertIn("release: OK (3 files listed in SHA256SUMS", out)
+        self.assertIn("conformance: OK (1/1 passed, 0 http skipped as an engine", out)
         call = self.calls.read_text(encoding="utf-8")
         self.assertIn("scripts/conformance_runner.py", call)
         self.assertIn(f"{result} --spec-version 0.2.0 --candidate", call)
@@ -551,6 +611,64 @@ class Candidate(Repository):
         self.assertIn(
             "reports/conformance-candidate-0.2.0.json", self.calls.read_text()
         )
+
+    def test_a_run_without_a_result_fails(self) -> None:
+        self.uv(0, result=False)
+        status, out = self.candidate(str(self.archive), "0.2.0", self.digest)
+        self.assertEqual(status, 1, out)
+        self.assertIn("the runner wrote no result file", out)
+
+    def test_a_result_that_is_not_a_claim_as_an_engine_fails(self) -> None:
+        for outcome in ("skip", "fail"):
+            self.outcome(outcome)
+            self.uv(0)
+            status, out = self.candidate(str(self.archive), "0.2.0", self.digest)
+            self.assertEqual(status, 1, out)
+            self.assertIn(f"case empty-flow: {outcome}", out)
+            self.assertIn("is not that of a claim as an engine", out)
+
+    def test_an_archive_that_is_not_whole_fails_before_anything_runs(self) -> None:
+        self.uv(0)
+        cases_dir = "conformance/cases/flow"
+        tampers: list[tuple[str, Callable[[Path], None], str]] = [
+            (
+                "lost",
+                lambda spec: (spec / cases_dir / "empty-flow.yaml").unlink(),
+                f"{cases_dir}/empty-flow.yaml, listed in SHA256SUMS, is missing",
+            ),
+            (
+                "changed",
+                lambda spec: (spec / cases_dir / "empty-flow.yaml").write_text("x\n"),
+                f"{cases_dir}/empty-flow.yaml has the SHA-256",
+            ),
+            (
+                "added",
+                lambda spec: (spec / cases_dir / "extra.yaml").write_text("x\n"),
+                f"{cases_dir}/extra.yaml is not listed in SHA256SUMS",
+            ),
+            (
+                "unlisted",
+                lambda spec: (spec / "SHA256SUMS").write_text(""),
+                "SHA256SUMS lists no file",
+            ),
+            (
+                "unsummed",
+                lambda spec: (spec / "SHA256SUMS").unlink(),
+                "the archive has no SHA256SUMS",
+            ),
+            (
+                "older",
+                lambda spec: (spec / "CHANGELOG.md").write_text("## [0.1.0]\n"),
+                "CHANGELOG.md gives the version 0.1.0, not 0.2.0",
+            ),
+        ]
+        for name, tamper, message in tampers:
+            archive, digest = self.sealed(name, tamper)
+            status, out = self.candidate(str(archive), "0.2.0", digest)
+            self.assertEqual(status, 1, out)
+            self.assertIn(message, out)
+            self.assertIn("is not the whole release 0.2.0", out)
+        self.assertFalse(self.calls.exists())
 
     def test_a_wrong_digest_fails_before_anything_runs(self) -> None:
         self.uv(0)
