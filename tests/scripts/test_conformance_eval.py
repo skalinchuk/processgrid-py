@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import pytest
 
+from conformance_compare import compare_eval
 from conformance_eval import EvalError, breach_json, run_case, written_instant
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
@@ -574,3 +575,43 @@ def test_a_scheduled_re_evaluation_asks_only_the_drift_metrics() -> None:
     short: JsonObject = {**again, "answers": drift_answers[:1]}
     with pytest.raises(EvalError, match="no answer of the metric plausible for the record b"):
         run(case(timeline={**timeline, "reevaluations": [short]}) | _drifting(gate))
+
+
+HISTORY: list[JsonValue] = [
+    {"type": "run.started", "time": "2026-03-02T09:00:00Z"},
+    {"type": "run.completed", "time": "2026-03-02T09:00:00.25Z", "output": {"ph": 7}},
+]
+
+
+@pytest.mark.parametrize("windowed", [False, True])
+def test_a_canary_passes_on_the_observations_derived_from_histories(windowed: bool) -> None:
+    given = _canary()
+    given["histories"] = {"a": HISTORY}
+    if windowed:
+        given["canary"] = {
+            "channel": "stable",
+            "history": {
+                "moved": "2026-03-02T09:00:00Z",
+                "until": "2026-03-02T11:00:00Z",
+                "analyses": [{"at": "2026-03-02T09:00:00Z", "canary": ANALYSIS}],
+                "runs": [
+                    {"run": "a", "at": "2026-03-02T10:10:00Z"},
+                    {"run": "b", "at": "2026-03-02T10:20:00Z"},
+                ],
+            },
+        }
+    derived = observation(250, tokens={"input": 0, "output": 0})
+    matching: JsonObject = {**given, "observations": {"a": derived, "b": observation(300)}}
+    found = run(matching)
+    assert found["observations"] == {"a": derived}
+    assert found["verdict"] == "promote"
+    expect: JsonObject = {"passed": True, "verdict": "promote", "metrics": found["metrics"]}
+    assert compare_eval(matching, expect, found).passed
+    # The case gives another observation than its history: the comparison sees the difference.
+    mismatched: JsonObject = {
+        **given,
+        "observations": {"a": observation(100), "b": observation(300)},
+    }
+    verdict = compare_eval(mismatched, expect, run(mismatched))
+    assert not verdict.passed
+    assert "the observation of a passed to the metrics" in verdict.message

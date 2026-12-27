@@ -379,7 +379,8 @@ def run_case(given: JsonObject, schemas: SchemaSet) -> JsonObject:
     answers_given = _objects(given.get("answers", []), "the answers")
     if "canary" in given:
         canary = _object(given["canary"], "the canary")
-        return _canary(host, runner, canary, target, (records, observed, answers_given))
+        actual = _canary(host, runner, canary, target, (records, observed, answers_given))
+        return _with_derived(actual, derived)
     record = runner.run(
         records,
         observed,
@@ -387,14 +388,17 @@ def run_case(given: JsonObject, schemas: SchemaSet) -> JsonObject:
         _interrupted(given.get("interrupted")),
         _baseline(host, runner, target),
     )
-    actual = _record_json(host, runner, record)
-    if derived:
-        actual["observations"] = derived
+    actual = _with_derived(_record_json(host, runner, record), derived)
     if "gate" in given:
         actual["gate"] = _gate(host, _object(given["gate"], "the gate"), runner.name, record)
     if "timeline" in given:
         actual["breaches"] = _breaches(host, runner, given, record)
     return actual
+
+
+def _with_derived(actual: JsonObject, derived: JsonObject) -> JsonObject:
+    """Return ``actual`` with the observations derived from histories, when there are any."""
+    return {**actual, "observations": derived} if derived else actual
 
 
 def _record_json(host: Host, runner: SuiteRunner, record: ScoreRecord | Failed) -> JsonObject:
