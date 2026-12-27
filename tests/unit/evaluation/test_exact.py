@@ -1,12 +1,14 @@
 """Exact scores: their one text, reading it back, and cutting to six places."""
 
-from decimal import Decimal
+import sys
+from decimal import Decimal, DecimalException, Inexact, Rounded, localcontext
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
 import pytest
 
 from processgrid.core.evaluation.exact import (
+    _multiplicity,  # pyright: ignore[reportPrivateUsage] - checked alone: a wrong one never ends
     count,
     cut,
     exact,
@@ -149,3 +151,69 @@ def test_json_key_is_equality_as_json_data() -> None:
     assert json_key({"a": 1}) != json_key({"b": 1})
     assert json_key({"a": 1}) != json_key({"a": 2})
     assert json_key([]) != json_key({})
+
+
+LONG = 5000
+"""More digits than Python converts between an integer and its text by default."""
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (Fraction(1, 10**2000), "0." + "0" * 1999 + "1"),
+        (Fraction(1, 10**LONG), "0." + "0" * (LONG - 1) + "1"),
+        (Fraction(1, 2**LONG), None),
+        (Fraction(1, 5**LONG), None),
+        (Fraction(3, 2**LONG * 5**7), None),
+        (Fraction(10**LONG - 1, 10**LONG), "0." + "9" * LONG),
+        (Fraction(1, 3 * 10**LONG), "1/3" + "0" * LONG),
+        (Fraction(10**LONG, 3 * 10**LONG + 1), None),
+    ],
+)
+def test_a_score_of_any_length_has_its_one_text(value: Fraction, text: str | None) -> None:
+    written = score_text(value)
+    if text is not None:
+        assert written == text
+    assert read_score(written) == value
+
+
+@pytest.mark.parametrize(
+    ("twos", "fives", "places"),
+    [(LONG, 0, LONG), (0, LONG, LONG), (3, LONG, LONG), (LONG, 1, LONG), (7, 3, 7), (1, 1, 1)],
+)
+def test_a_terminating_score_has_as_many_places_as_its_denominator_needs(
+    twos: int, fives: int, places: int
+) -> None:
+    written = score_text(Fraction(1, 2**twos * 5**fives))
+    assert written.startswith("0.")
+    assert len(written) - 2 == places
+
+
+def test_the_limit_of_integer_text_is_left_unchanged() -> None:
+    limit = sys.get_int_max_str_digits()
+    score_text(Fraction(1, 3 * 10**LONG))
+    read_score("0." + "0" * LONG + "1")
+    assert sys.get_int_max_str_digits() == limit
+
+
+@pytest.mark.parametrize("traps", [[], [Inexact, Rounded]])
+def test_cut_does_not_depend_on_the_decimal_context(traps: list[type[DecimalException]]) -> None:
+    with localcontext() as context:
+        context.prec = 2
+        for trap in traps:
+            context.traps[trap] = True
+        found = cut(Fraction(2, 3))
+        assert cut(Fraction(1, 2)) == Decimal("0.5")
+        assert str(cut(Fraction(1999, 3000))) == "0.666333"
+        assert str(cut(Fraction(3, 1000))) == "0.003"
+        assert str(cut(Fraction(1, 10**6))) == "0.000001"
+    assert str(found) == "0.666666"
+    assert found == Decimal("0.666666")
+
+
+@pytest.mark.parametrize(
+    ("number", "prime", "found"),
+    [(5, 2, (0, 5)), (2, 2, (1, 1)), (12, 2, (2, 3)), (8, 2, (3, 1)), (250, 5, (3, 2))],
+)
+def test_the_multiplicity_of_a_prime(number: int, prime: int, found: tuple[int, int]) -> None:
+    assert _multiplicity(number, prime) == found

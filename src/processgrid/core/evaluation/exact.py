@@ -55,15 +55,42 @@ def count(value: JsonValue) -> int | None:
     return number.numerator
 
 
+def _multiplicity(number: int, prime: int) -> tuple[int, int]:
+    """Return how many times ``prime`` divides ``number`` (not 0), and what is left of it.
+
+    The powers ``prime``, ``prime**2``, ``prime**4``... are divided out from the largest down, so
+    that the work grows with the logarithm of the multiplicity, not with the multiplicity.
+    """
+    if number % prime:
+        return 0, number
+    times, rest = _multiplicity(number // prime, prime * prime)
+    times = 2 * times + 1
+    if rest % prime == 0:
+        return times + 1, rest // prime
+    return times, rest
+
+
+def digits_of(number: int) -> str:
+    """Return the decimal digits of ``number``, not negative, of any length.
+
+    A ``Decimal`` made from an integer is exact whatever the context, and is written without the
+    limit Python puts on the text of an integer, which is left as it is.
+    """
+    return str(Decimal(number))
+
+
 def _decimal_digits(value: Fraction) -> str | None:
     """Return the digits after the point of ``value`` in (0, 1), or ``None`` without an end."""
-    # A denominator 2**a * 5**b divides 10**k for every k at or above a and b, which are both
-    # below its bit length; another denominator divides no power of 10.
-    places = value.denominator.bit_length()
-    if 10**places % value.denominator:
+    # A denominator 2**a * 5**b divides 10**k for every k at or above a and b; another divides no
+    # power of 10. The expansion has max(a, b) places, the last of them not 0: with one place
+    # fewer, the denominator would divide a power of 10 below both.
+    twos, odd = _multiplicity(value.denominator, 2)
+    fives, rest = _multiplicity(odd, 5)
+    if rest != 1:
         return None
-    digits = str(value.numerator * 10**places // value.denominator).rjust(places, "0")
-    return digits.rstrip("0")  # pragma: no mutate - any characters that strip the zeros do
+    places = max(twos, fives)
+    scaled = value.numerator * 2 ** (places - twos) * 5 ** (places - fives)
+    return digits_of(scaled).rjust(places, "0")
 
 
 def score_text(value: Fraction) -> str:
@@ -74,29 +101,44 @@ def score_text(value: Fraction) -> str:
         return str(value.numerator)
     digits = _decimal_digits(value)
     if digits is None:
-        return f"{value.numerator}/{value.denominator}"
+        return f"{digits_of(value.numerator)}/{digits_of(value.denominator)}"
     return f"0.{digits}"
+
+
+def _integer(digits: str) -> int:
+    """Return the integer of a text of decimal digits, of any length."""
+    return int(Decimal(digits))
 
 
 def read_score(text: str) -> Fraction:
     """Return the value of an exact score written in its one form; ``ValueError`` otherwise."""
     if _EXACT_SCORE.fullmatch(text) is None:
         raise ValueError(f"{text!r} is not an exact score")
-    value = Fraction(text)
+    # A Decimal made from a text is exact whatever the context; it is read without the limit
+    # Python puts on the text of an integer.
+    if "/" in text:
+        numerator, denominator = text.split("/")
+        value = Fraction(_integer(numerator), _integer(denominator))
+    else:
+        value = Fraction(Decimal(text))
     if value > 1 or score_text(value) != text:
         raise ValueError(f"{text!r} is not an exact score in its one form")
     return value
 
 
 def cut(value: Fraction) -> int | Decimal:
-    """Return ``value`` cut toward zero to six decimal places, as a number of the data.
+    """Return ``value``, from 0 up, cut toward zero to six decimal places, as a number of the data.
 
-    ``1`` stays the integer ``1``; ``1999/3000`` gives ``0.666333``.
+    ``1`` stays the integer ``1``; ``1999/3000`` gives ``0.666333``. The decimal is read from its
+    text, exactly, whatever the decimal context.
     """
-    places = value.numerator * SIX_PLACES // value.denominator
-    if places % SIX_PLACES == 0:
-        return places // SIX_PLACES
-    return (Decimal(places) / SIX_PLACES).normalize()
+    whole, places = divmod(value.numerator * SIX_PLACES // value.denominator, SIX_PLACES)
+    if places == 0:
+        return whole
+    # The places are not all zeros, so stripping the zeros stops before the point. Any characters
+    # to strip that include "0" strip the same ones: "XX0XX" is equivalent.
+    written = f"{whole}.{places:06d}"
+    return Decimal(written.rstrip("0"))  # pragma: no mutate - equivalent, see above
 
 
 def json_key(value: JsonValue) -> Hashable:
