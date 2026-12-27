@@ -130,6 +130,28 @@ def test_schema_validity() -> None:
     assert value("schema-validity", given(metadata={"outputSchema": unused})) == 0
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$defs": {"a b": {"type": "integer"}}, "$ref": "#/$defs/a%20b"},
+        {
+            "$id": "http://e/root",
+            "$defs": {"y": {"type": "integer"}},
+            "$ref": "http://e/root#/$defs/y",
+        },
+        {
+            "$defs": {
+                "x": {"$id": "http://e/x", "$defs": {"y": {"type": "integer"}}, "$ref": "#/$defs/y"}
+            },
+            "$ref": "#/$defs/x",
+        },
+    ],
+)
+def test_schema_validity_follows_references_inside_the_schema(schema: JsonObject) -> None:
+    assert value("schema-validity", given(metadata={"outputSchema": schema}, output=1)) == 1
+    assert value("schema-validity", given(metadata={"outputSchema": schema}, output="1")) == 0
+
+
 REFERENCES: list[tuple[JsonObject, bool]] = [
     ({"$ref": "#"}, True),
     ({"$defs": {"a": True}, "items": {"$ref": "#/$defs/a"}}, True),
@@ -153,6 +175,71 @@ REFERENCES: list[tuple[JsonObject, bool]] = [
     ({"unevaluatedProperties": {"$ref": "#/x"}}, False),
     ({"allOf": "not a list"}, True),
     ({"properties": "not an object"}, True),
+    # The fragment is percent-decoded before it is read as a pointer (RFC 6901, section 6).
+    ({"$defs": {"a b": {}}, "$ref": "#/$defs/a%20b"}, True),
+    (
+        {
+            "$defs": {"a/b": {}, "%": {}},
+            "allOf": [{"$ref": "#/$defs/a~1b"}, {"$ref": "#/$defs/%25"}],
+        },
+        True,
+    ),
+    ({"$defs": {"a%20b": {}}, "$ref": "#/$defs/a%20b"}, False),
+    ({"$defs": {"a": {"$anchor": "h"}}, "$ref": "#%68"}, True),
+    ({"$defs": {"a": {}}, "$ref": "#/$defs/a%2"}, False),
+    # An index of an array has no sign and no leading zero.
+    ({"prefixItems": [{}, {}], "items": {"$ref": "#/prefixItems/01"}}, False),
+    ({"prefixItems": [{}, {}], "items": {"$ref": "#/prefixItems/-1"}}, False),
+    ({"prefixItems": [{}, {}], "items": {"$ref": "#/prefixItems/10"}}, False),
+    (
+        {"prefixItems": [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}], "$ref": "#/prefixItems/10"},
+        True,
+    ),
+    ({"$ref": "#/"}, False),
+    ({"$defs": {"": {}}, "$ref": "#/$defs/"}, True),
+    # The root's $id names it: a reference by that URI, or relative to it, resolves inside it.
+    ({"$id": "http://e/root", "$defs": {"y": {}}, "$ref": "http://e/root#/$defs/y"}, True),
+    ({"$id": "http://e/root", "$defs": {"y": {}}, "$ref": "root#/$defs/y"}, True),
+    ({"$id": "http://e/root#", "$defs": {"y": {}}, "$ref": "http://e/root#/$defs/y"}, True),
+    ({"$id": "http://e/root", "$defs": {"y": {}}, "$ref": "http://e/other#/$defs/y"}, False),
+    ({"$id": "urn:example:root", "$defs": {"y": {}}, "$ref": "#/$defs/y"}, True),
+    ({"$id": "urn:example:root", "$defs": {"y": {}}, "$ref": "urn:example:root#/$defs/y"}, True),
+    ({"$id": "http://e/root", "$defs": {"a": {"$anchor": "h"}}, "$ref": "http://e/root#h"}, True),
+    ({"$id": "http://e/root", "$defs": {"a": {"$anchor": "h"}}, "$ref": "http://e/other#h"}, False),
+    # A nested $id starts a resource: a fragment inside it is read against that resource.
+    (
+        {
+            "$defs": {"x": {"$id": "http://e/x", "$defs": {"y": {}}, "$ref": "#/$defs/y"}},
+            "$ref": "#/$defs/x",
+        },
+        True,
+    ),
+    (
+        {"$defs": {"x": {"$id": "http://e/x", "$ref": "#/$defs/y"}, "y": {}}, "$ref": "#/$defs/x"},
+        False,
+    ),
+    ({"$defs": {"x": {"$id": "x.json", "$defs": {"y": {}}}}, "$ref": "x.json#/$defs/y"}, True),
+    ({"$defs": {"x": {"$id": "x.json", "$defs": {"y": {}}}}, "$ref": "x.json#/$defs/z"}, False),
+    ({"$defs": {"x": {"$id": "x.json", "$anchor": "h"}}, "$ref": "x.json#h"}, True),
+    ({"$defs": {"x": {"$id": "x.json", "$anchor": "h"}}, "$ref": "#h"}, False),
+    ({"$defs": {"x": {"$id": "x.json"}}, "$ref": "x.json"}, True),
+    ({"$defs": {"x": {"$id": "x.json"}}, "$ref": "y.json"}, False),
+    # A fragment is read against the resource of its place, also when its $id is a URN.
+    (
+        {"$defs": {"x": {"$id": "urn:example:x", "$defs": {"y": {}}, "$ref": "#/$defs/y"}}},
+        True,
+    ),
+    ({"$defs": {"x": {"$id": "urn:example:x", "$ref": "#/$defs/y"}, "y": {}}}, False),
+    ({"$defs": {"x": {"$id": "urn:example:x", "$anchor": "h", "$ref": "#h"}}}, True),
+    # A reference or an $id that is no URI reference resolves nothing.
+    ({"$id": "http://e/", "$defs": {"y": {}}, "$ref": "http://[::1#/$defs/y"}, False),
+    ({"$defs": {"y": {}}, "$ref": "http://[::1#/$defs/y"}, False),
+    ({"$id": "http://e/", "$defs": {"x": {"$id": "http://[::1", "$ref": "#"}}}, False),
+    (
+        {"$id": "http://e/", "$defs": {"x": {"$id": "http://[::1", "$anchor": "h"}}, "$ref": "#h"},
+        False,
+    ),
+    ({"$id": "http://e/", "$defs": {"x": {"$id": "http://[::1"}}}, True),
 ]
 
 

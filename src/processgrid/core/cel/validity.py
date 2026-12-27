@@ -33,6 +33,9 @@ _DOCUMENT = "https://scope.invalid/document"
 _ROOT_ONLY = frozenset({"$schema", "$id"})
 """The keywords only the root of a schema document has; they would rename or redefine it."""
 
+_STANDALONE_DROPPED = frozenset({"$schema"})
+"""The keyword a schema that stands alone drops: the dialect is 2020-12 whatever it names."""
+
 
 def _is_number(value: object) -> TypeGuard[int | Decimal]:
     return isinstance(value, int | Decimal) and not isinstance(value, bool)
@@ -117,13 +120,18 @@ _Validator = create(
 class Declared:
     """The schema at a position, ready to tell the values it admits."""
 
-    def __init__(self, position: Type) -> None:
-        """Register the document of ``position``, so that its references resolve within it."""
+    def __init__(self, position: Type, *, standalone: bool = False) -> None:
+        """Register the document of ``position``, so that its references resolve within it.
+
+        With ``standalone``, the document is a schema that stands alone: its root keeps its
+        ``$id``, which is then the base against which its references resolve.
+        """
         document = position.document
         pointer = position.pointer
         contents: dict[str, JsonValue]
         if isinstance(document, dict):
-            contents = {name: value for name, value in document.items() if name not in _ROOT_ONLY}
+            dropped = _STANDALONE_DROPPED if standalone else _ROOT_ONLY
+            contents = {name: value for name, value in document.items() if name not in dropped}
         else:
             # A document that is not an object has no definitions to refer to: it is held in one.
             wrapped: dict[str, JsonValue] = {"document": document}

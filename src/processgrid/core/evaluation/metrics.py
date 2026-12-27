@@ -7,9 +7,11 @@ completes: where its definition needs something the record or the observation do
 value is 0.
 """
 
-from collections.abc import Callable, Hashable, Iterator, Sequence
+import re
+from collections.abc import Callable, Hashable, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING
+from urllib.parse import unquote, urldefrag, urljoin
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -114,53 +116,100 @@ def fuzzy_match(metric_input: JsonValue) -> Fraction:
     return similarity(expected, output)
 
 
-def _schema_places(schema: JsonValue) -> Iterator[JsonObject]:
-    """Yield every object at a place the dialect reads as a schema, ``schema`` first."""
-    if not isinstance(schema, dict):
-        return
-    yield schema
-    for keyword, value in schema.items():
-        if keyword in _SCHEMA_ONE:
-            yield from _schema_places(value)
-        elif keyword in _SCHEMA_LISTS and isinstance(value, list):
-            for item in value:
-                yield from _schema_places(item)
-        elif keyword in _SCHEMA_MAPS and isinstance(value, dict):
-            for item in value.values():
-                yield from _schema_places(item)
+class _Places:
+    """The places of a schema the dialect reads as schemas, with the base URI of each.
+
+    A place with an ``$id`` is a resource of its own: its ``$id``, resolved against the base of the
+    place that encloses it, is the base of the places inside it. The root has the base ``""``
+    unless its ``$id`` gives it one; ``None`` is the base of places under an ``$id`` that is not a
+    URI reference, against which nothing resolves.
+    """
+
+    def __init__(self, schema: JsonObject) -> None:
+        """Walk ``schema`` and record its places, resources and anchors."""
+        self.places: list[tuple[JsonObject, str | None]] = []
+        self.resources: dict[str, JsonObject] = {"": schema}
+        self.anchors: set[tuple[str, str]] = set()
+        self._walk(schema, "")
+
+    def _walk(self, schema: JsonValue, base: str | None) -> None:
+        if not isinstance(schema, dict):
+            return
+        identifier = schema.get("$id")
+        if isinstance(identifier, str) and base is not None:
+            base = _join(base, identifier)
+            if base is not None:
+                self.resources[base] = schema
+        if base is not None:
+            self.anchors.update(
+                (base, str(schema[name])) for name in _ANCHORS if isinstance(schema.get(name), str)
+            )
+        self.places.append((schema, base))
+        for keyword, value in schema.items():
+            if keyword in _SCHEMA_ONE:
+                self._walk(value, base)
+            elif keyword in _SCHEMA_LISTS and isinstance(value, list):
+                for item in value:
+                    self._walk(item, base)
+            elif keyword in _SCHEMA_MAPS and isinstance(value, dict):
+                for item in value.values():
+                    self._walk(item, base)
+
+    def resolves(self, reference: str, base: str | None) -> bool:
+        """Whether ``reference``, at a place of the base ``base``, names a schema of the places.
+
+        The fragment is percent-decoded before it is read as a JSON pointer (RFC 6901, section 6)
+        or as the name of an anchor.
+        """
+        if base is None:
+            return False
+        # The part before the fragment is joined alone: a base whose scheme has no relative
+        # references, such as urn:, keeps itself for an empty one but not for a bare fragment.
+        target, _, fragment = reference.partition("#")
+        uri = _join(base, target)
+        if uri is None:
+            return False
+        resource = self.resources.get(uri)
+        if resource is None:
+            return False
+        name = unquote(fragment)
+        if name and not name.startswith("/"):
+            return (uri, name) in self.anchors
+        return isinstance(_pointed(resource, name), dict | bool)
 
 
-def _resolves(schema: JsonObject, reference: str, anchors: frozenset[str]) -> bool:
-    """Whether ``reference`` names a place inside ``schema`` that holds a schema."""
-    if not reference.startswith("#"):
-        return False
-    fragment = reference[1:]
-    if fragment and not fragment.startswith("/"):
-        return fragment in anchors
-    found: JsonValue = schema
-    for token in fragment.split("/")[1:]:
+def _join(base: str, reference: str) -> str | None:
+    """Return ``reference`` resolved against ``base``, without a fragment; ``None`` if malformed."""
+    try:
+        return urldefrag(urljoin(base, reference)).url
+    except ValueError:
+        return None
+
+
+_INDEX = re.compile(r"0|[1-9][0-9]*")
+"""An index of an array in a JSON pointer: no sign and no leading zero (RFC 6901, section 4)."""
+
+
+def _pointed(document: JsonValue, pointer: str) -> JsonValue:
+    """Return the value ``pointer`` names in ``document``, or ``None`` when it names none."""
+    found = document
+    for token in pointer.split("/")[1:]:
         name = token.replace("~1", "/").replace("~0", "~")
         if isinstance(found, dict) and name in found:
             found = found[name]
-        elif isinstance(found, list) and name.isdigit() and int(name) < len(found):
+        elif isinstance(found, list) and _INDEX.fullmatch(name) and int(name) < len(found):
             found = found[int(name)]
         else:
-            return False
-    return isinstance(found, dict | bool)
+            return None
+    return found
 
 
 def references_resolve(schema: JsonObject) -> bool:
     """Whether every reference at a place read as a schema resolves inside ``schema`` alone."""
-    places = list(_schema_places(schema))
-    anchors = frozenset(
-        str(place[name])
-        for place in places
-        for name in _ANCHORS
-        if isinstance(place.get(name), str)
-    )
+    places = _Places(schema)
     return all(
-        _resolves(schema, str(place[name]), anchors)
-        for place in places
+        places.resolves(str(place[name]), base)
+        for place, base in places.places
         for name in _REFERENCES
         if name in place
     )
@@ -178,7 +227,7 @@ def schema_validity(metric_input: JsonValue) -> Fraction:
         return ZERO
     if not references_resolve(schema):
         return ZERO
-    return ONE if Declared(Type(schema)).admits(observation["output"]) else ZERO
+    return ONE if Declared(Type(schema), standalone=True).admits(observation["output"]) else ZERO
 
 
 type _Item = tuple[str, Hashable | None]

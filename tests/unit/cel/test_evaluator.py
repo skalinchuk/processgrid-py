@@ -914,6 +914,20 @@ def test_a_root_with_its_own_identifier_resolves_its_references_within_it() -> N
     assert outcome("input", document, [6]) == "PGX306"
 
 
+def test_only_a_schema_that_stands_alone_keeps_its_root_identifier() -> None:
+    document: JsonObject = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.test/root",
+        "$defs": {"small": {"type": "integer"}},
+        "$ref": "https://example.test/root#/$defs/small",
+    }
+    # At a type position the root's $id is dropped: nothing then answers to it.
+    assert Declared(Type(document)).admits(1) is False
+    standalone = Declared(Type(document), standalone=True)
+    assert standalone.admits(1) is True
+    assert standalone.admits("1") is False
+
+
 def test_a_schema_whose_references_do_not_resolve_admits_nothing() -> None:
     record: JsonObject = {
         "type": "object",
