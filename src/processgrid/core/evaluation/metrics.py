@@ -14,13 +14,11 @@ from typing import TYPE_CHECKING
 from urllib.parse import unquote, urldefrag, urljoin
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
 
 from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.canonical import Canonical, canonical
-from processgrid.core.cel.validity import Declared
 from processgrid.core.evaluation.exact import count, cut, json_key
-from processgrid.core.schema.types import Type
+from processgrid.core.evaluation.standalone import admits
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -215,19 +213,27 @@ def references_resolve(schema: JsonObject) -> bool:
     )
 
 
+_META_SCHEMA = Draft202012Validator(Draft202012Validator.META_SCHEMA)
+"""The meta-schema of JSON Schema 2020-12, without a format checker."""
+
+
 def schema_validity(metric_input: JsonValue) -> Fraction:
     """1 when the output is valid against the ``outputSchema`` the record's metadata gives."""
     _, metadata, observation = _parts(metric_input)
     schema = metadata.get("outputSchema")
     if not isinstance(schema, dict) or not _completed(observation):
         return ZERO
-    try:
-        Draft202012Validator.check_schema(schema)
-    except SchemaError:
+    # Against the meta-schema alone: no format is asserted, ``regex`` of a pattern included,
+    # which is read as ECMA-262 when the schema is applied.
+    # The stub types the instance as JSON with float numbers; the meta-schema reads a Decimal as
+    # the number it is.
+    if not _META_SCHEMA.is_valid(  # pyright: ignore[reportUnknownMemberType]
+        schema  # pyright: ignore[reportArgumentType]
+    ):
         return ZERO
     if not references_resolve(schema):
         return ZERO
-    return ONE if Declared(Type(schema), standalone=True).admits(observation["output"]) else ZERO
+    return ONE if admits(schema, observation["output"]) else ZERO
 
 
 type _Item = tuple[str, Hashable | None]

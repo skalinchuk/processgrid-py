@@ -130,6 +130,102 @@ def test_schema_validity() -> None:
     assert value("schema-validity", given(metadata={"outputSchema": unused})) == 0
 
 
+DIALECT: list[tuple[JsonObject, JsonValue, int]] = [
+    ({"type": "string", "format": "date-time"}, "not-a-date", 1),
+    ({"format": "time"}, "noon", 1),
+    ({"format": "duration"}, "long", 1),
+    ({"format": "uri"}, "no uri", 1),
+    ({"format": "hostname"}, "not a host!", 1),
+    ({"format": "unknown-format"}, "x", 1),
+    ({"format": "date"}, "2026-03-02", 1),
+    ({"format": "date"}, "2026-13-02", 1),
+    ({"format": "email"}, "kim@example.org", 1),
+    ({"format": "email"}, "kim", 1),
+    ({"format": "idn-email"}, "kim", 1),
+    ({"format": "ipv4"}, "192.0.2.1", 1),
+    ({"format": "ipv4"}, "192.0.2", 1),
+    ({"format": "ipv6"}, "2001:db8::1", 1),
+    ({"format": "ipv6"}, "2001:db8::g", 1),
+    ({"format": "uuid"}, "123e4567-e89b-12d3-a456-426614174000", 1),
+    ({"format": "uuid"}, "123e4567e89b12d3a456426614174000", 1),
+    ({"format": "regex"}, "a+", 1),
+    ({"format": "regex"}, "(", 1),
+    ({"format": "date"}, 7, 1),
+    ({"pattern": "^(?=a)a"}, "a", 1),
+    ({"pattern": "^(?=b)a"}, "a", 0),
+    ({"pattern": "^(?!b)a$"}, "a", 1),
+    ({"pattern": "(?<=a)b"}, "ab", 1),
+    ({"pattern": "^a$"}, "a\n", 0),
+    ({"pattern": "^\\d$"}, "٣", 0),
+    ({"pattern": "^\\d$"}, "3", 1),
+    ({"pattern": "b"}, "abc", 1),
+    ({"patternProperties": {"^(?=x)": {"type": "integer"}}}, {"xy": "1"}, 0),
+    ({"patternProperties": {"^(?=x)": {"type": "integer"}}}, {"xy": 1, "y": "1"}, 1),
+    ({"type": "integer"}, Decimal("1.0"), 1),
+    ({"multipleOf": Decimal("0.1")}, Decimal("0.3"), 1),
+    ({"multipleOf": Decimal("0.1")}, Decimal("0.35"), 0),
+    ({"type": "number"}, True, 0),
+    ({"uniqueItems": True}, [1, Decimal("1.0")], 0),
+    ({"uniqueItems": True}, [1, True], 1),
+    ({"items": {"pattern": "^a$"}}, ["a\n"], 0),
+    ({"prefixItems": [{"pattern": "^a$"}]}, ["a\n"], 0),
+    ({"allOf": [{"pattern": "^a$"}]}, "a\n", 0),
+    ({"properties": {"p": {"pattern": "^a$"}}}, {"p": "a\n"}, 0),
+    ({"$defs": {"d": {"pattern": "^a$"}}, "$ref": "#/$defs/d"}, "a\n", 0),
+    ({"not": {"not": {"pattern": "^a$"}}}, "a\n", 0),
+    ({"patternProperties": {"^a$": False}}, {"a\n": 1}, 1),
+    ({"patternProperties": {"^a$": False}}, {"a": 1}, 0),
+    ({"patternProperties": {"^a$": True}, "additionalProperties": False}, {"a\n": 1}, 0),
+    ({"dependentSchemas": {"p": {"pattern": "^a$"}}}, {"p": 1}, 1),
+    ({"properties": {"pattern": {"type": "string"}}}, {"pattern": "^a$"}, 1),
+    ({"const": {"pattern": "^a$"}}, {"pattern": "^a$"}, 1),
+    (
+        {"$schema": "http://json-schema.org/draft-07/schema#", "prefixItems": [{"type": "string"}]},
+        [1],
+        0,
+    ),
+    ({"type": "integer"}, Decimal("1.5"), 0),
+    ({"multipleOf": 2}, "x", 1),
+    ({"multipleOf": 2}, 3, 0),
+    ({"multipleOf": 2}, True, 1),
+    ({"enum": [{"pattern": "^a$"}]}, {"pattern": "^a$"}, 1),
+    ({"const": {"x": {"pattern": "^a$"}}}, {"x": {"pattern": "^a$"}}, 1),
+    ({"const": [{"pattern": "^a$"}]}, [{"pattern": "^a$"}], 1),
+    ({"$defs": {"a": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"}, 1, 0),
+    ({"pattern": "^\\s$"}, "\xa0", 1),
+    ({"pattern": "^\\s$"}, "\u2003", 1),
+    ({"pattern": "^(?=a)a"}, "b", 0),
+    ({"pattern": "(?<=P)a"}, "Paris", 1),
+    ({"pattern": "(?<!P)a"}, "Paris", 0),
+    ({"pattern": "^\\u{1F600}$"}, "😀", 1),
+    ({"pattern": "^.$"}, "😀", 1),
+    ({"pattern": "^\\p{Lu}$"}, "Á", 1),
+    ({"pattern": "(?<n>a)\\k<n>"}, "aa", 1),
+    ({"pattern": "\\bcat\\b"}, "concatenate", 0),
+    ({"pattern": "\\a"}, "a", 0),
+    ({"pattern": "(?P<n>a)"}, "a", 0),
+    ({"pattern": "a{2,1}"}, "a", 0),
+    ({"patternProperties": {"(": True}}, {}, 0),
+    ({"$defs": {"unused": {"pattern": "\\a"}}}, "x", 0),
+    ({"definitions": {"unused": {"pattern": "\\a"}}}, "x", 0),
+    ({"properties": {"pattern": {"const": "\\a"}}}, {"pattern": "\\a"}, 1),
+    ({"contentMediaType": "application/json"}, "{", 1),
+    ({"format": "regex"}, "(", 1),
+]
+"""Schemas, outputs and their score by ``library/std/metrics.md``: every ``format`` and content
+keyword is an annotation; a pattern is a regular expression of ECMA-262 with the flag ``u``, and one
+that is not makes the schema not valid, wherever it stands; numbers are exact."""
+
+
+@pytest.mark.parametrize(("schema", "output", "score"), DIALECT)
+def test_schema_validity_is_json_schema_standing_alone(
+    schema: JsonObject, output: JsonValue, score: int
+) -> None:
+    assert (
+        value("schema-validity", given(metadata={"outputSchema": schema}, output=output)) == score
+    )
+
+
 @pytest.mark.parametrize(
     "schema",
     [
