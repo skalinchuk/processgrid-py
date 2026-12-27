@@ -170,8 +170,8 @@ def test_commands_that_are_no_list_fail() -> None:
 
 
 def test_an_unknown_case_type_is_refused() -> None:
-    with pytest.raises(ValueError, match="unknown case type 'eval'"):
-        compare("eval", {}, {}, {})
+    with pytest.raises(ValueError, match="unknown case type 'http'"):
+        compare("http", {}, {}, {})
 
 
 # --- malformed output ------------------------------------------------------------------------
@@ -418,3 +418,125 @@ def test_a_fractional_position_is_never_an_integer(start: Decimal) -> None:
     assert not verdict.passed
     assert verdict.message.startswith("the output is malformed: diagnostic 0: $.span.start: ")
     assert "is not of type 'integer'" in verdict.message
+
+
+# --- eval ------------------------------------------------------------------------------------
+
+EVAL_RECORD: JsonObject = {
+    "passed": True,
+    "metrics": {"m": {"score": "1/3", "passed": True}},
+    "record": {"runs": 3, "failedRuns": 0, "budgets": {}},
+}
+WINDOW: JsonObject = {
+    "window": {"start": "2026-03-02T09:00:00Z", "end": "2026-03-02T10:00:00Z"},
+    "runs": ["run-1", "run-2"],
+    "verdict": "wait",
+}
+BASELINE: JsonObject = {"start": "2026-03-02T00:00:00Z", "end": "2026-03-03T00:00:00Z", "runs": 4}
+BREACH: JsonObject = {
+    "source": "distribution",
+    "window": {"start": "2026-03-03T00:00:00Z", "end": "2026-03-04T00:00:00Z"},
+    "runs": 4,
+    "baseline": BASELINE,
+    "measures": {"overrides": {"distance": "0.75", "maxShift": "0.25", "breached": True}},
+}
+
+
+def test_an_eval_output_equal_to_its_expectation_passes() -> None:
+    expect: JsonObject = {**EVAL_RECORD, "record": {"runs": 3}, "verdict": "wait"}
+    actual: JsonObject = {**EVAL_RECORD, "verdict": "wait"}
+    assert compare("eval", {}, expect, actual).passed
+
+
+def test_bounds_of_windows_are_compared_as_instants() -> None:
+    shifted: JsonObject = {
+        **WINDOW,
+        "window": {"start": "2026-03-02T10:00:00+01:00", "end": "2026-03-02T10:00:00.000Z"},
+    }
+    moved_breach: JsonObject = {
+        **BREACH,
+        "window": {"start": "2026-03-03T01:00:00+01:00", "end": "2026-03-04T00:00:00Z"},
+    }
+    expect: JsonObject = {**EVAL_RECORD, "windows": [WINDOW], "breaches": [BREACH]}
+    actual: JsonObject = {**EVAL_RECORD, "windows": [shifted], "breaches": [moved_breach]}
+    assert compare("eval", {}, expect, actual).passed
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"passed": False}, "passed is False"),
+        ({"metrics": {"m": {"score": "0.3", "passed": True}}}, "the metrics are"),
+        ({"record": {"runs": 2, "failedRuns": 0, "budgets": {}}}, "the runs of the score record"),
+        ({"record": {"failedRuns": 0}}, "the runs of the score record is None"),
+        ({"verdict": "promote"}, "the verdict is 'promote'"),
+        ({"gate": {"passes": False}}, "the gate is"),
+        ({"windows": []}, "0 window(s) analysed, the case expects 1"),
+        ({"windows": [{**WINDOW, "runs": ["run-2", "run-1"]}]}, "window 0 runs"),
+        ({"windows": [{**WINDOW, "verdict": "abort"}]}, "window 0 verdict"),
+        (
+            {"windows": [{**WINDOW, "window": {"start": "2026-03-02T09:00:01Z", "end": "x"}}]},
+            "window 0 start",
+        ),
+        ({"breaches": []}, "0 breach(es) recorded, the case expects 1"),
+        ({"breaches": [{**BREACH, "source": "sampling"}]}, "breach 0 source"),
+        ({"breaches": [{**BREACH, "runs": 3}]}, "breach 0 runs"),
+        ({"breaches": [{**BREACH, "measures": {}}]}, "breach 0 measures"),
+        (
+            {"breaches": [{**BREACH, "baseline": {**BASELINE, "runs": 3}}]},
+            "breach 0 baseline runs differ",
+        ),
+        (
+            {"breaches": [{**BREACH, "baseline": {**BASELINE, "start": "2026-03-01T00:00:00Z"}}]},
+            "breach 0 baseline start",
+        ),
+    ],
+)
+def test_each_difference_of_an_eval_output_fails(change: JsonObject, message: str) -> None:
+    expect: JsonObject = {
+        **EVAL_RECORD,
+        "verdict": "wait",
+        "gate": {"result": {"gate": "evaluation", "suites": {"s": True}}, "passes": True},
+        "windows": [WINDOW],
+        "breaches": [BREACH],
+    }
+    verdict = compare("eval", {}, expect, {**expect, **change})
+    assert not verdict.passed
+    assert message in verdict.message
+
+
+def test_a_failed_run_of_a_suite_has_no_score_record() -> None:
+    expect: JsonObject = {"passed": False}
+    assert compare("eval", {}, expect, {"passed": False}).passed
+    kept = compare("eval", {}, expect, {**EVAL_RECORD, "passed": False})
+    assert not kept.passed
+    assert "has a score record, the case expects none" in kept.message
+    missing = compare("eval", {}, EVAL_RECORD, {"passed": True})
+    assert "has no score record, the case expects one" in missing.message
+
+
+def test_the_observations_derived_from_histories_must_be_those_given() -> None:
+    observation: JsonObject = {"output": 1, "latency": 5}
+    given: JsonObject = {"histories": {"r": []}, "observations": {"r": observation}}
+    same: JsonObject = {**EVAL_RECORD, "observations": {"r": {"latency": 5, "output": 1}}}
+    assert compare("eval", given, EVAL_RECORD, same).passed
+    changed: JsonObject = {"r": {**observation, "latency": 6}}
+    for passed in (changed, {}):
+        verdict = compare("eval", given, EVAL_RECORD, {**EVAL_RECORD, "observations": passed})
+        assert "the observation of r passed to the metrics" in verdict.message
+
+
+@pytest.mark.parametrize(
+    ("actual", "problem"),
+    [
+        ({"passed": "yes"}, "passed is not a boolean"),
+        ({"passed": True, "metrics": {}}, "both metrics and its other members, or neither"),
+        ({**EVAL_RECORD, "gate": []}, "gate is not an object"),
+        ({"passed": True, "windows": {}}, "windows is not a list"),
+        ({"passed": True, "verdict": "hold"}, "the verdict 'hold' is not one of"),
+    ],
+)
+def test_an_eval_output_of_another_shape_fails(actual: JsonObject, problem: str) -> None:
+    verdict = compare("eval", {}, {"passed": True}, actual)
+    assert not verdict.passed
+    assert problem in verdict.message

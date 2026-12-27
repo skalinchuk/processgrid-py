@@ -56,9 +56,17 @@ _LANGUAGE = "cel"
 _FORMS: tuple[Form, ...] = ("expression", "manifest-string", "member")
 
 
-@cache
 def _documents(definition: str) -> dict[str, JsonValue]:
-    """Return the schemas of the case format, by their ``$id``, and one that is ``definition``."""
+    """Return the schemas of the case format, by their ``$id``, and one that is ``definition``.
+
+    They are those of the release ``_spec`` reads, loaded once for each release.
+    """
+    return _release_documents(definition, _spec.current())
+
+
+@cache
+def _release_documents(definition: str, release: _spec.Release | None) -> dict[str, JsonValue]:
+    del release  # the key of the cache: ``_spec.read`` reads the release that is current
     documents: dict[str, JsonValue] = {}
     for path in (_CASES, *_SHARED):
         schema = _object(_spec.read(path), path)

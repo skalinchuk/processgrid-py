@@ -2,8 +2,9 @@
 
 The rules are those of the specification's ``conformance/README.md``: equality of JSON values
 ("Comparing JSON values"), the three rules of a ``validation`` case and the paragraph after them,
-the outcomes of an ``expression`` case, with the equivalence of two types it defines, and the
-commands of a ``decide`` case. Every function here
+the outcomes of an ``expression`` case, with the equivalence of two types it defines, the
+commands of a ``decide`` case, and the score record, the verdicts, the gate result and the drift
+events of an ``eval`` case. Every function here
 is pure: it is handed the case's ``given`` and ``expect`` and the engine's output, as JSON data,
 and returns a verdict. Reading cases, running the engine and writing the result are elsewhere
 (``conformance_runner.py``).
@@ -13,7 +14,10 @@ The output of the engine has the shape of the ``actual`` of a failed entry of a 
 valid under the specification's ``schemas/common/diagnostic.schema.json``; for ``expression`` the
 ``outcome`` with the ``value`` and ``type``, or with the ``code`` of the error or a list
 ``diagnostics`` of the diagnostics reported at that stage, each with its ``code``; for ``decide``
-the emitted ``commands``, each an object with a non-empty ``type``. The output is checked against
+the emitted ``commands``, each an object with a non-empty ``type``; for ``eval`` the ``passed``
+of the run of the suite and, when it has a score record, its ``metrics`` and the other members of
+the ``record``, with the ``verdict``, ``windows``, ``gate`` and ``breaches`` it decided and the
+``observations`` it passed to the metrics when the case gives histories. The output is checked against
 that shape first: an output of another shape is never a pass. It fails, because the engine ran
 and produced something other than what the case expects; the result format keeps ``error`` for a
 case that gave no output to compare.
@@ -23,6 +27,7 @@ import functools
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 from typing import cast
 
 from jsonschema import Draft202012Validator
@@ -34,6 +39,7 @@ from processgrid.core.schema.assignability import assignable
 from processgrid.core.schema.profile import check_profile
 from processgrid.core.schema.types import NoSchemaError, Type
 from processgrid.core.schema.verdict import Assignable
+from processgrid.core.validator.instants import instant
 
 type Data = bool | int | float | Decimal | str | Sequence[Data] | Mapping[str, Data] | None
 """JSON data as an engine may give it: exact numbers, or floats from a parser that is not exact."""
@@ -52,6 +58,8 @@ PROFILE_SCHEMA = "profiles/json-schema-profile.schema.json"
 
 VALIDATION_OUTCOMES = ("valid", "invalid")
 EXPRESSION_OUTCOMES = ("value", "absent", "type-error", "evaluation-error")
+VERDICTS = ("promote", "abort", "wait")
+"""The verdicts of the analysis of a window of a canary."""
 
 SEVERITIES_COUNTED = ("error", "warning")
 """The severities that rule 3 of a validation case counts; ``info`` is never a reason to fail."""
@@ -300,9 +308,17 @@ def compare_expression(
     return _fail(*problems) if problems else PASS
 
 
-@functools.cache
 def _profile_validator() -> Draft202012Validator:
-    """Return the validator of the profile's meta-schema vendored from the pinned specification."""
+    """Return the validator of the profile's meta-schema vendored from the pinned specification.
+
+    Under ``_spec.candidate``, that of the candidate release; each is made once.
+    """
+    return _release_profile_validator(_spec.current())
+
+
+@functools.cache
+def _release_profile_validator(release: _spec.Release | None) -> Draft202012Validator:
+    del release  # the key of the cache: ``_spec.read`` reads the release that is current
     schema = _spec.read(PROFILE_SCHEMA)
     if not isinstance(schema, dict):  # pragma: no cover - the vendored data is checked
         raise TypeError(f"{PROFILE_SCHEMA} is not an object")
@@ -415,6 +431,135 @@ def compare_decide(expect: JsonObject, actual: JsonObject) -> Verdict:
     return PASS
 
 
+# --- eval ------------------------------------------------------------------------------------
+
+
+def _instant(text: JsonValue) -> Fraction | None:
+    """Return the instant of a timestamp of a case, or ``None`` when it is not one."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return instant(text)
+    except ValueError:
+        return None
+
+
+def same_instant(left: JsonValue, right: JsonValue) -> bool:
+    """Tell whether two timestamps are the same instant, as an eval case compares bounds."""
+    first = _instant(left)
+    return first is not None and first == _instant(right)
+
+
+def _window_problems(where: str, actual: JsonValue, expected: JsonValue) -> list[str]:
+    """Return how the bounds ``start`` and ``end`` of ``actual`` differ from ``expected``."""
+    got, want = _members(actual), _members(expected)
+    return [
+        f"{where} {bound} is {got.get(bound)!r}, the case expects {want.get(bound)!r}"
+        for bound in ("start", "end")
+        if not same_instant(got.get(bound), want.get(bound))
+    ]
+
+
+def _members(value: JsonValue) -> JsonObject:
+    return value if isinstance(value, dict) else {}
+
+
+def _windows_problems(actual: JsonValue, expected: JsonValue) -> list[str]:
+    """Return how the analysed windows of a canary history differ from the expected ones."""
+    got, want = _objects(actual), _objects(expected)
+    if len(got) != len(want):
+        return [f"{len(got)} window(s) analysed, the case expects {len(want)}"]
+    problems: list[str] = []
+    for index, (window, wanted) in enumerate(zip(got, want, strict=True)):
+        where = f"window {index}"
+        problems += _window_problems(where, window.get("window"), wanted.get("window"))
+        for member in ("runs", "verdict"):
+            if not json_equal(window.get(member), wanted.get(member)):
+                problems.append(
+                    f"{where} {member} is {window.get(member)!r}, the case expects"
+                    f" {wanted.get(member)!r}"
+                )
+    return problems
+
+
+def _breaches_problems(actual: JsonValue, expected: JsonValue) -> list[str]:
+    """Return how the recorded events ``drift.breached`` differ from the expected ones."""
+    got, want = _objects(actual), _objects(expected)
+    if len(got) != len(want):
+        return [f"{len(got)} breach(es) recorded, the case expects {len(want)}"]
+    problems: list[str] = []
+    for index, (breach, wanted) in enumerate(zip(got, want, strict=True)):
+        where = f"breach {index}"
+        problems += _window_problems(where, breach.get("window"), wanted.get("window"))
+        for member in ("source", "runs", "metrics", "measures"):
+            if not json_equal(breach.get(member), wanted.get(member)):
+                problems.append(
+                    f"{where} {member} is {breach.get(member)!r}, the case expects"
+                    f" {wanted.get(member)!r}"
+                )
+        if "baseline" in breach or "baseline" in wanted:
+            baseline, wanted_baseline = (
+                _members(breach.get("baseline")),
+                _members(wanted.get("baseline")),
+            )
+            problems += _window_problems(f"{where} baseline", baseline, wanted_baseline)
+            if not json_equal(baseline.get("runs"), wanted_baseline.get("runs")):
+                problems.append(f"{where} baseline runs differ")
+    return problems
+
+
+def _observation_problems(given: JsonObject, actual: JsonObject) -> list[str]:
+    """Return the records whose history gives another observation than ``observations`` does."""
+    histories = _members(given.get("histories"))
+    observations = _members(given.get("observations"))
+    passed = _members(actual.get("observations"))
+    return [
+        f"the observation of {record} passed to the metrics is {passed.get(record)!r}, not the"
+        f" one the case gives"
+        for record in histories
+        if record not in passed or not json_equal(passed[record], observations.get(record))
+    ]
+
+
+def compare_eval(given: JsonObject, expect: JsonObject, actual: JsonObject) -> Verdict:
+    """Compare what the host made of the run of a suite with the ``expect`` of an eval case.
+
+    Without ``expect.metrics`` the run of the suite fails and has no score record. Otherwise its
+    ``passed`` and ``metrics`` are equal to the expected ones and each member of ``expect.record``
+    to the member of the score record; the verdict of a canary window, the analysed windows of a
+    canary history, the stored result of a gate and the recorded drift events are compared
+    whenever the case expects them, bounds of windows as instants.
+    """
+    problems: list[str] = []
+    if not json_equal(actual.get("passed"), expect.get("passed")):
+        problems.append(
+            f"passed is {actual.get('passed')!r}, the case expects {expect['passed']!r}"
+        )
+    if "metrics" not in expect:
+        if "metrics" in actual or "record" in actual:
+            problems.append("the run of the suite has a score record, the case expects none")
+    elif "metrics" not in actual:
+        problems.append("the run of the suite has no score record, the case expects one")
+    else:
+        if not json_equal(actual["metrics"], expect["metrics"]):
+            problems.append(f"the metrics are {actual['metrics']!r}")
+        record = _members(actual.get("record"))
+        for member, value in _members(expect.get("record")).items():
+            if member not in record or not json_equal(record[member], value):
+                problems.append(f"the {member} of the score record is {record.get(member)!r}")
+    for member in ("verdict", "gate"):
+        if member in expect and not json_equal(actual.get(member), expect[member]):
+            problems.append(
+                f"the {member} is {actual.get(member)!r}, the case expects {expect[member]!r}"
+            )
+    if "windows" in expect:
+        problems += _windows_problems(actual.get("windows"), expect["windows"])
+    if "breaches" in expect:
+        problems += _breaches_problems(actual.get("breaches"), expect["breaches"])
+    problems += _observation_problems(given, actual)
+    return _fail(*problems) if problems else PASS
+
+
 # --- the shape of the output ----------------------------------------------------------------
 
 
@@ -485,6 +630,29 @@ def _decide_shape(actual: JsonObject) -> list[str]:
     return problems
 
 
+EVAL_LISTS = ("windows", "breaches")
+EVAL_OBJECTS = ("metrics", "record", "gate", "observations")
+
+
+def _eval_shape(actual: JsonObject) -> list[str]:
+    problems: list[str] = []
+    if not isinstance(actual.get("passed"), bool):
+        problems.append("passed is not a boolean")
+    if ("metrics" in actual) != ("record" in actual):
+        problems.append("a score record has both metrics and its other members, or neither")
+    problems += [
+        f"{m} is not an object"
+        for m in EVAL_OBJECTS
+        if m in actual and not isinstance(actual[m], dict)
+    ]
+    problems += [
+        f"{m} is not a list" for m in EVAL_LISTS if m in actual and not isinstance(actual[m], list)
+    ]
+    if "verdict" in actual and actual["verdict"] not in VERDICTS:
+        problems.append(f"the verdict {actual['verdict']!r} is not one of {', '.join(VERDICTS)}")
+    return problems
+
+
 def output_problems(
     case_type: str, actual: JsonObject, diagnostic: DiagnosticCheck | None = None
 ) -> list[str]:
@@ -497,6 +665,8 @@ def output_problems(
         return _validation_shape(actual, diagnostic or vendored_diagnostic_check())
     if case_type == "expression":
         return _expression_shape(actual)
+    if case_type == "eval":
+        return _eval_shape(actual)
     return _decide_shape(actual)
 
 
@@ -547,6 +717,8 @@ def compare(
         verdict = compare_expression(expect, actual, checks.compare_types)
     elif case_type == "decide":
         verdict = compare_decide(expect, actual)
+    elif case_type == "eval":
+        verdict = compare_eval(given, expect, actual)
     else:
         raise ValueError(f"unknown case type {case_type!r}")
     malformed = json_problems(actual) + output_problems(case_type, actual, checks.diagnostic)

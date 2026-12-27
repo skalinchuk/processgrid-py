@@ -2,7 +2,7 @@
 
 Usage::
 
-    conformance_runner.py SPEC_DIR RESULT_FILE [--spec-version VERSION]
+    conformance_runner.py SPEC_DIR RESULT_FILE [--spec-version VERSION [--candidate]]
 
 ``SPEC_DIR`` is the release unpacked by ``conformance/check.sh fetch``. Every case under
 ``conformance/cases/<type>/`` is read by the engine's YAML reader, validated against the
@@ -43,13 +43,23 @@ interpreter does not have yet is skipped, and the reason names the kind. A case 
 interpreter refuses because static validation rejects them is an ``error`` with the diagnostic as
 its message: the format asks for valid manifests, and no decision is defined for others. Every other
 case passes or fails on its merits.
+
+An http case is skipped with the reason "router not available": the engine has no host that
+answers the control API. The self-tests of http cases are not run, nor the independent
+expectations in a directory inside the self-tests of a type, which are not self-tests of the format.
+
+With ``--candidate``, ``SPEC_DIR`` is a release later than the pinned one, ``--spec-version`` its
+version: every file of the specification that the engine reads is taken from it, as
+``scripts/vendor_spec.py`` would select it, never from the vendored data. The counts of each
+outcome per case type and every skipped case are printed, and the run fails when a case failed or
+ended in an error. ``conformance/check.sh candidate`` checks the archive's digest and calls it.
 """
 
 import argparse
 import json
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from importlib import metadata
@@ -59,6 +69,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema, SchemaRegistry
 
+import vendor_spec
 from conformance_compare import (
     DIAGNOSTIC_SCHEMA,
     Checks,
@@ -84,6 +95,7 @@ from processgrid.core.interpreter import (
 )
 from processgrid.core.schema.validation import SchemaSet
 from processgrid.core.validator import Catalogue, discover
+from processgrid.core.validator.versions import Version
 
 ROOT = Path(__file__).resolve().parent.parent
 PIN = ROOT / "conformance" / "spec-release.txt"
@@ -271,13 +283,31 @@ def decision_handler(schemas: SchemaSet) -> Handler:
     return decision
 
 
+ROUTER_MISSING = "router not available"
+"""Why every http case is skipped: the engine has no host that answers the control API."""
+
+
+def http(case: Case) -> Handled:
+    """Skip an http case: the engine has no router of the control API to send its requests to."""
+    del case  # every http case is skipped alike
+    return Skip(ROUTER_MISSING)
+
+
 def engine_handlers(schemas: SchemaSet) -> dict[str, Handler]:
     """Return the engine's handler of every case type; ``schemas`` as for ``validation_handler``."""
     return {
         "validation": validation,
         "expression": expression,
         "decide": decision_handler(schemas),
+        "eval": evaluation,
+        "http": http,
     }
+
+
+def evaluation(case: Case) -> Handled:
+    """Skip an eval case: the engine does not run suites yet."""
+    del case  # every eval case is skipped alike
+    return Skip("the evaluation of suites is not implemented yet")
 
 
 def case_format(engine: Engine) -> Handler:
@@ -310,6 +340,8 @@ def stub_engine(case: Case) -> JsonObject:
         return {"outcome": expect.get("outcome"), "diagnostics": diagnostics}
     if case.type == "decide":
         return {"commands": expect.get("commands")}
+    if case.type == "eval" and "histories" in case.given:
+        return {**expect, "observations": case.given.get("observations")}
     return dict(expect)
 
 
@@ -332,6 +364,8 @@ def seeded_wrong_outputs(case: Case) -> list[Seed]:
         return _seeded_validation(case, output)
     if case.type == "decide":
         return _seeded_decide(case, output)
+    if case.type == "eval":
+        return _seeded_eval(output)
     return _seeded_expression(case, output)
 
 
@@ -423,6 +457,65 @@ def _seeded_decide(case: Case, output: JsonObject) -> list[Seed]:
     return seeds
 
 
+def _seeded_eval(output: JsonObject) -> list[Seed]:
+    """Return the eval faults: each stated member of the expectation changed, one at a time."""
+    seeds: list[Seed] = [
+        ("the other verdict of the suite", {**output, "passed": not output["passed"]})
+    ]
+    if "metrics" not in output:
+        seeded: JsonObject = {"metrics": {}, "record": {}}
+        seeds.append(("a score record kept", {**output, **seeded}))
+    else:
+        seeds.append(("no score record", _without(output, "metrics", "record")))
+        metrics = as_object(output["metrics"], "the metrics")
+        for name, metric in metrics.items():
+            for member, value in as_object(metric, f"the metric {name}").items():
+                changed = {**as_object(metric, name), member: _changed(value)}
+                seeds.append(
+                    (
+                        f"the {member} of {name} changed",
+                        {**output, "metrics": {**metrics, name: changed}},
+                    )
+                )
+        record = as_object(output.get("record", {}), "the record")
+        for member, value in record.items():
+            seeds.append(
+                (
+                    f"the {member} of the record changed",
+                    {**output, "record": {**record, member: _changed(value)}},
+                )
+            )
+    for member in ("verdict", "gate", "windows", "breaches"):
+        if member in output:
+            seeds.append((f"the {member} changed", {**output, member: _changed(output[member])}))
+    observations = output.get("observations")
+    if isinstance(observations, dict):
+        for record_id, observation in observations.items():
+            changed_observations = {**observations, record_id: _changed(observation)}
+            seeds.append(
+                (
+                    f"another observation of {record_id}",
+                    {**output, "observations": changed_observations},
+                )
+            )
+    return seeds
+
+
+def _changed(value: JsonValue) -> JsonValue:
+    """Return a value that is not equal to ``value`` as JSON data."""
+    if isinstance(value, list):
+        return value[:-1] if value else [{"seeded": True}]
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, str) and value in ("promote", "abort", "wait"):
+        return "wait" if value != "wait" else "abort"
+    return {"seeded": value}
+
+
+def _without(output: JsonObject, *members: str) -> JsonObject:
+    return {name: value for name, value in output.items() if name not in members}
+
+
 def _seed(what: str, output: JsonObject, member: str, items: Sequence[JsonValue]) -> Seed:
     """Return the seed ``what``: ``output`` with the list ``items`` as its ``member``."""
     listed: list[JsonValue] = [*items]
@@ -478,21 +571,30 @@ def run_directory(
     validator: Draft202012Validator,
     handlers: Mapping[str, Handler],
     checks: Checks | None = None,
+    left_out: Collection[str] = (),
 ) -> list[Entry]:
     """Run every case under ``directory/<type>/``; a file under any other directory is an error.
 
     Raise RunnerError, before any case runs, when a file lies anywhere but at ``<type>/<id>.yaml``:
     directly in ``directory``, deeper than a directory of a type, or with another extension.
+    ``left_out`` names directories, relative to ``directory``, whose files are neither run nor
+    misplaced.
     """
     if not directory.is_dir():
         raise RunnerError(f"there is no directory {directory}")
-    misplaced = misplaced_files(directory)
+    misplaced = [
+        path
+        for path in misplaced_files(directory)
+        if not any(path.startswith(f"{folder}/") for folder in left_out)
+    ]
     if misplaced:
         raise RunnerError(
             f"files under {directory} that are not <type>/<id>.yaml: " + ", ".join(misplaced)
         )
     entries: list[Entry] = []
     for folder in sorted(p for p in directory.iterdir() if p.is_dir()):
+        if folder.name in left_out:
+            continue
         handler = handlers.get(folder.name)
         for path in sorted(p for p in folder.iterdir() if p.is_file()):
             if handler is None:
@@ -514,6 +616,29 @@ def misplaced_files(directory: Path) -> list[str]:
     )
 
 
+SELFTEST_TYPES = ("validation", "expression", "decide", "eval")
+"""The case types whose self-tests the stub engine runs: those whose output the runner compares."""
+
+
+def left_out_selftests(directory: Path) -> dict[str, str]:
+    """Return the directories of self-tests that are not run, relative to ``directory``, and why.
+
+    Those of a case type the runner compares no output of (``http``), and every directory inside
+    the directory of a type, which holds independent expectations rather than self-tests of the
+    format.
+    """
+    left: dict[str, str] = {}
+    if not directory.is_dir():
+        return left
+    for folder in sorted(p for p in directory.iterdir() if p.is_dir()):
+        if folder.name == "http":
+            left[folder.name] = "the runner compares no output of an http case"
+            continue
+        for inner in sorted(p for p in folder.iterdir() if p.is_dir()):
+            left[f"{folder.name}/{inner.name}"] = "independent expectations, not self-tests"
+    return left
+
+
 def run_selftests(
     directory: Path, validator: Draft202012Validator, diagnostic: DiagnosticCheck | None = None
 ) -> int:
@@ -527,9 +652,10 @@ def run_selftests(
     exercises the runner's reading of the case format, not the profile, and the released
     self-tests state a type outside it (``{type: object}`` without ``additionalProperties``).
     """
-    stub = {name: case_format(stub_engine) for name in CASE_TYPES}
+    stub = {name: case_format(stub_engine) for name in SELFTEST_TYPES}
     checks = Checks(compare_types=assignability_problems, diagnostic=diagnostic)
-    entries = run_directory(directory, validator, stub, checks)
+    left_out = left_out_selftests(directory)
+    entries = run_directory(directory, validator, stub, checks, left_out)
     problems = [
         f"self-test {e.id} gives {e.outcome} with the stub engine: {e.detail}"
         for e in entries
@@ -537,8 +663,8 @@ def run_selftests(
     ]
     for path in sorted(p for p in directory.glob("*/*") if p.is_file()):
         case_type = path.parent.name
-        if case_type not in CASE_TYPES:
-            continue  # an error entry of the stub's run already
+        if case_type not in SELFTEST_TYPES:
+            continue  # left out, or an error entry of the stub's run already
         try:
             seeds = seeded_wrong_outputs(load_case(path, case_type, validator))
         except CaseError:
@@ -614,13 +740,71 @@ def pinned_version(pin: Path = PIN) -> str:
     raise RunnerError(f"{pin.name} pins no version")
 
 
+def _type_of(entry: Entry) -> str:
+    return entry.id.split("-", 1)[0]
+
+
+def _types(entries: list[Entry]) -> list[str]:
+    """Return the case types of a run: the three of every release, then any other, by name."""
+    others = sorted({_type_of(entry) for entry in entries} - set(CASE_TYPES))
+    return [*CASE_TYPES, *others]
+
+
 def describe(entries: list[Entry]) -> str:
     """Return the counts of a run as one line."""
-    by_type = Counter(entry.id.split("-", 1)[0] for entry in entries)
-    kinds = ", ".join(f"{name} {by_type[name]}" for name in CASE_TYPES)
+    by_type = Counter(_type_of(entry) for entry in entries)
+    kinds = ", ".join(f"{name} {by_type[name]}" for name in _types(entries))
     counts = totals(entries)
     outcomes = ", ".join(f"{o} {counts[o]}" for o in ("pass", "fail", "skip", "error"))
     return f"{counts['cases']} cases ({kinds}): {outcomes}"
+
+
+def describe_by_type(entries: list[Entry]) -> list[str]:
+    """Return the counts of each outcome for each case type, then every skipped case and why."""
+    lines: list[str] = []
+    for name in _types(entries):
+        counts = totals([entry for entry in entries if _type_of(entry) == name])
+        outcomes = ", ".join(f"{o} {counts[o]}" for o in ("pass", "fail", "skip", "error"))
+        lines.append(f"{name}: {counts['cases']} cases: {outcomes}")
+    lines += [
+        f"skip {entry.id}: {entry.detail.get('reason')}"
+        for entry in entries
+        if entry.outcome == "skip"
+    ]
+    return lines
+
+
+def candidate_release(spec: Path, version: str, pin: Path = PIN) -> _spec.Release:
+    """Return the data the engine reads at run time from the release unpacked in ``spec``.
+
+    The files are those that ``scripts/vendor_spec.py`` would vendor from it. The version must be
+    later than the pinned one: the pinned release is run with the vendored data alone.
+    """
+    pinned = Version.parse(pinned_version(pin))
+    later = Version.parse(version)
+    if pinned is None or later is None or later.key() <= pinned.key():
+        raise RunnerError(
+            f"the candidate {version} is not a version later than the pinned {pinned_version(pin)}"
+        )
+    members = {
+        path.relative_to(spec).as_posix(): path.read_bytes()
+        for path in sorted(spec.rglob("*"))
+        if path.is_file()
+    }
+    try:
+        return _spec.Release(version, vendor_spec.select(members))
+    except vendor_spec.VendorError as error:
+        raise RunnerError(f"the candidate release cannot be read: {error}") from error
+
+
+def run_candidate(spec: Path, output: Path, version: str) -> list[Entry]:
+    """Run the suite of the later release ``version`` unpacked in ``spec``, with its own data.
+
+    Every schema and every other file of the specification the engine reads is that of the
+    release, never the vendored one; the result is written to ``output`` as by ``run``.
+    """
+    with _spec.candidate(candidate_release(spec, version)):
+        return run(spec, output, version)
 
 
 def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
@@ -639,6 +823,8 @@ def run(spec: Path, output: Path, spec_version: str) -> list[Entry]:
     diagnostic = diagnostic_check(diagnostic_schema)
     selftests = run_selftests(conformance / "selftest", case_validator, diagnostic)
     print(f"self-tests: {selftests} pass with the stub engine and fail with every seeded fault")
+    for folder, why in left_out_selftests(conformance / "selftest").items():
+        print(f"self-tests not run: selftest/{folder}/ ({why})")
     cases = conformance / "cases"
     catalogue = Catalogue.of(_spec.read(CODES), discover())
     print(catalogue.describe())
@@ -663,15 +849,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("spec", type=Path, help="the unpacked specification release")
     parser.add_argument("result", type=Path, help="the result file to write")
     parser.add_argument("--spec-version", help="the version of the specification (default: pin)")
+    parser.add_argument(
+        "--candidate",
+        action="store_true",
+        help="run a release later than the pinned one, given by --spec-version, with its own data",
+    )
     arguments = parser.parse_args(argv)
+    if arguments.candidate and not arguments.spec_version:
+        print("conformance-runner: --candidate needs the version of the release (--spec-version)")
+        return 1
     try:
         version = arguments.spec_version or pinned_version()
-        entries = run(arguments.spec, arguments.result, version)
+        if arguments.candidate:
+            entries = run_candidate(arguments.spec, arguments.result, version)
+        else:
+            entries = run(arguments.spec, arguments.result, version)
     except RunnerError as error:
         print(f"conformance-runner: {error}")
         return 1
     print(f"conformance-runner: {describe(entries)}; result in {arguments.result}")
-    return 0
+    if not arguments.candidate:
+        return 0
+    for line in describe_by_type(entries):
+        print(f"candidate {version}: {line}")
+    counts = totals(entries)
+    return 1 if counts["fail"] or counts["error"] else 0
 
 
 if __name__ == "__main__":

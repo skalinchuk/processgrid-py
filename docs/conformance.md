@@ -24,6 +24,8 @@ scripts/verify.sh conformance
 
 The check downloads the release archive, fails unless its SHA-256 is the pinned one, runs every case and fails unless every case passes. With `PROCESSGRID_SPEC_ARCHIVE` set to a local copy of the archive, that copy is used instead of the download, with the same check of its digest. `scripts/verify.sh conformance <spec-dir> <result-file>` runs the suite of a release already unpacked in `<spec-dir>` and writes the result, in the specification's conformance result format, to `<result-file>`. [conformance/README.md](../conformance/README.md) describes the check, and what 100 % means, in full.
 
+The suite of a later release than the pinned one can be run before the engine pins it, from a local copy of its archive given with its version and SHA-256: `conformance/check.sh candidate <archive> <version> <sha256>` checks the archive's digest against the one given, runs every case with the schemas and data of that release rather than the vendored ones, and prints the counts of each outcome per case type and every skipped case with its reason. It is a local command beside the pinned run, never a replacement for it; [A later release than the pinned one](../conformance/README.md#a-later-release-than-the-pinned-one) says what it does in full.
+
 ## `processgrid.checking`
 
 A tool that judges manifests without running them, such as a checker of an authoring benchmark or an editor, needs the engine's verdict and nothing else. `processgrid.checking` gives it in the formats of the conformance cases: each function takes the `given` of a case as JSON data and returns what such a case expects of an engine. The conformance check calls the same functions for its validation and expression cases, so the suite tests them too.

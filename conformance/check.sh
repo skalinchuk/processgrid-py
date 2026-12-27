@@ -10,6 +10,14 @@
 #   conformance/check.sh conformance [<result>]    fetch, run the engine's conformance runner,
 #                                                  require 100 % (default result:
 #                                                  dist/conformance-result.json)
+#   conformance/check.sh candidate <archive> <version> <sha256> [<result>]
+#                                                  run the suite of a later, local release archive
+#                                                  of the specification, given with its version and
+#                                                  SHA-256, with the data of that release; print the
+#                                                  counts of each outcome per case type and every
+#                                                  skipped case (default result:
+#                                                  reports/conformance-candidate-<version>.json).
+#                                                  A local command: it never replaces the pinned run
 #   conformance/check.sh evals                     run the engine's eval suites
 #   conformance/check.sh authoring-evals           run the specification's authoring benchmark
 #
@@ -129,15 +137,23 @@ obtain() {
 # and its single top-level directory processgrid-spec-<version>/. Sets `from` (where it came from)
 # and `got` (its digest).
 verified_archive() {
-  local archive=$work/spec.tar.gz url want version root members unsafe tops
+  local archive=$work/spec.tar.gz url want version
   version=$(pin version)
   url=$(pin url)
   want=$(pin sha256)
-  root=processgrid-spec-$version
   from=$(obtain "$archive" "$url" "$version")
+  checked_archive "$archive" "$version" "$want" pinned
+}
+
+# Check that the archive $1, which came from $from, is the release $2 with the SHA-256 $3, which
+# the word $4 says where it was given: its digest, no member outside the directory, and its single
+# top-level directory processgrid-spec-<version>/. Sets `got` (its digest).
+checked_archive() {
+  local archive=$1 version=$2 want=$3 given=$4 root members unsafe tops
+  root=processgrid-spec-$version
   got=$(sha256 "$archive")
   if [[ $got != "$want" ]]; then
-    die "conformance: FAIL (digest mismatch for $from: pinned $want, fetched $got)"
+    die "conformance: FAIL (digest mismatch for $from: $given $want, fetched $got)"
   fi
   members=$(tar -tzf "$archive") || die "conformance: FAIL (cannot list $from)"
   # A member that is absolute or has a ".." component would be unpacked outside the directory; it
@@ -150,7 +166,7 @@ verified_archive() {
   # is the only place the archive states its version, so it must be the pinned one.
   tops=$(sed -e 's#^\./##' -e 's#/.*##' <<<"$members" | grep -v '^$' | sort -u) || true
   if [[ $tops != "$root" ]]; then
-    die "conformance: FAIL (the archive is not the pinned version $version: expected the single top-level directory $root/, found: $(tr '\n' ' ' <<<"$tops"))"
+    die "conformance: FAIL (the archive is not the $given version $version: expected the single top-level directory $root/, found: $(tr '\n' ' ' <<<"$tops"))"
   fi
 }
 
@@ -226,6 +242,39 @@ do_conformance() {
   fi
 }
 
+# The suite of a later release than the pinned one, from a local archive given with its version
+# and SHA-256: checked as the pinned archive is, unpacked aside, and run with the data of that
+# release (scripts/conformance_runner.py --candidate). The vendored data, the pin and the list of
+# passing cases take no part, and the pinned run is not affected.
+do_candidate() {
+  local usage="usage: conformance/check.sh candidate <archive> <version> <sha256> [<result>]"
+  local archive=${1:?$usage} version=${2:?$usage} want=${3:?$usage} result=${4:-} got status=0
+  result=${result:-reports/conformance-candidate-$version.json}
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] ||
+    die "conformance: FAIL (the candidate version '$version' is not a version)"
+  [[ $want =~ ^[0-9a-f]{64}$ ]] ||
+    die "conformance: FAIL (the candidate SHA-256 '$want' is not 64 lowercase hexadecimal digits)"
+  [[ -f $archive ]] || die "conformance: FAIL (the candidate archive $archive is not a file)"
+  from=$archive
+  cp "$archive" "$work/candidate.tar.gz" || die "conformance: FAIL (cannot read $archive)"
+  checked_archive "$work/candidate.tar.gz" "$version" "$want" candidate
+  mkdir -p "$work/candidate"
+  tar -xzf "$work/candidate.tar.gz" -C "$work/candidate" --strip-components=1 ||
+    die "conformance: FAIL (cannot unpack $archive)"
+  [[ -d $work/candidate/conformance/cases ]] ||
+    die "conformance: FAIL (the archive has no conformance/cases directory)"
+  echo "candidate: specification $version, sha256 $got, from $archive (pinned: $(pin version))"
+  mkdir -p "$(dirname "$result")"
+  rm -f "$result"
+  uv run --locked --quiet python scripts/conformance_runner.py "$work/candidate" "$result" \
+    --spec-version "$version" --candidate || status=$?
+  if [[ $status -ne 0 ]]; then
+    echo "candidate: FAIL (specification $version: a case failed or ended in an error, or the run stopped)"
+    return 1
+  fi
+  echo "candidate: OK (specification $version: no case failed or ended in an error; skipped cases are listed above)"
+}
+
 do_slot() {
   list_checks
   if ! active "$1"; then skip "$1"; return 0; fi
@@ -233,13 +282,14 @@ do_slot() {
 }
 
 command=${1:-}
-[[ -n $command ]] || die "usage: conformance/check.sh slots|fetch|archive|conformance|evals|authoring-evals [args]"
+[[ -n $command ]] || die "usage: conformance/check.sh slots|fetch|archive|conformance|candidate|evals|authoring-evals [args]"
 shift
 case $command in
   slots) do_slots ;;
   fetch) do_fetch "$@" ;;
   archive) do_archive "$@" ;;
   conformance) do_conformance "$@" ;;
+  candidate) do_candidate "$@" ;;
   evals | authoring-evals) do_slot "$command" ;;
   *) die "unknown command '$command'" ;;
 esac

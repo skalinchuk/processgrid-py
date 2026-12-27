@@ -498,5 +498,114 @@ class ConformanceSlot(Repository):
         self.assertIn("schema: $.engine.version", out)
 
 
+class Candidate(Repository):
+    """``candidate`` runs a later release from a local archive given with its digest."""
+
+    def setUp(self) -> None:
+        """Pin 0.1.0, give 0.2.0 as a local archive, and make a place for ``uv``."""
+        super().setUp()
+        pin_archive(self.root, release_archive(self.root), "0.1.0")
+        source = self.root / "later"
+        source.mkdir()
+        self.archive = release_archive(source, "processgrid-spec-0.2.0")
+        self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.calls = self.root / "uv-calls"
+
+    def uv(self, status: int) -> None:
+        """Write a ``uv`` that records its arguments and exits with ``status``."""
+        uv = self.bin / "uv"
+        uv.write_text(
+            f'#!/usr/bin/env bash\necho "$@" >> {self.calls}\nexit {status}\n',
+            encoding="utf-8",
+        )
+        uv.chmod(0o755)
+
+    def candidate(self, *args: str) -> tuple[int, str]:
+        """Run ``candidate`` with the stand-in ``uv`` first on the path."""
+        path = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        os.environ["PATH"], previous = path, os.environ.get("PATH", "")
+        try:
+            return self.run_check("candidate", *args)
+        finally:
+            os.environ["PATH"] = previous
+
+    def test_the_release_is_checked_unpacked_and_run_as_a_candidate(self) -> None:
+        self.uv(0)
+        result = str(self.root / "candidate.json")
+        status, out = self.candidate(str(self.archive), "0.2.0", self.digest, result)
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"candidate: specification 0.2.0, sha256 {self.digest}", out)
+        self.assertIn("(pinned: 0.1.0)", out)
+        self.assertIn("candidate: OK (specification 0.2.0", out)
+        call = self.calls.read_text(encoding="utf-8")
+        self.assertIn("scripts/conformance_runner.py", call)
+        self.assertIn(f"{result} --spec-version 0.2.0 --candidate", call)
+
+    def test_a_failing_run_fails(self) -> None:
+        self.uv(1)
+        status, out = self.candidate(str(self.archive), "0.2.0", self.digest)
+        self.assertEqual(status, 1, out)
+        self.assertIn("candidate: FAIL (specification 0.2.0", out)
+        self.assertIn(
+            "reports/conformance-candidate-0.2.0.json", self.calls.read_text()
+        )
+
+    def test_a_wrong_digest_fails_before_anything_runs(self) -> None:
+        self.uv(0)
+        status, out = self.candidate(str(self.archive), "0.2.0", "0" * 64)
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"digest mismatch for {self.archive}: candidate {'0' * 64}", out)
+        self.assertFalse(self.calls.exists())
+
+    def test_the_archive_of_another_version_fails(self) -> None:
+        self.uv(0)
+        status, out = self.candidate(str(self.archive), "0.3.0", self.digest)
+        self.assertEqual(status, 1, out)
+        self.assertIn("not the candidate version 0.3.0", out)
+        self.assertFalse(self.calls.exists())
+
+    def test_an_unsafe_member_fails(self) -> None:
+        self.uv(0)
+        other = self.root / "unsafe"
+        other.mkdir()
+        unsafe = release_archive(other, "processgrid-spec-0.2.0", member="../evil")
+        digest = hashlib.sha256(unsafe.read_bytes()).hexdigest()
+        status, out = self.candidate(str(unsafe), "0.2.0", digest)
+        self.assertEqual(status, 1, out)
+        self.assertIn("unsafe member ../evil", out)
+        self.assertFalse(self.calls.exists())
+
+    def test_missing_or_malformed_arguments_fail(self) -> None:
+        self.uv(0)
+        cases = [
+            ((), "usage: conformance/check.sh candidate"),
+            ((str(self.archive), "0.2.0"), "usage: conformance/check.sh candidate"),
+            ((str(self.archive), "latest", self.digest), "is not a version"),
+            ((str(self.archive), "0.2.0", "ABC"), "is not 64 lowercase"),
+            ((str(self.root / "none.tar.gz"), "0.2.0", self.digest), "is not a file"),
+        ]
+        for args, message in cases:
+            status, out = self.candidate(*args)
+            self.assertEqual(status, 1, out)
+            self.assertIn(message, out)
+        self.assertFalse(self.calls.exists())
+
+    def test_an_archive_without_cases_fails(self) -> None:
+        self.uv(0)
+        spec = self.root / "bare" / "processgrid-spec-0.2.0"
+        spec.mkdir(parents=True)
+        (spec / "README.md").write_text("no cases\n", encoding="utf-8")
+        bare = self.root / "bare.tar.gz"
+        with tarfile.open(bare, "w:gz") as tar:
+            tar.add(spec, arcname="processgrid-spec-0.2.0")
+        digest = hashlib.sha256(bare.read_bytes()).hexdigest()
+        status, out = self.candidate(str(bare), "0.2.0", digest)
+        self.assertEqual(status, 1, out)
+        self.assertIn("no conformance/cases directory", out)
+        self.assertFalse(self.calls.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

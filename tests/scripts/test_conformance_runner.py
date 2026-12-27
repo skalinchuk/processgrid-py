@@ -506,11 +506,11 @@ def test_a_case_at_the_wrong_place_is_an_error(spec: Path, tmp_path: Path) -> No
 
 
 def test_a_directory_that_is_no_case_type_is_an_error(spec: Path, tmp_path: Path) -> None:
-    (spec / "conformance" / "cases" / "eval").mkdir()
-    (spec / "conformance" / "cases" / "eval" / "eval-one.yaml").write_text("{}", "utf-8")
+    (spec / "conformance" / "cases" / "flow").mkdir()
+    (spec / "conformance" / "cases" / "flow" / "flow-one.yaml").write_text("{}", "utf-8")
     entries, _ = run(spec, tmp_path)
     assert [(e.id, e.outcome, e.detail) for e in entries] == [
-        ("eval-one", "error", {"message": "eval is not a case type"})
+        ("flow-one", "error", {"message": "flow is not a case type"})
     ]
 
 
@@ -877,6 +877,168 @@ def test_seeded_faults_of_each_shape() -> None:
         {"commands": [{"type": "a"}, {"type": "a"}], "order": "ordered", "match": "subset"},
     )
     assert "the commands in reverse order" not in dict(runner.seeded_wrong_outputs(same))
+
+
+def test_every_seeded_fault_of_an_eval_case_fails_and_the_stub_passes() -> None:
+    expect: JsonObject = {
+        "passed": True,
+        "metrics": {"m": {"score": "0.5", "passed": True}},
+        "record": {"runs": 2, "latency": {"p50": "1ms"}},
+        "verdict": "promote",
+        "gate": {"result": {"gate": "evaluation", "suites": {"s": True}}, "passes": True},
+        "windows": [
+            {
+                "window": {"start": "2026-03-02T09:00:00Z", "end": "2026-03-02T10:00:00Z"},
+                "runs": [],
+                "verdict": "wait",
+            }
+        ],
+        "breaches": [],
+    }
+    given: JsonObject = {"histories": {"r": []}, "observations": {"r": {"latency": 1}}}
+    failed: JsonObject = {"passed": False}
+    for expected in (expect, failed):
+        evaluated = runner.Case("eval-x", "eval", given, expected)
+        stub = runner.stub_engine(evaluated)
+        assert compare_module.compare("eval", given, expected, stub).passed
+        seeds = runner.seeded_wrong_outputs(evaluated)
+        assert seeds
+        for what, output in seeds:
+            assert not compare_module.compare("eval", given, expected, output).passed, what
+    names = {
+        what
+        for what, _ in runner.seeded_wrong_outputs(runner.Case("eval-x", "eval", given, expect))
+    }
+    assert {
+        "the other verdict of the suite",
+        "no score record",
+        "the score of m changed",
+        "the passed of m changed",
+        "the runs of the record changed",
+        "the latency of the record changed",
+        "the verdict changed",
+        "the gate changed",
+        "the windows changed",
+        "the breaches changed",
+        "another observation of r",
+    } <= names
+
+
+def test_every_http_case_is_skipped_for_want_of_a_router() -> None:
+    sent = runner.Case("http-x", "http", {}, {})
+    assert runner.http(sent) == runner.Skip("router not available")
+
+
+def test_independent_expectations_and_http_self_tests_are_left_out(spec: Path) -> None:
+    selftest = spec / "conformance" / "selftest"
+    write_case(
+        spec,
+        case("http-selftest-anything", {"requests": []}, {"responses": []}),
+        "selftest",
+    )
+    nested = selftest / "eval" / "independent" / "eval-independent-x.yaml"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("not a self-test", encoding="utf-8")
+    (nested.parent / "README.md").write_text("notes", encoding="utf-8")
+    assert runner.left_out_selftests(selftest) == {
+        "eval/independent": "independent expectations, not self-tests",
+        "http": "the runner compares no output of an http case",
+    }
+    assert runner.left_out_selftests(selftest / "missing") == {}
+    validator = case_validator(spec)
+    assert runner.run_selftests(selftest, validator) == len(selftests())
+
+
+def case_validator(spec: Path) -> Draft202012Validator:
+    """Return the validator of the case format of the release in ``spec``."""
+    schema = runner.as_object(
+        runner.read_json_file(spec / "conformance" / "case.schema.json"), "case schema"
+    )
+    return schemas.schema_validator(schema, runner.schema_registry(spec))
+
+
+def test_the_counts_of_each_type_and_every_skip_are_described() -> None:
+    entries = [
+        runner.Entry("validation-a", "pass"),
+        runner.Entry("eval-b", "skip", {"reason": "not yet"}),
+        runner.Entry("eval-c", "fail", {"actual": {}}),
+        runner.Entry("http-d", "skip", {"reason": "router not available"}),
+    ]
+    assert runner.describe(entries) == (
+        "4 cases (validation 1, expression 0, decide 0, eval 2, http 1):"
+        " pass 1, fail 1, skip 2, error 0"
+    )
+    assert runner.describe_by_type(entries) == [
+        "validation: 1 cases: pass 1, fail 0, skip 0, error 0",
+        "expression: 0 cases: pass 0, fail 0, skip 0, error 0",
+        "decide: 0 cases: pass 0, fail 0, skip 0, error 0",
+        "eval: 2 cases: pass 0, fail 1, skip 1, error 0",
+        "http: 1 cases: pass 0, fail 0, skip 1, error 0",
+        "skip eval-b: not yet",
+        "skip http-d: router not available",
+    ]
+
+
+# --- a later release than the pinned one ----------------------------------------------------
+
+
+def relax_environment(spec: Path) -> None:
+    """Let the environment of the release in ``spec`` have the member ``fictional``."""
+    path = spec / "schemas" / "environment.schema.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    schema["$defs"]["spec"]["properties"]["fictional"] = {"type": "boolean"}
+    path.write_text(json.dumps(schema), encoding="utf-8")
+
+
+def test_a_candidate_is_run_with_the_data_of_its_release(spec: Path, tmp_path: Path) -> None:
+    fictional: JsonObject = {**ENVIRONMENT, "spec": {"fictional": True}}
+    write_case(
+        spec,
+        case("validation-fictional", {"manifests": {"e.yaml": fictional}}, {"outcome": "valid"}),
+    )
+    relax_environment(spec)
+    output = tmp_path / "result.json"
+    assert outcomes(runner.run(spec, output, "0.2.0")) == {"validation-fictional": "fail"}
+    entries = runner.run_candidate(spec, output, "0.3.0")
+    assert outcomes(entries) == {"validation-fictional": "pass"}
+    written = runner.as_object(runner.read_json_file(output), "the result")
+    assert written["specVersion"] == "0.3.0"
+    # The vendored data is read again once the candidate run is over.
+    assert outcomes(runner.run(spec, output, "0.2.0")) == {"validation-fictional": "fail"}
+
+
+@pytest.mark.parametrize("version", ["0.2.0", "0.1.9", "0.3", "later"])
+def test_a_candidate_must_be_later_than_the_pin(spec: Path, tmp_path: Path, version: str) -> None:
+    with pytest.raises(runner.RunnerError, match=f"the candidate {version} is not a version later"):
+        runner.candidate_release(spec, version)
+
+
+def test_a_candidate_without_the_index_of_its_schemas_is_refused(spec: Path) -> None:
+    (spec / "schemas" / "index.json").unlink()
+    with pytest.raises(runner.RunnerError, match="the candidate release cannot be read"):
+        runner.candidate_release(spec, "0.3.0")
+
+
+def test_the_command_line_of_a_candidate(
+    spec: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_case(spec, reading_case("validation-reading-two", TWO_DOCUMENTS, EXPECT_PGV001))
+    output = str(tmp_path / "result.json")
+    assert runner.main([str(spec), output, "--candidate"]) == 1
+    assert "--candidate needs the version" in capsys.readouterr().out
+    assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 0
+    out = capsys.readouterr().out
+    assert "candidate 0.3.0: validation: 1 cases: pass 1, fail 0, skip 0, error 0" in out
+    write_case(
+        spec, case("validation-other", {"manifests": {"a.yaml": ENVIRONMENT}}, EXPECT_PENDING)
+    )
+    assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 1
+    assert "candidate 0.3.0: validation: 2 cases: pass 1, fail 1" in capsys.readouterr().out
+    assert runner.main([str(spec), output, "--spec-version", "0.2.0", "--candidate"]) == 1
+    assert "is not a version later than the pinned 0.2.0" in capsys.readouterr().out
+    shutil.rmtree(spec / "conformance" / "cases")
+    assert runner.main([str(spec), output, "--spec-version", "0.3.0", "--candidate"]) == 1
+    assert "there is no directory" in capsys.readouterr().out
 
 
 # --- writing and reading ---------------------------------------------------------------------
