@@ -22,7 +22,7 @@ Instants are exact numbers of seconds; a window is a length in seconds.
 
 import hashlib
 from collections import Counter
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -347,6 +347,8 @@ def breaches(  # noqa: PLR0913 - the gate, the watch and what it observed, each 
     """
     if gate.window <= 0 or until <= start:
         raise ValueError("a watch needs a window greater than zero and an end after its start")
+    if gate.min_runs < 1:
+        raise ValueError("a drift gate needs at least one run in a window")
     ended = (until - start) // gate.window
     if len(reevaluations) != (ended if gate.reevaluate else 0):
         raise ValueError(f"{len(reevaluations)} re-evaluation(s) for {ended} ended window(s)")
@@ -358,7 +360,18 @@ def breaches(  # noqa: PLR0913 - the gate, the watch and what it observed, each 
     last: dict[str, bool] = {}
     recorded: list[Breach] = []
     base_window: tuple[Fraction, Fraction, list[LiveRun]] | None = None
-    for index in range(ended):
+    # Without re-evaluation, a window without a run is no baseline window and gives no verdict of
+    # sampling or distribution, which need at least ``min_runs``, at least 1: it leaves every state
+    # as it is, and only the ended windows with runs are analysed, in order (the runs were placed
+    # in their windows in the order of their times). With it, every window is.
+    analysed: Iterable[int] = (
+        range(ended)
+        # Analysing every window without re-evaluation too gives the same events, only slowly: a
+        # mutant that does so is equivalent but for its time, and the tests time it out.
+        if gate.reevaluate  # pragma: no mutate - equivalent but for the time, see above
+        else [index for index in by_window if index < ended]
+    )
+    for index in analysed:
         window = (start + index * gate.window, start + (index + 1) * gate.window)
         live = by_window.get(index, [])
         if base_window is None and len(live) >= gate.min_runs:

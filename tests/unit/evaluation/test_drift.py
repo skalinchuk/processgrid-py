@@ -1,5 +1,6 @@
 """Drift: sampling buckets, windows, the verdicts of each source and the events they record."""
 
+import time
 from decimal import Decimal
 from fractions import Fraction
 
@@ -400,3 +401,108 @@ def test_the_measures_read_skills_output_tokens_and_overrides_on_both_sides() ->
         "tokens": Measure(F(2, 3), F(1)),
         "overrides": Measure(F(0), F(1)),
     }
+
+
+YEAR = 365 * DAY
+SECOND_GATE = DriftGate(
+    {"accuracy": "mean"}, F(1), F(5, 100), distribution=Distribution(overrides=F(1, 4))
+)
+
+
+def test_a_sparse_timeline_skips_its_empty_windows() -> None:
+    runs = [
+        LiveRun("run-0001", F(10), observation=observed(), scores={"accuracy": F(1, 2)}),
+        LiveRun(
+            "run-0002",
+            YEAR - F(1, 2),
+            observation=observed(),
+            overridden=True,
+            scores={"accuracy": F(1, 2)},
+        ),
+    ]
+    began = time.perf_counter()
+    found = breaches(SECOND_GATE, F(0), YEAR, runs, baseline=BASELINE)
+    # A year of one-second windows is 31 536 000 windows: one at a time would take minutes.
+    assert time.perf_counter() - began < 5
+    drifted = {"accuracy": MetricDrift(F(1, 2), F(9, 10), F(2, 5), breached=True)}
+    # The breach of sampling lasts across the empty windows; the overridden run breaches against
+    # the baseline window, the first with a run.
+    assert found == [
+        Breach("sampling", F(10), F(11), 1, drifted),
+        Breach(
+            "distribution",
+            YEAR - 1,
+            YEAR,
+            1,
+            baseline=(F(10), F(11), 1),
+            measures={"overrides": Measure(F(1), F(1, 4))},
+        ),
+    ]
+
+
+def dense(gate: DriftGate, until: Fraction, runs: list[LiveRun]) -> list[Breach]:
+    """Return the breaches with every window analysed: re-evaluations without scores add none."""
+    every = DriftGate(
+        gate.metrics,
+        gate.window,
+        gate.max_drift,
+        gate.min_runs,
+        gate.sample,
+        reevaluate=True,
+        distribution=gate.distribution,
+    )
+    windows = int(until // gate.window)
+    again = [Reevaluation(1, None)] * windows
+    return breaches(every, F(0), until, runs, baseline=BASELINE, reevaluations=again)
+
+
+@pytest.mark.parametrize("min_runs", [1, 2])
+@pytest.mark.parametrize("until", [F(600), F(600) + F(1, 2)])
+def test_a_sparse_timeline_records_what_every_window_analysed_records(
+    min_runs: int, until: Fraction
+) -> None:
+    gate = DriftGate(
+        {"accuracy": "min"},
+        F(1),
+        F(5, 100),
+        min_runs=min_runs,
+        distribution=Distribution(overrides=F(1, 4)),
+    )
+    # Breaches with gaps between them, runs in windows of their own and together, and a run in
+    # the last window, which has not ended when the watch is read unless it is whole.
+    at = [F(3), F(3, 1) + F(1, 2), F(40), F(41), F(41, 1) + F(1, 3), F(200), F(200, 1) + F(1, 2)]
+    at += [F(201), F(450), F(450) + F(1, 4), F(599) + F(1, 4), F(599) + F(3, 4)]
+    if until > F(600):
+        at.append(F(600) + F(1, 4))
+    runs = [
+        LiveRun(
+            f"run-{n:04}",
+            moment,
+            observation=observed(),
+            overridden=n % 3 == 0,
+            scores={"accuracy": F(1) if n % 4 < 2 else F(1, 2)},
+        )
+        for n, moment in enumerate(at)
+    ]
+    sparse = breaches(gate, F(0), until, runs, baseline=BASELINE)
+    assert sparse == dense(gate, until, runs)
+    assert len({b.source for b in sparse}) == 2
+    assert len(sparse) >= 3
+
+
+def test_a_drift_gate_needs_at_least_one_run_in_a_window() -> None:
+    gate = DriftGate({"accuracy": "mean"}, DAY, F(5, 100), min_runs=0)
+    with pytest.raises(ValueError, match=r"^a drift gate needs at least one run in a window$"):
+        breaches(gate, F(0), DAY, [], baseline=BASELINE)
+    assert (
+        breaches(DriftGate({"accuracy": "mean"}, DAY, F(5, 100)), F(0), DAY, [], baseline=BASELINE)
+        == []
+    )
+
+
+def test_a_run_of_the_window_that_has_not_ended_is_not_analysed() -> None:
+    # The only runs are in the last window, which ends after the watch is read.
+    runs = [live(1, F(5, 2), F(0)), live(2, F(11, 4), F(0))]
+    assert breaches(SECOND_GATE, F(0), F(3) - F(1, 10), runs, baseline=BASELINE) == []
+    found = breaches(SECOND_GATE, F(0), F(3), runs, baseline=BASELINE)
+    assert [(b.source, b.start) for b in found] == [("sampling", F(2))]
