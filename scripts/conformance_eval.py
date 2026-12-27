@@ -28,7 +28,7 @@ from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.evaluation import answers, budgets, drift, gates, metrics, observations
 from processgrid.core.evaluation.answers import Answer, CallFailed, CaseScore, Returned
-from processgrid.core.evaluation.exact import exact, read_score, score_text
+from processgrid.core.evaluation.exact import count, exact, read_score, score_text
 from processgrid.core.evaluation.suites import (
     Baseline,
     Failed,
@@ -74,9 +74,11 @@ def _text(value: JsonValue, what: str) -> str:
 
 
 def _count(value: JsonValue, what: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    """Return a count of the data, an integral decimal such as ``5.0`` included."""
+    found = count(value)
+    if found is None:
         raise EvalError(f"{what} is not a whole number")
-    return value
+    return found
 
 
 def _money(value: JsonValue, what: str) -> budgets.Money:

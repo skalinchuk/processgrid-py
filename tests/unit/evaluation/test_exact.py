@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from processgrid.core.evaluation.exact import (
+    count,
     cut,
     exact,
     is_number,
@@ -94,6 +95,28 @@ def test_is_number() -> None:
     assert not is_number("0.5")
     assert not is_number(None)
     assert not is_number(Decimal("NaN"))
+
+
+def test_a_count_is_a_whole_number_not_below_zero() -> None:
+    assert count(0) == 0
+    assert count(750) == 750
+    assert count(Decimal("750.0")) == 750
+    assert count(Decimal("7.5E+2")) == 750
+    assert count(Decimal("-0.0")) == 0
+    not_counts: list[JsonValue] = [
+        -1,
+        Decimal("-1.0"),
+        Decimal("750.5"),
+        Decimal("0.1"),
+        Decimal("NaN"),
+        True,
+        False,
+        "750",
+        None,
+        [1],
+    ]
+    for value in not_counts:
+        assert count(value) is None, value
 
 
 @pytest.mark.parametrize(

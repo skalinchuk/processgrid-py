@@ -17,7 +17,7 @@ from jsonschema.exceptions import SchemaError
 from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.canonical import Canonical, canonical
 from processgrid.core.cel.validity import Declared
-from processgrid.core.evaluation.exact import cut, exact, is_number, json_key
+from processgrid.core.evaluation.exact import count, cut, json_key
 from processgrid.core.schema.types import Type
 
 if TYPE_CHECKING:
@@ -238,16 +238,6 @@ def path_match(metric_input: JsonValue) -> Fraction:
     return similarity([str(step) for step in expected], taken)
 
 
-def _count(value: JsonValue) -> int | None:
-    """Return a non-negative integer of the data, an integral decimal included; else ``None``."""
-    if not is_number(value):
-        return None
-    number = exact(value)
-    if number.denominator != 1 or number < 0:
-        return None
-    return number.numerator
-
-
 def within_limit(measured: int, limit: int) -> Fraction:
     """1 when ``measured`` is at most ``limit``, and ``limit`` over ``measured`` otherwise."""
     if measured <= limit:
@@ -258,7 +248,7 @@ def within_limit(measured: int, limit: int) -> Fraction:
 def latency(metric_input: JsonValue) -> Fraction:
     """Return the score of the latency of the run against the ``latencyLimit``."""
     _, metadata, observation = _parts(metric_input)
-    limit, measured = _count(metadata.get("latencyLimit")), _count(observation.get("latency"))
+    limit, measured = count(metadata.get("latencyLimit")), count(observation.get("latency"))
     if limit is None or measured is None:
         return ZERO
     return within_limit(measured, limit)
@@ -268,8 +258,8 @@ def tokens(metric_input: JsonValue) -> Fraction:
     """Return the score of the tokens of the run, input and output added, against ``tokenLimit``."""
     _, metadata, observation = _parts(metric_input)
     used = _object(observation.get("tokens"))
-    limit = _count(metadata.get("tokenLimit"))
-    counted = [_count(used.get("input")), _count(used.get("output"))]
+    limit = count(metadata.get("tokenLimit"))
+    counted = [count(used.get("input")), count(used.get("output"))]
     if limit is None or None in counted:
         return ZERO
     return within_limit(sum(n for n in counted if n is not None), limit)
@@ -282,7 +272,7 @@ def cost(metric_input: JsonValue) -> Fraction:
     if not isinstance(limit, dict) or set(limit) != {"amount", "currency"}:
         return ZERO
     currency = limit["currency"]
-    amount, measured = _count(limit["amount"]), _count(spent.get("amount"))
+    amount, measured = count(limit["amount"]), count(spent.get("amount"))
     if (
         not isinstance(currency, str)
         or len(currency) != 3

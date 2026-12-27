@@ -68,8 +68,7 @@ def test_the_path_of_a_process_and_a_failed_run() -> None:
         event("run.started", "2026-03-02T09:00:00.5Z"),
         event("step.completed", activation="read#1"),
         event("step.failed", activation="map#1[0]/check#2"),
-        event("agent.model-call-completed", usage={"inputTokens": True, "outputTokens": "3"}),
-        event("agent.model-call-completed", usage=None),
+        event("agent.model-call-completed", usage={"inputTokens": 0, "outputTokens": 0}),
         event("run.failed", "2026-03-02T09:00:01Z", error={"type": "timeout"}),
     ]
     assert observe(history, process=True, cost=COST) == {
@@ -80,6 +79,55 @@ def test_the_path_of_a_process_and_a_failed_run() -> None:
         "tokens": {"input": 0, "output": 0},
         "cost": {"amount": 3, "currency": "EUR"},
     }
+
+
+def test_an_integral_decimal_is_a_count_of_tokens() -> None:
+    history = [
+        event("run.started"),
+        event(
+            "agent.model-call-completed",
+            usage={"inputTokens": Decimal("300.0"), "outputTokens": Decimal("2E+1")},
+        ),
+        event("agent.model-call-completed", usage={"inputTokens": 1, "outputTokens": 0}),
+        event("run.completed", output={}),
+    ]
+    found = observe(history, process=False, cost=COST)
+    assert found["tokens"] == {"input": 301, "output": 20}
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"inputTokens": Decimal("300.5"), "outputTokens": 0},
+        {"inputTokens": 0, "outputTokens": -1},
+        {"inputTokens": True, "outputTokens": 0},
+        {"inputTokens": 0, "outputTokens": "3"},
+        {"inputTokens": 0},
+        None,
+    ],
+)
+def test_a_usage_that_gives_no_count_is_an_error(usage: JsonValue) -> None:
+    history = [
+        event("run.started"),
+        event("agent.model-call-completed", usage=usage),
+        event("run.completed", output={}),
+    ]
+    with pytest.raises(
+        ValueError, match=r"^the usage \w+Tokens .* of a model call is not a count$"
+    ):
+        observe(history, process=False, cost=COST)
+
+
+def test_the_error_names_the_usage_that_is_not_a_count() -> None:
+    usage: JsonValue = {"inputTokens": 3, "outputTokens": Decimal("2.5")}
+    history = [
+        event("run.started"),
+        event("agent.model-call-completed", usage=usage),
+        event("run.completed", output={}),
+    ]
+    whole = r"^the usage outputTokens Decimal\('2\.5'\) of a model call is not a count$"
+    with pytest.raises(ValueError, match=whole):
+        observe(history, process=False, cost=COST)
 
 
 def test_a_history_must_begin_and_end_a_run() -> None:

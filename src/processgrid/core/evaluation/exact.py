@@ -40,6 +40,21 @@ def is_number(value: JsonValue) -> bool:
     )
 
 
+def count(value: JsonValue) -> int | None:
+    """Return the count a value of the data gives, or ``None`` when it gives none.
+
+    A count is a number whose exact value is a whole number, not negative: an integral decimal
+    such as ``750.0`` is the integer it is, as the schemas admit it; ``750.5``, ``-1``, a boolean
+    and any other value give none.
+    """
+    if not is_number(value):
+        return None
+    number = exact(value)
+    if number.denominator != 1 or number < 0:
+        return None
+    return number.numerator
+
+
 def _decimal_digits(value: Fraction) -> str | None:
     """Return the digits after the point of ``value`` in (0, 1), or ``None`` without an end."""
     # A denominator 2**a * 5**b divides 10**k for every k at or above a and b, which are both

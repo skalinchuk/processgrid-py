@@ -121,7 +121,7 @@ def case(**changes: JsonValue) -> JsonObject:
     return given
 
 
-def observation(latency: int, **changes: JsonValue) -> JsonObject:
+def observation(latency: JsonValue, **changes: JsonValue) -> JsonObject:
     return {
         "output": {"ph": 7},
         "path": [],
@@ -262,6 +262,24 @@ def test_data_that_does_not_hold_together() -> None:
         run(case(observations={"a": 1}))
     with pytest.raises(EvalError, match="not a whole number"):
         run(case(observations={"a": observation(-1), "b": observation(1)}))
+    with pytest.raises(EvalError, match="a latency is not a whole number"):
+        run(case(observations={"a": observation(1), "b": observation(Decimal("1.5"))}))
+
+
+def test_integral_decimals_are_counts() -> None:
+    cost: JsonObject = {"amount": Decimal("1.0"), "currency": "EUR"}
+    found = run(
+        case(
+            observations={
+                "a": observation(Decimal("100.0"), cost=cost),
+                "b": observation(300),
+            }
+        )
+    )
+    record = found["record"]
+    assert isinstance(record, dict)
+    assert record["latency"] == {"p50": "100ms", "p90": "300ms", "p95": "300ms", "p99": "300ms"}
+    assert record["costs"] == [{"amount": 2, "currency": "EUR"}]
 
 
 DRIFT: JsonObject = {
@@ -310,6 +328,10 @@ def test_a_timeline_records_its_breaches() -> None:
         "runs": runs,
     }
     found = run(case(timeline=timeline) | _drifting(DRIFT))
+    # An integral decimal is the count it is: one run is as few as the gate needs.
+    assert run(case(timeline=timeline) | _drifting({**DRIFT, "minRuns": Decimal("1.0")})) == found
+    with pytest.raises(EvalError, match="minRuns is not a whole number"):
+        run(case(timeline=timeline) | _drifting({**DRIFT, "minRuns": Decimal("1.5")}))
     assert found["passed"] is True
     assert found["breaches"] == [
         {

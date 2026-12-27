@@ -16,6 +16,7 @@ from fractions import Fraction
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.evaluation.budgets import Money
+from processgrid.core.evaluation.exact import count
 from processgrid.core.interpreter.identifiers import parse_activation
 from processgrid.core.validator.instants import instant
 
@@ -31,8 +32,12 @@ def _object(value: JsonValue) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
-def _count(value: JsonValue) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+def _tokens(usage: JsonObject, name: str) -> int:
+    """Return a count of tokens of the usage of a model call; ``ValueError`` when it is none."""
+    found = count(usage.get(name))
+    if found is None:
+        raise ValueError(f"the usage {name} {usage.get(name)!r} of a model call is not a count")
+    return found
 
 
 def _call(event: JsonObject) -> tuple[JsonValue, JsonValue, JsonValue]:
@@ -43,8 +48,9 @@ def observe(history: Sequence[JsonObject], *, process: bool, cost: Money) -> Jso
     """Return the observation of the run whose events are ``history``, oldest first.
 
     ``process`` tells whether the run is of a process; a run of an agent has no path. ``ValueError``
-    when the history does not begin with ``run.started`` and end with a final event, or a result of
-    a tool call has no request.
+    when the history does not begin with ``run.started`` and end with a final event, a result of a
+    tool call has no request, or the usage of a completed model call gives no count of tokens (an
+    integral decimal such as ``300.0`` counts as the integer it is).
     """
     if len(history) < 2 or history[0].get("type") != "run.started":
         raise ValueError("a history begins with run.started and ends with its final event")
@@ -70,8 +76,8 @@ def observe(history: Sequence[JsonObject], *, process: bool, cost: Money) -> Jso
             calls.append(_tool_call(event, requests))
         elif kind == "agent.model-call-completed":
             usage = _object(event.get("usage"))
-            tokens["input"] += _count(usage.get("inputTokens"))
-            tokens["output"] += _count(usage.get("outputTokens"))
+            tokens["input"] += _tokens(usage, "inputTokens")
+            tokens["output"] += _tokens(usage, "outputTokens")
     elapsed = instant(str(final.get("time"))) - instant(str(history[0].get("time")))
     observation["path"] = path
     observation["toolCalls"] = calls
