@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 import pytest
+from tests.unit.interpreter.steps.test_agent import model, rejected, respond, thinking
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.evaluation.budgets import Money
@@ -165,3 +166,49 @@ def test_a_tool_call_is_told_apart_by_its_activation_turn_and_index() -> None:
     found = observe(history, process=False, cost=COST)["toolCalls"]
     assert isinstance(found, list)
     assert [call["input"] for call in found if isinstance(call, dict)] == [0, 1, 2, 3]
+
+
+def test_a_rejected_tool_call_is_no_tool_call() -> None:
+    # Only a dispatched call counts: a failure without a request is a call that was not made.
+    history = [
+        event("run.started"),
+        event("agent.tool-call-failed", activation="a#1", turn=1, index=0, error={"type": "x"}),
+        *AGENT_RUN[1:],
+    ]
+    assert observe(history, process=False, cost=COST) == observe(
+        AGENT_RUN, process=False, cost=COST
+    )
+
+
+def test_a_rejection_does_not_take_the_place_of_a_later_call() -> None:
+    skill: JsonObject = {"name": "lookup", "version": "1.0.0"}
+    history = [
+        event("run.started"),
+        event(
+            "agent.tool-call-failed",
+            activation="a#1",
+            turn=1,
+            index=0,
+            error={"type": "input-invalid"},
+        ),
+        event("agent.tool-call-requested", activation="a#1", turn=2, index=0, skill=skill),
+        event("agent.tool-call-completed", activation="a#1", turn=2, index=0, output=5),
+        event("run.completed", output={}),
+    ]
+    assert observe(history, process=False, cost=COST)["toolCalls"] == [
+        {"skill": "lookup", "version": "1.0.0", "input": None, "output": 5}
+    ]
+
+
+def test_an_agent_that_completes_after_a_rejected_call_is_observed() -> None:
+    run = thinking()
+    run.start()
+    bad: list[JsonValue] = [{"name": "look", "arguments": {"bad": 1}}]
+    assert respond(run, toolCalls=bad) == [rejected(1, 0, "input-invalid"), model(2)]
+    respond(run, 2, output=7)
+    history = run.history
+    assert history[-1]["type"] == "run.completed"
+    found = observe(history, process=True, cost=COST)
+    assert found["toolCalls"] == []
+    assert found["path"] == ["think", "done"]
+    assert found["output"] == 1

@@ -3,11 +3,13 @@
 ``output`` comes from ``run.completed`` and ``error`` from ``run.failed``; ``path``, for a process,
 is the step of the last frame of the activation of every ``step.completed`` and ``step.failed``, in
 the order of the history, and for an agent the empty list; ``toolCalls`` has one entry for each
-``agent.tool-call-completed`` and ``agent.tool-call-failed``, with the name and version of the skill
-pinned in the request of the same activation, turn and index, its ``arguments`` as ``input``, and
-the ``output`` or ``error`` of the result; ``latency`` is the time of the final event less that of
-``run.started``, in whole milliseconds rounded down; ``tokens`` add up the usage of every completed
-model call. The cost of a run is not in its history: the engine accounts for it and hands it in.
+dispatched call: each ``agent.tool-call-completed``, and each ``agent.tool-call-failed`` that has a
+request (a failure with none is a call rejected before it was made), with the name and version of
+the skill pinned in the request of the same activation, turn and index, its ``arguments`` as
+``input``, and the ``output`` or ``error`` of the result; ``latency`` is the time of the final
+event less that of ``run.started``, in whole milliseconds rounded down; ``tokens`` add up the usage
+of every completed model call. The cost of a run is not in its history: the engine accounts for it
+and hands it in.
 """
 
 import math
@@ -48,7 +50,7 @@ def observe(history: Sequence[JsonObject], *, process: bool, cost: Money) -> Jso
     """Return the observation of the run whose events are ``history``, oldest first.
 
     ``process`` tells whether the run is of a process; a run of an agent has no path. ``ValueError``
-    when the history does not begin with ``run.started`` and end with a final event, a result of a
+    when the history does not begin with ``run.started`` and end with a final event, a completed
     tool call has no request, or the usage of a completed model call gives no count of tokens (an
     integral decimal such as ``300.0`` counts as the integer it is).
     """
@@ -73,7 +75,9 @@ def observe(history: Sequence[JsonObject], *, process: bool, cost: Money) -> Jso
         elif kind == "agent.tool-call-requested":
             requests[_call(event)] = event
         elif kind in _TOOL_ENDS:
-            calls.append(_tool_call(event, requests))
+            call = _tool_call(event, requests)
+            if call is not None:
+                calls.append(call)
         elif kind == "agent.model-call-completed":
             usage = _object(event.get("usage"))
             tokens["input"] += _tokens(usage, "inputTokens")
@@ -93,9 +97,17 @@ def _floor_milliseconds(seconds: Fraction) -> int:
 
 def _tool_call(
     event: JsonObject, requests: dict[tuple[JsonValue, JsonValue, JsonValue], JsonObject]
-) -> JsonObject:
+) -> JsonObject | None:
+    """Return the tool call that ``event`` ends, ``None`` for a call that was rejected.
+
+    Only a dispatched call counts: a failure with no request of the same activation, turn and
+    index is a call the engine rejected without making it, and is no tool call. A completed call
+    with no request is an error.
+    """
     request = requests.get(_call(event))
     if request is None:
+        if event["type"] == "agent.tool-call-failed":
+            return None
         raise ValueError(f"the tool call {_call(event)!r} has a result and no request")
     skill = _object(request.get("skill"))
     call: JsonObject = {
