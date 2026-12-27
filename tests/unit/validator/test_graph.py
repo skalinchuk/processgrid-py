@@ -1,5 +1,6 @@
 """The rules of reachability, termination and processes: PGV029-PGV036, PGV076-PGV086, PGV118."""
 
+import json
 import sys
 from collections.abc import Callable, Iterable
 from decimal import Decimal
@@ -8,17 +9,23 @@ from types import CodeType
 
 from tests.unit.validator.test_scope import API, REG, TEXT, check, process, skill, world
 
+from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import Diagnostic, Fix, Replacement
+from processgrid.core.documents import Parsed
 from processgrid.core.validator.checked import record
+from processgrid.core.validator.engine import validate
 from processgrid.core.validator.graphs import OUTPUT, Fact, Process, Step
 from processgrid.core.validator.registry import discover
 from processgrid.core.validator.rules.graph import components
 from processgrid.core.validator.rules.processes import milliseconds
+from processgrid.core.validator.world import Document, World
 
 ASK = skill("ask", None, REG)
 DONE: JsonObject = {"kind": "end", "output": {}}
 WAIT: JsonObject = {"kind": "wait", "until": {"type": "duration", "duration": "1m"}}
+
+POLICY_SCHEMA = "schemas/policy.schema.json"
 
 
 def run(steps: JsonObject, start: str = "first", **spec: JsonValue) -> list[Diagnostic]:
@@ -591,6 +598,32 @@ def test_the_durations_of_triggers_and_policies() -> None:
     assert found(check({"policy.yaml": policy}), "PGV085") == [
         ("PGV085", "/spec/gates/drift/window")
     ]
+
+
+def test_the_window_of_a_canary_analysis_is_greater_than_zero() -> None:
+    # The canary analysis of a policy is in releases later than the pinned one: its schema is
+    # given the member, so that the policy is valid under it and the rule reads it.
+    files = {path: _spec.read_bytes(path) for path in _spec.files()}
+    schema = json.loads(files[POLICY_SCHEMA])
+    schema["$defs"]["spec"]["properties"]["canary"] = {"type": "object"}
+    files[POLICY_SCHEMA] = json.dumps(schema).encode()
+    canary: JsonObject = {"suites": ["accuracy"], "maxErrorRate": 0}
+    policy: JsonObject = {
+        "apiVersion": API,
+        "kind": "Policy",
+        "metadata": {"name": "release"},
+        "spec": {"environments": ["prod"], "gates": {}, "canary": {**canary, "window": "0s"}},
+    }
+    with _spec.candidate(_spec.Release("0.0.0-canary", files)):
+        schemas = _spec.schema_set()
+        rule = [r for r in discover() if r.code == "PGV085"]
+        world = World((Document("policy.yaml", Parsed(policy)),))
+        assert found(validate(world, schemas, rule)) == [("PGV085", "/spec/canary/window")]
+        spec = policy["spec"]
+        assert isinstance(spec, dict)
+        positive: JsonObject = {**policy, "spec": {**spec, "canary": {**canary, "window": "1h"}}}
+        world = World((Document("policy.yaml", Parsed(positive)),))
+        assert validate(world, schemas, rule) == []
 
 
 def test_max_delay_is_not_below_delay() -> None:

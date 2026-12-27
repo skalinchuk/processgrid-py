@@ -6,14 +6,7 @@ from fractions import Fraction
 
 import pytest
 
-from conformance_eval import (
-    CANARY_PENDING,
-    EvalError,
-    Pending,
-    breach_json,
-    run_case,
-    written_instant,
-)
+from conformance_eval import EvalError, breach_json, run_case, written_instant
 from processgrid import _spec
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.evaluation.drift import Breach, Measure
@@ -241,11 +234,6 @@ def test_the_performance_gate() -> None:
         run(case(gate={"gate": "security"}))
 
 
-def test_a_canary_is_pending() -> None:
-    with pytest.raises(Pending, match=CANARY_PENDING):
-        run(case(canary={"channel": "stable"}))
-
-
 def test_the_observation_derived_from_a_history() -> None:
     history: list[JsonValue] = [
         {"type": "run.started", "time": "2026-03-02T09:00:00Z"},
@@ -390,3 +378,106 @@ def test_breach_json_of_a_distribution_without_inputs() -> None:
     assert breach_json(breach)["measures"] == {
         "tokens": {"distance": "1", "maxShift": "0", "breached": True}
     }
+
+
+ANALYSIS: JsonObject = {"suites": ["accuracy"], "window": "1h", "maxErrorRate": 0, "minRuns": 2}
+
+
+def _canary(percentage: JsonValue = 100, **analysis: JsonValue) -> JsonObject:
+    """Return the case with a canary of 1.1.0 on ``stable`` at ``percentage`` and an analysis."""
+    given = case()
+    manifests = given["manifests"]
+    assert isinstance(manifests, dict)
+    environment = manifests["environments/bench.yaml"]
+    assert isinstance(environment, dict)
+    environment["spec"] = {
+        "connections": {"judge": {"connection": "judge-model"}},
+        "channels": {
+            "agents": {
+                "reader": {
+                    "stable": {
+                        "version": "1.0.0",
+                        "canary": {"version": "1.1.0", "percentage": percentage},
+                    }
+                }
+            }
+        },
+    }
+    policy = manifests["policies/gates.yaml"]
+    assert isinstance(policy, dict)
+    spec = policy["spec"]
+    assert isinstance(spec, dict)
+    spec["canary"] = {**ANALYSIS, **analysis}
+    given["canary"] = {"channel": "stable"}
+    return given
+
+
+def test_the_verdict_of_a_canary_window() -> None:
+    found = run(_canary())
+    assert found["verdict"] == "promote"
+    assert found["passed"] is True
+    assert run(_canary(minRuns=3))["verdict"] == "wait"
+    assert run(_canary(suites=["other"]))["verdict"] == "abort"
+    failing = _canary()
+    failing["observations"] = {"a": observation(100), "b": observation(100, error={"type": "x"})}
+    assert run(failing)["verdict"] == "abort"
+    failing_rate = _canary(maxErrorRate=Decimal("0.5"))
+    failing_rate["observations"] = failing["observations"]
+    assert run(failing_rate)["verdict"] == "promote"
+
+
+def test_a_canary_needs_its_channel_and_its_runs() -> None:
+    with pytest.raises(EvalError, match=r"not assigned to the canary at 0%"):
+        run(_canary(0))
+    other = _canary()
+    other["target"] = "1.0.0"
+    with pytest.raises(EvalError, match=r"is not the version 1\.0\.0"):
+        run(other)
+    two = _canary()
+    manifests = two["manifests"]
+    assert isinstance(manifests, dict)
+    manifests["policies/more.yaml"] = manifests["policies/gates.yaml"]
+    with pytest.raises(EvalError, match="2 canary analyses"):
+        run(two)
+
+
+def test_a_canary_history_gives_its_windows() -> None:
+    given = _canary()
+    given["canary"] = {
+        "channel": "stable",
+        "history": {
+            "moved": "2026-03-02T09:00:00Z",
+            "until": "2026-03-02T12:30:00Z",
+            "analyses": [{"at": "2026-03-02T09:00:00Z", "canary": ANALYSIS}],
+            "runs": [
+                {"run": "a", "at": "2026-03-02T10:10:00Z"},
+                {"run": "b", "at": "2026-03-02T10:20:00Z"},
+            ],
+        },
+    }
+    found = run(given)
+    assert found["verdict"] == "promote"
+    assert found["windows"] == [
+        {
+            "window": {"start": "2026-03-02T09:00:00Z", "end": "2026-03-02T10:00:00Z"},
+            "runs": [],
+            "verdict": "wait",
+        },
+        {
+            "window": {"start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z"},
+            "runs": ["a", "b"],
+            "verdict": "promote",
+        },
+    ]
+    history = given["canary"]
+    assert isinstance(history, dict)
+    inner = history["history"]
+    assert isinstance(inner, dict)
+    inner["until"] = "2026-03-02T09:30:00Z"
+    assert run(given) == {"passed": False, "windows": []}
+    inner["analyses"] = [
+        {"at": "2026-03-02T09:00:00Z", "canary": ANALYSIS},
+        {"at": "2026-03-02T08:00:00Z"},
+    ]
+    with pytest.raises(EvalError, match="not in the order of their times"):
+        run(given)

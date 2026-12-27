@@ -7,12 +7,14 @@ suite, its target, the skills of its metrics, the environment and the policy amo
 the case, reads every answer against the output type of its skill, and hands the core the values
 it decides on. Its output has the shape of the case's ``expect``: ``passed``, and with a score
 record its ``metrics`` and ``record``; with ``gate`` the stored result and whether it passes; with
-``timeline`` the events ``drift.breached``; with ``histories`` the observations derived from them.
+``timeline`` the events ``drift.breached``; with ``histories`` the observations derived from them;
+with ``canary`` the verdict and, for a history, the windows.
 
 A metric whose skill names the adapter ``std/metric`` is computed natively by the engine, the way a
 host that offers the standard library answers it, and its answer is compared with the one the case
 records: a case whose answer differs is an error, since the engine would not give it. A call the
-case records as failed fails alike. A canary analysis is not decided yet: such a case is skipped.
+case records as failed fails alike.
+A canary is analysed by ``processgrid.core.rollouts``.
 
 ``EvalError`` is a case the format accepts and that does not hold together for this host.
 """
@@ -21,6 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from fractions import Fraction
 
+from processgrid.core import rollouts
 from processgrid.core._json import JsonObject, JsonValue, json_equal
 from processgrid.core.documents import Parsed, read_document
 from processgrid.core.evaluation import answers, budgets, drift, gates, metrics, observations
@@ -39,9 +42,6 @@ from processgrid.core.schema.validation import SchemaSet
 from processgrid.core.validator.instants import instant
 from processgrid.core.validator.versions import Version, parse_range
 
-CANARY_PENDING = "the analysis of a canary is not implemented yet"
-"""Why a case with ``canary`` is skipped."""
-
 STD_ADAPTER = "std/metric"
 """The adapter of the deterministic metrics of the standard library."""
 
@@ -49,10 +49,6 @@ _BASE = "https://conformance.invalid/"
 """The base of the URI of every manifest and file of a case: a type resolves among them."""
 
 _MILLISECONDS = 1000
-
-
-class Pending(Exception):  # noqa: N818 - not an error: a part of the host not implemented yet
-    """The case needs a part of the host that is not implemented yet."""
 
 
 class EvalError(Exception):
@@ -337,8 +333,6 @@ def _observations(given: JsonObject, process: bool) -> tuple[dict[str, JsonObjec
 
 def run_case(given: JsonObject, schemas: SchemaSet) -> JsonObject:
     """Return what the host makes of the eval case ``given``, in the shape of its ``expect``."""
-    if "canary" in given:
-        raise Pending(CANARY_PENDING)
     host = Host(given, schemas)
     runner = SuiteRunner(host, _text(given.get("suite"), "suite"))
     target = _text(given.get("target"), "target")
@@ -347,6 +341,9 @@ def run_case(given: JsonObject, schemas: SchemaSet) -> JsonObject:
     observed, derived = _observations(given, runner.process)
     records = _objects(given.get("dataset"), "the dataset")
     answers_given = _objects(given.get("answers", []), "the answers")
+    if "canary" in given:
+        canary = _object(given["canary"], "the canary")
+        return _canary(host, runner, canary, target, (records, observed, answers_given))
     record = runner.run(
         records,
         observed,
@@ -381,11 +378,111 @@ def _record_json(host: Host, runner: SuiteRunner, record: ScoreRecord | Failed) 
     return actual
 
 
+type _Data = tuple[list[JsonObject], dict[str, JsonObject], list[JsonObject]]
+"""The records of the dataset, their observations and the answers of the metrics."""
+
+
 def _pointer(host: Host, runner: SuiteRunner, channel: str) -> JsonValue:
     kinds = "processes" if runner.process else "agents"
     channels = _object(_spec_of(host.environment).get("channels", {}), "channels")
     pointing = _object(_object(channels.get(kinds, {}), kinds).get(runner.target_name, {}), "ch")
     return pointing.get(channel)
+
+
+def _analysis(declared: JsonValue) -> rollouts.Analysis:
+    analysis = _object(declared, "a canary analysis")
+    return rollouts.Analysis(
+        tuple(_text(name, "a suite") for name in _list(analysis.get("suites"))),
+        _seconds(analysis.get("window")),
+        exact(analysis.get("maxErrorRate")),
+        _count(analysis.get("minRuns", 1), "minRuns"),
+    )
+
+
+def _canary(
+    host: Host, runner: SuiteRunner, canary: JsonObject, target: str, data: _Data
+) -> JsonObject:
+    """Return the verdict of a window of the canary, or the windows of its history."""
+    records, observed, given_answers = data
+    channel = _text(canary.get("channel"), "the channel of the canary")
+    pointer = _object(_pointer(host, runner, channel), f"the channel {channel}")
+    set_canary = _object(pointer.get("canary"), f"the canary of the channel {channel}")
+    if set_canary.get("version") != target:
+        raise EvalError(f"the canary of the channel {channel} is not the version {target}")
+    percentage = exact(set_canary.get("percentage"))
+    for record in records:
+        identifier = _text(record.get("id"), "the id of a record")
+        if not rollouts.assigned(identifier, percentage):
+            raise EvalError(f"the run {identifier} is not assigned to the canary at {percentage}%")
+    baseline = _baseline(host, runner, target)
+
+    def analyse(analysis: rollouts.Analysis, runs: Sequence[str]) -> tuple[str, JsonObject]:
+        chosen = [records[[_text(r.get("id"), "id") for r in records].index(run)] for run in runs]
+        window_answers = [a for a in given_answers if a.get("record") in runs]
+        window_observed = {run: observed[run] for run in runs if run in observed}
+        record = runner.run(chosen, window_observed, window_answers, {}, baseline)
+        suites = [isinstance(record, ScoreRecord) and record.passed]
+        failed = sum(1 for run in runs if "error" in window_observed.get(run, {}))
+        if runner.name not in analysis.suites:
+            suites = []
+        found = rollouts.verdict(analysis, len(runs), failed, suites)
+        return found, _record_json(host, runner, record)
+
+    if "history" not in canary:
+        declared = [policy["canary"] for policy in host.policies() if "canary" in policy]
+        if len(declared) != 1:
+            raise EvalError(f"{len(declared)} canary analyses apply to the environment")
+        ids = [_text(record.get("id"), "id") for record in records]
+        verdict, actual = analyse(_analysis(declared[0]), ids)
+        return {**actual, "verdict": verdict}
+    return _canary_history(_object(canary["history"], "the history"), analyse)
+
+
+def _canary_history(
+    history: JsonObject,
+    analyse: Callable[[rollouts.Analysis, Sequence[str]], tuple[str, JsonObject]],
+) -> JsonObject:
+    """Return the windows of a canary history and what the last window with runs decided."""
+    changes = [
+        rollouts.Change(
+            instant(_text(change.get("at"), "at")),
+            _analysis(change["canary"]) if "canary" in change else None,
+        )
+        for change in _objects(history.get("analyses", []), "the analyses")
+    ]
+    runs = [
+        (_text(run.get("run"), "a run"), instant(_text(run.get("at"), "at")))
+        for run in _objects(history.get("runs", []), "the runs")
+    ]
+    try:
+        found = rollouts.windows(
+            instant(_text(history.get("moved"), "moved")),
+            changes,
+            instant(_text(history.get("until"), "until")),
+            runs,
+        )
+    except ValueError as problem:
+        raise EvalError(str(problem)) from problem
+    windows: list[JsonValue] = []
+    last: JsonObject = {"passed": False}
+    for window in found:
+        verdict = rollouts.WAIT
+        if window.runs:
+            verdict, last = analyse(window.analysis, window.runs)
+            last = {**last, "verdict": verdict}
+        windows.append(
+            {
+                "window": {
+                    "start": written_instant(window.start),
+                    "end": written_instant(window.end),
+                },
+                "runs": list(window.runs),
+                "verdict": verdict,
+            }
+        )
+        if verdict != rollouts.WAIT:
+            break
+    return {**last, "windows": windows}
 
 
 def _baseline(host: Host, runner: SuiteRunner, target: str) -> Baseline | Failed | None:
@@ -553,4 +650,4 @@ def breach_json(breach: drift.Breach) -> JsonObject:
     return written
 
 
-__all__ = ["CANARY_PENDING", "EvalError", "Pending", "breach_json", "run_case", "written_instant"]
+__all__ = ["EvalError", "breach_json", "run_case", "written_instant"]

@@ -24,6 +24,7 @@ Because it is pure, the core is deterministic and can be tested exhaustively: th
 | `core.validator` | Static validation: every rule of the specification's static catalogue |
 | `core.interpreter` | The interpreter: a pure function from the pinned manifests and the history of a run to the next commands |
 | `core.evaluation` | Evaluation: scores of metrics, aggregates, budgets, the verdicts of the evaluation and performance gates and the drift decisions, all in exact rational arithmetic; the deterministic metrics of the standard library |
+| `core.rollouts` | Canary rollouts: the assignment of a run to the canary, the windows of its analysis and their verdicts |
 
 ### Ports: `processgrid.ports`
 

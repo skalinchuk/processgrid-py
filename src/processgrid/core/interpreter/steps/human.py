@@ -22,6 +22,7 @@ from processgrid.core.interpreter.events import Event, EventHumanTaskAnswered, R
 from processgrid.core.interpreter.identifiers import DUE, TimerName, deadline_timer, due_timer
 from processgrid.core.interpreter.reaction import Reaction
 from processgrid.core.interpreter.registry import Entry, StepKind
+from processgrid.core.interpreter.shadow import ASKED_NO_ONE, in_shadow
 from processgrid.core.interpreter.state import Activation, Scope
 from processgrid.core.interpreter.values import EvaluationError, evaluate, evaluate_text
 from processgrid.core.validator.graphs import Step
@@ -64,7 +65,10 @@ class Human(StepKind):
     name = "human"
 
     def enter(self, reaction: Reaction, entry: Entry) -> None:
-        """Create the task and start its timers, or fail the step (``I-HUMAN-1``)."""
+        """Create the task and start its timers, or fail the step (``I-HUMAN-1``).
+
+        A shadow run creates no task: the step fails with ``effect-suppressed`` (``H-ROLL-12``).
+        """
         program, state, step, scope = reaction.program, reaction.state, entry.step, entry.scope
         title = evaluate_text(program, state, step, scope, "title", bound=TITLE_BOUND)
         if isinstance(title, EvaluationError):
@@ -83,6 +87,10 @@ class Human(StepKind):
             return
         if title is ABSENT:
             fail_at_entry(reaction, entry, core_error("input-invalid"))
+            return
+        if in_shadow(reaction):
+            # A shadow run asks no person: no task, and no timer (H-ROLL-12).
+            fail_at_entry(reaction, entry, ASKED_NO_ONE)
             return
         begin(reaction, entry)
         activation = entry.activation

@@ -14,7 +14,7 @@ the ``fireAt`` of an event (``I-DECIDE-3``).
 from collections.abc import Iterable
 from typing import cast
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.diagnostics import ABSENT, Absent
@@ -62,6 +62,7 @@ from processgrid.core.model._generated import (
     RunProcessPin,
     RunResolution,
 )
+from processgrid.core.model.base import ClosedModel
 
 UNKNOWN = ""
 """What the engine fills in, in the event of a command that is not applied yet."""
@@ -70,9 +71,35 @@ UNKNOWN = ""
 _EVENT: TypeAdapter[Event] = TypeAdapter(Event)
 
 
+class RunShadow(ClosedModel):
+    """The ``shadow`` of ``run.started``: the live run a shadow run was started beside."""
+
+    run_id: str = Field(alias="runId")
+    """The member ``runId``: the run started through the channel whose input the shadow run has."""
+
+
+class ShadowRunStarted(EventRunStarted):
+    """``run.started`` of a shadow run (``H-ROLL-12``), with its member ``shadow``.
+
+    The member is not in the models generated from the pinned release of the specification; a
+    history that has it is read with this model, and every other ``run.started`` with the generated
+    one, so that nothing else changes.
+    """
+
+    shadow: RunShadow
+    """The member ``shadow``."""
+
+
 def read_event(data: JsonObject) -> Event:
     """Return the event that ``data``, valid against the schema of events, holds."""
+    if data.get("type") == "run.started" and "shadow" in data:
+        return ShadowRunStarted.model_validate(data)
     return _EVENT.validate_python(data)
+
+
+def shadow_of(started: EventRunStarted) -> RunShadow | None:
+    """Return the ``shadow`` of ``run.started``: ``None`` for a run that is not a shadow run."""
+    return started.shadow if isinstance(started, ShadowRunStarted) else None
 
 
 def read_history(history: Iterable[JsonObject]) -> tuple[Event, ...]:
@@ -166,6 +193,8 @@ __all__ = [
     "RunPin",
     "RunProcessPin",
     "RunResolution",
+    "RunShadow",
+    "ShadowRunStarted",
     "cause_of",
     "event_json",
     "given",
@@ -173,4 +202,5 @@ __all__ = [
     "model_json",
     "read_event",
     "read_history",
+    "shadow_of",
 ]

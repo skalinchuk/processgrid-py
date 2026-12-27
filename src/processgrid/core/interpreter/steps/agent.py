@@ -53,6 +53,7 @@ from processgrid.core.interpreter.policy import admits_retry
 from processgrid.core.interpreter.reaction import Reaction
 from processgrid.core.interpreter.registry import Entry, StepKind
 from processgrid.core.interpreter.retry import delay
+from processgrid.core.interpreter.shadow import suppression
 from processgrid.core.interpreter.state import Activation, call_name
 from processgrid.core.interpreter.values import fit
 
@@ -144,6 +145,11 @@ def _ask(  # noqa: PLR0913, PLR0917 - the parts of one tool call
         reaction.emit(reject_tool_call(activation.id, turn=turn, index=index, error=error))
         return
     effects = agent.approvals(skill)
+    suppressed = suppression(reaction, reaction.program.effects(skill.manifest), effects)
+    if suppressed is not None:
+        # The model receives the error as the result of the call (H-ROLL-12).
+        reaction.emit(reject_tool_call(activation.id, turn=turn, index=index, error=suppressed))
+        return
     if effects:
         reaction.emit(
             request_tool_approval(
@@ -191,6 +197,11 @@ def _check(
         return
     guardrail = RunGuardrail.model_validate({"check": check, "index": index})
     effects = agent.approvals(skill)
+    suppressed = suppression(reaction, reaction.program.effects(skill.manifest), effects)
+    if suppressed is not None:
+        # A guardrail that cannot run is never skipped (H-ROLL-12).
+        _fail(reaction, activation, suppressed)
+        return
     if effects:
         reaction.emit(
             request_guardrail_approval(
@@ -283,7 +294,15 @@ class AgentStep(StepKind):
         if prepared is None:
             return
         agent = Agent(reaction.program, prepared.manifest)
-        if agent.guardrail("input", 0) is None:
+        first = agent.guardrail("input", 0)
+        if first is not None:
+            effects = reaction.program.effects(first.manifest)
+            suppressed = suppression(reaction, effects, agent.approvals(first))
+            if suppressed is not None:
+                # The entry fails the step, and starts no timer (H-ROLL-12, I-ENTER-3).
+                fail_at_entry(reaction, entry, suppressed, uses=prepared.uses, input=prepared.input)
+                return
+        else:
             refusal = agent.refusal(1, {})
             if refusal is not None:
                 # An entry that fails the step starts no timer (I-ENTER-3).

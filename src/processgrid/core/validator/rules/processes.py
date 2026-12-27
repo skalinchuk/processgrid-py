@@ -294,7 +294,10 @@ def _positive_durations(context: Context) -> Iterator[tuple[Manifest, str, JsonV
             path = positions.get(str(spec.get("type")))
             found = [] if path is None else list(_durations(spec, "/spec", *path))
         elif manifest.kind == "Policy":
-            found = list(_durations(spec, "/spec", "gates", "drift", "window"))
+            found = [
+                *_durations(spec, "/spec", "gates", "drift", "window"),
+                *_durations(spec, "/spec", "canary", "window"),
+            ]
         for pointer, value in found:
             yield manifest, pointer, value
 

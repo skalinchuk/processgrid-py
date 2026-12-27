@@ -316,8 +316,6 @@ def evaluation_handler(schemas: SchemaSet) -> Handler:
     def evaluation(case: Case) -> Handled:
         try:
             return Output(conformance_eval.run_case(case.given, schemas))
-        except conformance_eval.Pending as pending:
-            return Skip(str(pending))
         except conformance_eval.EvalError as problem:
             raise CaseError(str(problem)) from problem
 
