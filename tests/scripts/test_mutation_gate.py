@@ -613,3 +613,25 @@ def test_verify_fails_before_mutating_when_nothing_can_be_selected(
     lines = run.stdout.strip().splitlines()
     assert lines[-2].startswith(reason)
     assert lines[-1] == "mutation: FAIL"
+
+
+@pytest.mark.parametrize("statuses", [("survived", "killed"), ("killed", "survived")])
+def test_a_mutant_listed_twice_is_refused(statuses: tuple[str, str]) -> None:
+    text = "".join(f"    {LEXER}: {status}\n" for status in statuses)
+    with pytest.raises(GateError, match=f"^the results list the mutant {LEXER} more than once$"):
+        read_results(text)
+
+
+def test_gate_fails_on_a_survivor_listed_before_a_kill_of_the_same_mutant(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lexer = Path("src/processgrid/core/cel/lexer.py")
+    mutants = write_inventory(tmp_path / "mutants", {lexer: [LEXER]})
+    results, target = tmp_path / "results.txt", tmp_path / "score.json"
+    results.write_text(f"    {LEXER}: survived\n    {LEXER}: killed\n", encoding="utf-8")
+    arguments = [str(mutants), str(results), str(target), "processgrid.core.cel.lexer.x*"]
+    assert main(["gate", *arguments]) == 1
+    assert capsys.readouterr().out.strip() == (
+        f"mutation: FAIL: the results list the mutant {LEXER} more than once"
+    )
+    assert not target.exists()

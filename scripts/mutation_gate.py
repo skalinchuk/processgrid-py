@@ -238,11 +238,16 @@ class ShardScore:
 
 
 def read_results(text: str) -> dict[str, str]:
-    """Return the status of every mutant in the output of ``mutmut results --all true``."""
+    """Return the status of every mutant in the output of ``mutmut results --all true``.
+
+    A mutant listed twice is refused, whatever its statuses: a later line would hide an earlier one.
+    """
     found: dict[str, str] = {}
     for line in text.splitlines():
         match = _RESULT.match(line)
         if match:
+            if match["name"] in found:
+                raise GateError(f"the results list the mutant {match['name']} more than once")
             found[match["name"]] = match["status"].replace(" ", "_")
     return found
 
