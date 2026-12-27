@@ -1,15 +1,18 @@
 """The rules of versions in a registry and of channels: PGV058 to PGV064."""
 
+import copy
 from decimal import Decimal
 
 import pytest
 from tests.unit.validator.manifests import API, RECORD, skill
-from tests.unit.validator.worlds import check, closed, context_of, told, where
+from tests.unit.validator.worlds import check, closed, context_of, told, where, world
 
+from processgrid import _spec
 from processgrid._spec import schema_set
 from processgrid.cli.report import dump_json
 from processgrid.core._json import JsonObject, JsonValue
 from processgrid.core.digests import manifest_digest
+from processgrid.core.schema.validation import SchemaSet
 from processgrid.core.validator import (
     Environment,
     RegisteredVersion,
@@ -17,9 +20,15 @@ from processgrid.core.validator import (
     Transition,
     World,
 )
-from processgrid.core.validator.deployment import checked
-from processgrid.core.validator.engine import accept
+from processgrid.core.validator.deployment import (
+    channel_versions,
+    channels_of,
+    checked,
+)
+from processgrid.core.validator.deployment import pointers as channel_pointers
+from processgrid.core.validator.engine import accept, validate
 from processgrid.core.validator.registered import after, applied, before, find
+from processgrid.core.validator.registry import discover
 from processgrid.core.validator.rules.versions import (
     TRANSITIONS,
     breaking,
@@ -695,3 +704,163 @@ def test_a_channel_to_no_version_at_all_points_to_one_that_does_not_exist() -> N
     context = context_of({"p.yaml": process()}, registry=registry((process(), "released")))
     assert state_of(context, "Process", "log", "latest") is None
     assert state_of(context, "Process", "log", "1.0.0") == "released"
+
+
+ROLLOUT: JsonObject = {
+    "version": "1.0.0",
+    "canary": {"version": "1.1.0", "percentage": 10},
+    "shadow": "1.2.0",
+}
+POSITIONS = {"version": "/version", "canary": "/canary/version", "shadow": "/shadow"}
+
+
+def rollout_schemas() -> SchemaSet:
+    """Return the schemas, with a channel that may point to a rollout: a version with a canary and
+    a shadow, as later releases of the specification write it."""
+    files = {path: _spec.read(path) for path in _spec.files()}
+    environment_schema = copy.deepcopy(files[ENVIRONMENT_SCHEMA])
+    assert isinstance(environment_schema, dict)
+    definitions = environment_schema["$defs"]
+    assert isinstance(definitions, dict)
+    pointers = definitions["pointers"]
+    assert isinstance(pointers, dict)
+    version: JsonObject = {"$ref": "common/version.schema.json"}
+    pointers["additionalProperties"] = {
+        "anyOf": [
+            version,
+            {
+                "type": "object",
+                "properties": {
+                    "version": version,
+                    "canary": {
+                        "type": "object",
+                        "properties": {"version": version, "percentage": {"type": "number"}},
+                        "required": ["version", "percentage"],
+                        "additionalProperties": False,
+                    },
+                    "shadow": version,
+                },
+                "required": ["version"],
+                "additionalProperties": False,
+            },
+        ]
+    }
+    files[ENVIRONMENT_SCHEMA] = environment_schema
+    return SchemaSet(files)
+
+
+ENVIRONMENT_SCHEMA = "schemas/environment.schema.json"
+ROLLOUT_SCHEMAS = rollout_schemas()
+
+
+def rollout_findings(
+    states: dict[str, str | None], pointer: JsonValue = ROLLOUT
+) -> list[tuple[str, str | None, str, str]]:
+    """Check a rollout whose versions, by position, are in ``states`` (``None``: none such)."""
+    versions = {"version": "1.0.0", "canary": "1.1.0", "shadow": "1.2.0"}
+    registered = tuple(
+        (process(versions[position]), state)
+        for position, state in states.items()
+        if state is not None
+    )
+    manifests: dict[str, JsonValue] = {
+        "p.yaml": process(),
+        "env.yaml": environment({"processes": {"log": {"stable": pointer}}}),
+    }
+    rules = [registered for registered in discover() if registered.code in CHANNELS]
+    found = validate(
+        world(manifests, environment=BENCH, registry=registry(*registered)), ROLLOUT_SCHEMAS, rules
+    )
+    return [(d.code, d.pointer, d.severity, d.message) for d in found]
+
+
+@pytest.mark.parametrize("position", ["version", "canary", "shadow"])
+@pytest.mark.parametrize(
+    ("state", "code", "reason"),
+    [
+        ("draft", "PGV063", "cannot point to {version}: it is draft."),
+        (None, "PGV063", "cannot point to {version}: it does not exist."),
+        ("deprecated", "PGV064", "points to the deprecated version {version}."),
+    ],
+)
+def test_each_version_of_a_rollout_is_checked_where_it_is(
+    position: str, state: str | None, code: str, reason: str
+) -> None:
+    states: dict[str, str | None] = dict.fromkeys(POSITIONS, "released")
+    states[position] = state
+    if position == "version" and state is None:
+        # The process of the manifests is 1.0.0: what does not exist is another version.
+        pointer: JsonObject = {**ROLLOUT, "version": "0.9.0"}
+        version = "0.9.0"
+    else:
+        pointer = ROLLOUT
+        version = {"version": "1.0.0", "canary": "1.1.0", "shadow": "1.2.0"}[position]
+    found = rollout_findings(states, pointer)
+    at = "/spec/channels/processes/log/stable" + POSITIONS[position]
+    severity = "warning" if code == "PGV064" else "error"
+    assert found == [
+        (code, at, severity, f"The channel 'stable' of 'log' {reason.format(version=version)}")
+    ]
+
+
+def test_a_rollout_of_released_versions_is_allowed() -> None:
+    assert rollout_findings(dict.fromkeys(POSITIONS, "released")) == []
+    alone: JsonObject = {"version": "1.0.0"}
+    assert rollout_findings({"version": "released"}, alone) == []
+    assert rollout_findings({"version": "deprecated"}, alone) == [
+        (
+            "PGV064",
+            "/spec/channels/processes/log/stable/version",
+            "warning",
+            "The channel 'stable' of 'log' points to the deprecated version 1.0.0.",
+        )
+    ]
+
+
+def test_a_rollout_names_each_wrong_version() -> None:
+    found = rollout_findings({"version": "released", "canary": "draft", "shadow": None})
+    assert [(code, at) for code, at, _, _ in found] == [
+        ("PGV063", "/spec/channels/processes/log/stable/canary/version"),
+        ("PGV063", "/spec/channels/processes/log/stable/shadow"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pointed", "versions"),
+    [
+        ("1.0.0", [("", "1.0.0")]),
+        ({"version": "1.0.0"}, [("/version", "1.0.0")]),
+        (ROLLOUT, [("/version", "1.0.0"), ("/canary/version", "1.1.0"), ("/shadow", "1.2.0")]),
+        ({"version": "1.0.0", "shadow": "1.2.0"}, [("/version", "1.0.0"), ("/shadow", "1.2.0")]),
+        ({"canary": {"percentage": 5}}, []),
+        ({"canary": "1.1.0"}, []),
+    ],
+)
+def test_the_versions_a_channel_points_to(
+    pointed: JsonValue, versions: list[tuple[str, str]]
+) -> None:
+    at = "/spec/channels/processes/log/stable"
+    assert channel_versions(at, pointed) == [(at + where, text) for where, text in versions]
+
+
+def test_a_channel_with_a_rollout_is_one_channel_with_a_pointer_for_each_version() -> None:
+    log: JsonObject = {"stable": ROLLOUT, "next": "1.1.0"}
+    manifests: dict[str, JsonValue] = {
+        "p.yaml": process(),
+        "q.yaml": process("1.1.0"),
+        "env.yaml": environment({"processes": {"log": log}}),
+    }
+    context, _ = accept(world(manifests), ROLLOUT_SCHEMAS)
+    bench = next(m for m in context.manifests if m.kind == "Environment")
+    at = "/spec/channels/processes/log/"
+    found = [
+        (p.pointer, p.channel, None if p.target is None else p.target.source)
+        for p in channel_pointers(context, bench)
+    ]
+    assert found == [
+        (at + "stable/version", "stable", "p.yaml"),
+        (at + "stable/canary/version", "stable", "q.yaml"),
+        (at + "stable/shadow", "stable", None),
+        (at + "next", "next", "q.yaml"),
+    ]
+    assert channels_of(context, bench, "Process", "log") == ["stable", "next"]

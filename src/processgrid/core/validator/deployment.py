@@ -21,6 +21,7 @@ those that its host provides, which the context **E** gives.
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from processgrid.core._json import JsonValue
 from processgrid.core.diagnostics import child
 from processgrid.core.validator.context import Context
 from processgrid.core.validator.resolve import Manifest, Resolved
@@ -64,6 +65,26 @@ class Pointer:
     target: Manifest | None
 
 
+def channel_versions(at: str, pointed: JsonValue) -> list[tuple[str, JsonValue]]:
+    """Return each version a channel at ``at`` points to, with the pointer to where it is written.
+
+    A channel points to one version, written alone, or to a rollout: the version (``version``),
+    the version of its canary (``canary/version``) and its shadow version (``shadow``), each a
+    pointer of its own, in that order; a member the rollout leaves out gives none.
+    """
+    if not isinstance(pointed, dict):
+        return [(at, pointed)]
+    found: list[tuple[str, JsonValue]] = []
+    if "version" in pointed:
+        found.append((child(at, "version"), pointed["version"]))
+    canary = pointed.get("canary")
+    if isinstance(canary, dict) and "version" in canary:
+        found.append((child(child(at, "canary"), "version"), canary["version"]))
+    if "shadow" in pointed:
+        found.append((child(at, "shadow"), pointed["shadow"]))
+    return found
+
+
 def pointers(context: Context, environment: Manifest) -> tuple[Pointer, ...]:
     """Return every channel pointer of ``environment``, in document order."""
     channels = member(spec_of(environment), "channels")
@@ -79,25 +100,28 @@ def pointers(context: Context, environment: Manifest) -> tuple[Pointer, ...]:
                 if reference.pointer == at
             )
             versions = resolution.manifests if isinstance(resolution, Resolved) else ()
-            for channel, text in member(named, name).items():
-                version = Version.parse(str(text))
-                target = next(
-                    (
-                        m
-                        for m in versions
-                        if version is not None
-                        and m.version is not None
-                        and m.version.key() == version.key()
-                    ),
-                    None,
-                )
-                found.append(Pointer(child(at, channel), kind, name, channel, target))
+            for channel, pointed in member(named, name).items():
+                for where, text in channel_versions(child(at, channel), pointed):
+                    version = Version.parse(str(text))
+                    target = next(
+                        (
+                            m
+                            for m in versions
+                            if version is not None
+                            and m.version is not None
+                            and m.version.key() == version.key()
+                        ),
+                        None,
+                    )
+                    found.append(Pointer(where, kind, name, channel, target))
     return tuple(found)
 
 
 def channels_of(context: Context, environment: Manifest, kind: str, name: str) -> list[str]:
     """Return the channels ``environment`` has for the process or agent ``name``, in order."""
-    return [p.channel for p in pointers(context, environment) if p.kind == kind and p.name == name]
+    found = [p.channel for p in pointers(context, environment) if p.kind == kind and p.name == name]
+    # A channel with a rollout has a pointer for each of its versions, and is one channel.
+    return list(dict.fromkeys(found))
 
 
 def _applies(policy: Manifest, environment: Manifest) -> bool:

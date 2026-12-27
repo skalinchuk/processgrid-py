@@ -26,6 +26,7 @@ from processgrid.core.schema.verdict import Assignable
 from processgrid.core.validator.bundling import bundled
 from processgrid.core.validator.content import digest_of, referred_paths, schema_files
 from processgrid.core.validator.context import Context
+from processgrid.core.validator.deployment import channel_versions
 from processgrid.core.validator.registered import Registered, after, before, find
 from processgrid.core.validator.registry import Finding, rule
 from processgrid.core.validator.resolve import Manifest
@@ -325,11 +326,14 @@ def _allows_unreleased(context: Context, environment: Manifest) -> bool:
     return False
 
 
-def pointers_of_environment(context: Context) -> Iterator[tuple[Manifest, str, str, str, str]]:
+def pointers_of_environment(
+    context: Context,
+) -> Iterator[tuple[Manifest, str, str, str, str, str]]:
     """Yield every channel pointer of the environment checked for, **E**.
 
-    Each is the environment manifest, the pointer, the kind and name of the target, and the
-    version as written.
+    Each is the environment manifest, the pointer, the kind and name of the target, the name of
+    the channel, and the version as written. A channel with a rollout has a pointer for each of
+    its versions: the version, the version of its canary and its shadow version.
     """
     given = context.environment
     if given is None:
@@ -340,9 +344,10 @@ def pointers_of_environment(context: Context) -> Iterator[tuple[Manifest, str, s
         channels = _object(_object(environment.value["spec"]).get("channels"))
         for kind, member in CHANNELS.items():
             for name, pointers in _object(channels.get(member)).items():
-                for channel, text in _object(pointers).items():
-                    pointer = child(child(child("/spec/channels", member), name), channel)
-                    yield environment, pointer, kind, name, str(text)
+                for channel, pointed in _object(pointers).items():
+                    at = child(child(child("/spec/channels", member), name), channel)
+                    for pointer, text in channel_versions(at, pointed):
+                        yield environment, pointer, kind, name, channel, str(text)
 
 
 def state_of(context: Context, kind: str, name: str, text: str) -> str | None:
@@ -355,7 +360,7 @@ def state_of(context: Context, kind: str, name: str, text: str) -> str | None:
 @rule("PGV063", needs=["environment", "registry"])
 def channel_not_allowed(context: Context) -> Iterator[Finding]:
     """Report a channel that points to a version it may not point to."""
-    for environment, pointer, kind, name, text in pointers_of_environment(context):
+    for environment, pointer, kind, name, channel, text in pointers_of_environment(context):
         state = state_of(context, kind, name, text)
         if state in ("released", "deprecated"):
             continue
@@ -366,7 +371,6 @@ def channel_not_allowed(context: Context) -> Iterator[Finding]:
         else:
             reason = f"it is {state}"
             condition = "is released, or verified where the policy allows unreleased versions"
-        channel = pointer.rsplit("/", 1)[1]
         yield Finding(
             source=environment.source,
             pointer=pointer,
@@ -378,9 +382,8 @@ def channel_not_allowed(context: Context) -> Iterator[Finding]:
 @rule("PGV064", needs=["environment", "registry"], severity="warning")
 def channel_deprecated(context: Context) -> Iterator[Finding]:
     """Report a channel that points to a deprecated version."""
-    for environment, pointer, kind, name, text in pointers_of_environment(context):
+    for environment, pointer, kind, name, channel, text in pointers_of_environment(context):
         if state_of(context, kind, name, text) == "deprecated":
-            channel = pointer.rsplit("/", 1)[1]
             yield Finding(
                 source=environment.source,
                 pointer=pointer,
