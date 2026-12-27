@@ -508,6 +508,24 @@ def _breaches_problems(actual: JsonValue, expected: JsonValue) -> list[str]:
     return problems
 
 
+def _result_list_problems(member: str, actual: JsonObject) -> list[str]:
+    """Return how the result list ``member`` of ``actual`` falls short of a list of objects.
+
+    A case that expects the list, empty or not, needs it in the output: an absent list, or an
+    item that is no object, is never read as nothing analysed or recorded.
+    """
+    if member not in actual:
+        return [f"there are no {member}, the case expects a list"]
+    items = actual[member]
+    if not isinstance(items, list):
+        return [f"the {member} are not a list"]
+    return [
+        f"item {index} of the {member} is not an object"
+        for index, item in enumerate(items)
+        if not isinstance(item, dict)
+    ]
+
+
 def _observation_problems(given: JsonObject, actual: JsonObject) -> list[str]:
     """Return the records whose history gives another observation than ``observations`` does."""
     histories = _members(given.get("histories"))
@@ -552,10 +570,11 @@ def compare_eval(given: JsonObject, expect: JsonObject, actual: JsonObject) -> V
             problems.append(
                 f"the {member} is {actual.get(member)!r}, the case expects {expect[member]!r}"
             )
-    if "windows" in expect:
-        problems += _windows_problems(actual.get("windows"), expect["windows"])
-    if "breaches" in expect:
-        problems += _breaches_problems(actual.get("breaches"), expect["breaches"])
+    for member, compare_items in (("windows", _windows_problems), ("breaches", _breaches_problems)):
+        if member not in expect:
+            continue
+        malformed = _result_list_problems(member, actual)
+        problems += malformed or compare_items(actual[member], expect[member])
     problems += _observation_problems(given, actual)
     return _fail(*problems) if problems else PASS
 

@@ -540,3 +540,37 @@ def test_an_eval_output_of_another_shape_fails(actual: JsonObject, problem: str)
     verdict = compare("eval", {}, {"passed": True}, actual)
     assert not verdict.passed
     assert problem in verdict.message
+
+
+@pytest.mark.parametrize(("member", "item"), [("windows", WINDOW), ("breaches", BREACH)])
+@pytest.mark.parametrize(
+    ("expected", "actual", "problem"),
+    [
+        (0, None, "there are no {member}, the case expects a list"),
+        (0, [None], "item 0 of the {member} is not an object"),
+        (0, [3], "item 0 of the {member} is not an object"),
+        (1, [None, "item"], "item 0 of the {member} is not an object"),
+        (1, [None], "item 0 of the {member} is not an object"),
+        (1, ["item", None], "item 1 of the {member} is not an object"),
+        (0, {}, "{member} is not a list"),
+    ],
+)
+def test_an_expected_result_list_must_be_a_list_of_objects(
+    member: str, item: JsonObject, expected: int, actual: JsonValue, problem: str
+) -> None:
+    expected_items: list[JsonValue] = [item] * expected
+    expect: JsonObject = {**EVAL_RECORD, member: expected_items}
+    output: JsonObject = dict(EVAL_RECORD)
+    if actual is not None:
+        output[member] = (
+            [item if value == "item" else value for value in actual]
+            if isinstance(actual, list)
+            else actual
+        )
+    verdict = compare("eval", {}, expect, output)
+    assert not verdict.passed
+    assert problem.format(member=member) in verdict.message
+
+
+def test_a_result_list_the_case_does_not_expect_may_be_absent() -> None:
+    assert compare("eval", {}, EVAL_RECORD, EVAL_RECORD).passed
