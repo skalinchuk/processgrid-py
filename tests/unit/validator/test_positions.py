@@ -1,6 +1,14 @@
 """Where a manifest refers to manifests and files, and what each position allows."""
 
-from processgrid.core._json import JsonObject
+import copy
+
+from tests.unit.validator.manifests import API, environment, process, skill
+from tests.unit.validator.worlds import world
+
+from processgrid import _spec
+from processgrid.core._json import JsonObject, JsonValue
+from processgrid.core.schema.validation import SchemaSet
+from processgrid.core.validator.engine import validate
 from processgrid.core.validator.positions import (
     CALLABLE,
     FileReference,
@@ -8,6 +16,7 @@ from processgrid.core.validator.positions import (
     file_references,
     references,
 )
+from processgrid.core.validator.registry import discover
 
 
 def manifest(kind: str, spec: JsonObject) -> JsonObject:
@@ -169,3 +178,87 @@ def test_the_file_references_of_skills_agents_and_suites() -> None:
         FileReference("/spec/dataset/file", "d.jsonl", text=False),
     )
     assert file_references(manifest("Process", {})) == ()
+
+
+def test_the_suites_of_the_canary_analysis_of_a_policy() -> None:
+    spec: JsonObject = {
+        "environments": ["prod"],
+        "canary": {"suites": ["a", "b"], "window": "1h", "maxErrorRate": 0},
+    }
+    assert found("Policy", spec) == [
+        ("/spec/environments/0", "prod", ("Environment",), False),
+        ("/spec/canary/suites/0", "a", ("EvalSuite",), False),
+        ("/spec/canary/suites/1", "b", ("EvalSuite",), False),
+    ]
+    assert found("Policy", {"canary": {"window": "1h"}}) == []
+
+
+def canary_schemas() -> SchemaSet:
+    """Return the schemas, with a policy that may give a canary analysis, as later releases of the
+    specification write it."""
+    files = {path: _spec.read(path) for path in _spec.files()}
+    policy_schema = copy.deepcopy(files[POLICY_SCHEMA])
+    assert isinstance(policy_schema, dict)
+    definitions = policy_schema["$defs"]
+    assert isinstance(definitions, dict)
+    spec = definitions["spec"]
+    assert isinstance(spec, dict)
+    properties = spec["properties"]
+    assert isinstance(properties, dict)
+    properties["canary"] = {
+        "type": "object",
+        "properties": {
+            "suites": {"$ref": "#/$defs/suiteNames"},
+            "window": {"type": "string"},
+            "maxErrorRate": {"type": "number"},
+        },
+        "required": ["suites", "window", "maxErrorRate"],
+        "additionalProperties": False,
+    }
+    files[POLICY_SCHEMA] = policy_schema
+    return SchemaSet(files)
+
+
+POLICY_SCHEMA = "schemas/policy.schema.json"
+
+
+def suite(name: str) -> JsonObject:
+    return {
+        "apiVersion": API,
+        "kind": "EvalSuite",
+        "metadata": {"name": name},
+        "spec": {
+            "target": {"kind": "process", "uses": "check@^1"},
+            "dataset": {"file": "cases.jsonl"},
+            "metrics": {},
+        },
+    }
+
+
+def test_a_canary_analysis_names_suites_that_exist() -> None:
+    policy: JsonObject = {
+        "apiVersion": API,
+        "kind": "Policy",
+        "metadata": {"name": "rollouts"},
+        "spec": {
+            "environments": ["bench"],
+            "gates": {"static": {}},
+            "canary": {"suites": ["accuracy", "speed"], "window": "1h", "maxErrorRate": 0},
+        },
+    }
+    manifests: dict[str, JsonValue] = {
+        "check.yaml": process(),
+        "measure.yaml": skill("measure-ph"),
+        "env.yaml": environment(),
+        "policy.yaml": policy,
+        "accuracy.yaml": suite("accuracy"),
+    }
+    rules = [registered for registered in discover() if registered.code == "PGV015"]
+    schemas = canary_schemas()
+    found = validate(world(manifests), schemas, rules)
+    assert [(d.code, d.source, d.pointer) for d in found] == [
+        ("PGV015", "policy.yaml", "/spec/canary/suites/1")
+    ]
+    assert found[0].message == "No EvalSuite named 'speed' is available."
+    manifests["speed.yaml"] = suite("speed")
+    assert validate(world(manifests), schemas, rules) == []

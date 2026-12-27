@@ -150,6 +150,8 @@ def _policy(spec: JsonObject) -> Iterator[Reference]:
     yield from _name(
         "/spec/gates/drift/suite", _object(gates.get("drift")).get("suite"), "EvalSuite"
     )
+    for index, name in enumerate(_list(_object(spec.get("canary")).get("suites"))):
+        yield from _name(f"/spec/canary/suites/{index}", name, "EvalSuite")
 
 
 def references(manifest: JsonValue) -> tuple[Reference, ...]:
