@@ -7,8 +7,9 @@ uv's cache.
 - ``install``: a new virtual environment, first on ``PATH`` and without the environment of the
   tests, in which ``pip`` installs only from the wheel and source distribution built from this
   working tree (``PIP_NO_INDEX``, ``PIP_FIND_LINKS``). The run-time dependencies of ``uv.lock`` are
-  installed in it first, at their locked versions and hashes, so that ``pip`` has the package alone
-  to install; the later blocks of the document run with that environment's Python.
+  installed in it first by ``uv sync``, at their locked versions and hashes, so that ``pip`` has
+  the package alone to install; the later blocks of the document run with that environment's
+  Python.
 - ``clone``: a copy of the working tree of this repository (the files git tracks, and the new
   ones it does not ignore), in which the later blocks run, as in a clone.
 - ``worked-example``: the packages of the worked example of the pinned specification release in
@@ -29,8 +30,8 @@ from tests.unit.release import unpack
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _run(command: list[str], cwd: Path) -> None:
-    environment = {**os.environ, "UV_OFFLINE": "1"}
+def _run(command: list[str], cwd: Path, extra: dict[str, str] | None = None) -> None:
+    environment = {**os.environ, "UV_OFFLINE": "1", **(extra or {})}
     done = subprocess.run(  # noqa: S603 - the tools of this repository
         command, cwd=cwd, env=environment, capture_output=True, text=True, check=False
     )
@@ -70,20 +71,17 @@ class Setups:
         self._environments += 1
         venv = self.scratch / f"environment-{self._environments}"
         _run([sys.executable, "-m", "venv", str(venv)], self.scratch)
-        requirements = self.scratch / "requirements.txt"
+        # uv sync installs the locked versions from uv.lock, checking their hashes, with what
+        # syncing the tests' own environment left in uv's cache. An offline "uv pip install" of
+        # an exported requirements file would also need the registry's index in that cache,
+        # which a fresh cache, as in CI, does not have.
         _run(
             [
-                "uv", "export", "--locked", "--quiet", "--no-dev", "--no-emit-project",
-                "--format", "requirements-txt", "--output-file", str(requirements),
+                "uv", "sync", "--locked", "--quiet", "--no-dev", "--no-install-project",
+                "--python", str(venv / "bin" / "python"),
             ],
             ROOT,
-        )  # fmt: skip
-        _run(
-            [
-                "uv", "pip", "install", "--quiet", "--python", str(venv / "bin" / "python"),
-                "--require-hashes", "-r", str(requirements),
-            ],
-            self.scratch,
+            {"UV_PROJECT_ENVIRONMENT": str(venv)},
         )  # fmt: skip
         environment = dict(place.environment)
         tests = str(Path(sys.executable).parent)
