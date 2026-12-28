@@ -156,12 +156,14 @@ def test_a_file_that_is_not_one_json_document_is_refused_at_its_root(text: bytes
 
 
 def test_the_message_says_where_the_json_is_broken() -> None:
-    reading = read_json(b'{\n  "a": 1,\n}')
+    # A missing colon: every supported Python reports it at the same place, unlike a trailing
+    # comma, which 3.13 reports at the comma and 3.12 at the brace after it.
+    reading = read_json(b'{\n  "a" 1\n}')
     assert isinstance(reading, Unreadable)
     assert reading.diagnostics[0].message.startswith(
         "The file is not one YAML document: it is not well-formed JSON: "
     )
-    assert "line 3, column 1" in reading.diagnostics[0].message
+    assert "line 2, column 7" in reading.diagnostics[0].message
 
 
 def test_a_document_nested_as_deep_as_libyaml_reads_is_read() -> None:
