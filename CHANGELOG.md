@@ -2,7 +2,7 @@
 
 The user-facing changes of each release, newest first. Each section is written by `release/check.sh changelog "" <tag>` from the conventional commits of the release (see [release/README.md](release/README.md#changelog)).
 
-## v0.1.0-alpha.1 (2026-12-23)
+## v0.1.0-alpha.1 (2026-12-28)
 
 ### Features
 
@@ -44,6 +44,9 @@ The user-facing changes of each release, newest first. Each section is written b
 - **validator:** type the input of a metric and keep the length of a mapped list (34b9c7d)
 - validate and evaluate in the formats of the conformance cases (c248d37)
 - tell whether a value is a value of a type (78e3da5)
+- **conformance:** run the suite of a later release from a local archive (517d60e)
+- **core:** evaluation scores, gates and drift decisions (e24efba)
+- **core:** canary assignment and shadow runs (835cd56)
 
 ### Fixes
 
@@ -179,8 +182,22 @@ The user-facing changes of each release, newest first. Each section is written b
 - **core:** write only a class for re with a count beyond it (ca13b20)
 - **core:** size a pattern in one pass over its tree (d05051a)
 - say when admits cannot decide (795dfef)
+- **core:** read integral decimals as counts in evaluation (7485218)
+- **core:** resolve schema references inside the schema (d70afa7)
+- **conformance:** check a candidate archive's files, types and version (85dbf7e)
+- **conformance:** recompute standard metrics of drift timelines (a5b4bfa)
+- **conformance:** require complete result lists in comparisons (9374219)
+- **conformance:** score only drift metrics in re-evaluations (e7a07d7)
+- **conformance:** attach derived observations to canary records (8cdfb7d)
+- **core:** leave rejected tool calls out of an observation (cf7e16f)
+- **scripts:** refuse a mutant listed twice in mutation results (a9e31e4)
+- **core:** score schema validity in the metric's own dialect (fdd7725)
+- **core:** render exact scores without context or digit limits (4fec89e)
+- **core:** validate each version of a rollout pointer (0383444)
+- **core:** resolve canary suites in static validation (1c3d3fe)
 
 ### Performance
 
 - **core:** end the items of a map in linear time (30d152d)
 - **core:** convert the input of a run once per decision (9bf53ac)
+- **core:** skip empty drift windows without re-evaluation (ad56e94)
