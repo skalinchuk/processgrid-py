@@ -1,5 +1,21 @@
 {
   "statistic": "min / min(calibration)",
+  "source": {
+    "nightly-run": "52441159911",
+    "files": [
+      "benchmark-1.json"
+    ]
+  },
   "refresh": "scripts/verify.sh benchmark --import-baseline <run-id> <result.json>...",
-  "benchmarks": {}
+  "benchmarks": {
+    "test_assignability": 3.2139826802804623,
+    "test_canonical_json": 9.909744168756628,
+    "test_cel_evaluation": 17.241447993146693,
+    "test_decision_on_a_long_history": 10.521309173820168,
+    "test_decision_on_a_short_history": 0.47967272990595267,
+    "test_decision_that_cancels_a_large_map": 21.060885019580564,
+    "test_decision_that_runs_a_large_map": 70.47851823604717,
+    "test_run_of_a_map_whose_items_are_answered_one_by_one": 116.50468211889557,
+    "test_static_validation_of_the_worked_example": 581.6124862756682
+  }
 }
