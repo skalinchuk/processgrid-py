@@ -28,6 +28,7 @@ Without the environment GitHub creates it on the first run with no protection; t
 To release version `X.Y.Z`:
 
 1. Set the version in the package metadata (`pyproject.toml` or `package.json`) to `X.Y.Z` and merge that change to `main`.
+   Then wait for the scheduled nightly workflow to run green on that commit, `Benchmarks` included. A release tag goes only on a commit whose nightly passed: the nightly is the only run of the full mutation suite and of the benchmark comparison, and the benchmark job fails while `benchmarks/baseline.json` is empty, so the baseline is imported (`scripts/verify.sh benchmark --import-baseline`) and merged first.
 2. Check locally: `release/check.sh version vX.Y.Z` after tagging, or `release/check.sh schemas` and `release/check.sh changelog` before.
 3. Push an annotated tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. A pre-release is `vX.Y.Z-rc.1`.
 
